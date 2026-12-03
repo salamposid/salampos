@@ -128,15 +128,25 @@ class FinanceHardeningFase4Test extends TestCase
         }
 
         // Tutup periode hari ini untuk memaksa kegagalan jurnal
-        DB::table('accounting_periods')->insert([
-            'tenant_id' => $this->tenantId,
-            'period_name' => 'Test Locked Period',
-            'start_date' => now()->toDateString(),
-            'end_date' => now()->toDateString(),
-            'status' => 'locked',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $existingPeriodIds = DB::table('accounting_periods')
+            ->where('tenant_id', $this->tenantId)
+            ->where('start_date', '<=', now()->toDateString())
+            ->where('end_date', '>=', now()->toDateString())
+            ->pluck('id');
+
+        if ($existingPeriodIds->isNotEmpty()) {
+            DB::table('accounting_periods')->whereIn('id', $existingPeriodIds)->update(['status' => 'locked']);
+        } else {
+            DB::table('accounting_periods')->insert([
+                'tenant_id' => $this->tenantId,
+                'period_name' => 'Test Locked Period',
+                'start_date' => now()->toDateString(),
+                'end_date' => now()->toDateString(),
+                'status' => 'locked',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $balanceBefore = (float) $account->current_balance;
 
