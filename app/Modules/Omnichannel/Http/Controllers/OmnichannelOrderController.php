@@ -950,7 +950,16 @@ class OmnichannelOrderController extends Controller
         }
 
         $account = $accountQuery->first();
-        $expectedSecret = trim((string) ($account?->auth_token ?? config('services.omnichannel.webhook_secret', '')));
+        if (!$account) {
+            return ApiResponse::error(
+                title: 'Akun Saluran Tidak Ditemukan',
+                message: 'Akun marketplace aktif tidak ditemukan untuk webhook ini.',
+                statusCode: 401,
+                errorCode: 'ERR_INVALID_WEBHOOK_SIGNATURE'
+            );
+        }
+
+        $expectedSecret = trim((string) ($account->auth_token ?? ''));
         $providedSecret = (string) ($request->header('X-Webhook-Secret') ?? '');
         $providedSig = (string) ($request->header('X-Webhook-Signature') ?? '');
 

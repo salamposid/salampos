@@ -289,8 +289,15 @@ class PosSalesService
 
                 $qty = (float) $calcItem['quantity'];
 
+                // Kebijakan stok minus per tenant (POS-05)
+                $posSettingsJson = \Illuminate\Support\Facades\DB::table('tenant_settings')
+                    ->where('tenant_id', $tenantId)
+                    ->where('setting_key', 'store_pos_settings')
+                    ->value('setting_value');
+                $posSettingsArr = is_string($posSettingsJson) ? (json_decode($posSettingsJson, true) ?: []) : [];
+                $allowNegativeStock = (bool) ($posSettingsArr['allow_negative_stock'] ?? false);
+
                 // Potong stok fisik gudang melalui InventoryService (Modul 4)
-                // Jika dari sales_order omnichannel yang telah direservasi, parameter bisa disesuaikan
                 $stockOutResult = $this->inventoryService->recordStockOut(
                     tenantId: $tenantId,
                     warehouseId: $warehouseId,
@@ -300,7 +307,8 @@ class PosSalesService
                     referenceType: 'Sale',
                     referenceId: $sale->id,
                     userId: $userId,
-                    notes: "Penjualan Kasir POS {$invoiceNumber}"
+                    notes: "Penjualan Kasir POS {$invoiceNumber}",
+                    allowNegative: $allowNegativeStock
                 );
 
                 $unitCost = $stockOutResult['unit_cost'] ?? 0.0;

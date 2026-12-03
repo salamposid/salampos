@@ -167,7 +167,8 @@ class GeneralLedgerService
                     ->where('end_date', '>=', $monthStart)
                     ->exists();
 
-                if ($overlaps) {
+                // Hanya auto-open untuk bulan berjalan agar tanggal lampau/masa depan tanpa periode tetap ditolak
+                if ($overlaps || !$date->isSameMonth(Carbon::today())) {
                     throw new RuntimeException("Tidak ada periode akuntansi terbuka untuk tanggal {$date->toDateString()}.");
                 }
 
