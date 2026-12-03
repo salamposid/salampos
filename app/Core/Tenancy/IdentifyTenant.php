@@ -33,7 +33,8 @@ class IdentifyTenant
         // Jika user sudah terautentikasi, periksa keanggotaan aktif di tabel tenant_users
         $user = $request->user();
         if ($user) {
-            $isMember = \Illuminate\Support\Facades\DB::table('tenant_users')
+            $isSuperAdmin = strtolower((string) ($user->role ?? '')) === 'super_admin';
+            $isMember = $isSuperAdmin || \Illuminate\Support\Facades\DB::table('tenant_users')
                 ->where('tenant_id', $tenant->id)
                 ->where('user_id', $user->id)
                 ->where('membership_status', 'active')
@@ -50,6 +51,18 @@ class IdentifyTenant
             }
 
             $this->context->setUser($user);
+
+            // Set active branch ke TenantContext bila tersedia
+            $branchId = (int) ($request->header('X-Branch-ID') ?? (method_exists($user, 'resolveActiveBranchId') ? ($user->resolveActiveBranchId() ?? 0) : 0));
+            if ($branchId > 0) {
+                $branch = \Illuminate\Support\Facades\DB::table('branches')
+                    ->where('id', $branchId)
+                    ->where('tenant_id', $tenant->id)
+                    ->first();
+                if ($branch) {
+                    $this->context->setBranch($branch);
+                }
+            }
         }
 
         return $next($request);

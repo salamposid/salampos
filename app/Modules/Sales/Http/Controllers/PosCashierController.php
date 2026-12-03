@@ -32,8 +32,8 @@ class PosCashierController extends Controller
             'notes' => 'sometimes|nullable|string',
         ]);
 
-        $tenantId = (int) ($user->tenant_id ?? 1);
-        $branchId = (int) ($validated['branch_id'] ?? $user->branch_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId, isset($validated['branch_id']) ? (int) $validated['branch_id'] : null);
 
         $requestedRegisterId = (int) $validated['cash_register_id'];
         $register = \Illuminate\Support\Facades\DB::table('cash_registers')
@@ -92,7 +92,7 @@ class PosCashierController extends Controller
         ]);
 
         $shiftId = (int) ($validated['cashier_shift_id'] ?? $validated['shift_id'] ?? 0);
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $movement = $this->shiftService->recordCashMovement(
             tenantId: $tenantId,
@@ -123,7 +123,7 @@ class PosCashierController extends Controller
 
         $shiftId = (int) ($validated['cashier_shift_id'] ?? $validated['shift_id'] ?? 0);
         $notes = $validated['closing_notes'] ?? $validated['notes'] ?? null;
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $shift = $this->shiftService->closeShift(
             tenantId: $tenantId,
@@ -141,8 +141,8 @@ class PosCashierController extends Controller
     public function currentShift(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
-        $branchId = (int) ($request->query('branch_id') ?: ($user->branch_id ?? 1));
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId, $request->query('branch_id') ? (int) $request->query('branch_id') : null);
 
         $shift = $this->shiftService->getCurrentShift(
             tenantId: $tenantId,
@@ -190,9 +190,9 @@ class PosCashierController extends Controller
             'table_number' => 'sometimes|nullable|string',
         ]);
 
-        $tenantId = (int) ($user->tenant_id ?? 1);
-        $branchId = (int) ($validated['branch_id'] ?? $user->branch_id ?? 1);
-        $requestedWarehouseId = (int) ($validated['warehouse_id'] ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId, isset($validated['branch_id']) ? (int) $validated['branch_id'] : null);
+        $requestedWarehouseId = (int) ($validated['warehouse_id'] ?? 0);
         $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
             ->where('tenant_id', $tenantId)
             ->where('id', $requestedWarehouseId)
@@ -252,8 +252,8 @@ class PosCashierController extends Controller
     public function history(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
-        $branchId = (int) ($request->query('branch_id', $user->branch_id ?? 1));
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId, $request->query('branch_id') ? (int) $request->query('branch_id') : null);
 
         $query = Sale::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
@@ -319,5 +319,62 @@ class PosCashierController extends Controller
         });
 
         return ApiResponse::success($sales, 'Daftar riwayat transaksi penjualan.');
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $context = app(\App\Core\Tenancy\TenantContext::class);
+        if ($context->hasTenant()) {
+            return $context->id();
+        }
+
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        return $tenantId;
+    }
+
+    private function resolveBranchId(Request $request, int $tenantId, ?int $requestedBranchId = null): int
+    {
+        $user = $request->user();
+        $branchId = $requestedBranchId && $requestedBranchId > 0
+            ? $requestedBranchId
+            : (int) ($user?->resolveActiveBranchId() ?? 0);
+
+        if ($branchId <= 0) {
+            abort(400, 'Cabang tidak teridentifikasi.');
+        }
+
+        $belongsToTenant = \Illuminate\Support\Facades\DB::table('branches')
+            ->where('id', $branchId)
+            ->where('tenant_id', $tenantId)
+            ->exists();
+
+        if (!$belongsToTenant) {
+            abort(403, 'Cabang bukan milik tenant aktif.');
+        }
+
+        $role = strtolower((string) ($user?->role ?? ''));
+        if (!in_array($role, ['owner', 'admin', 'super_admin'], true)) {
+            $hasRestrictions = \Illuminate\Support\Facades\DB::table('user_branch_access')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->exists();
+
+            if ($hasRestrictions) {
+                $allowed = \Illuminate\Support\Facades\DB::table('user_branch_access')
+                    ->where('tenant_id', $tenantId)
+                    ->where('user_id', $user->id)
+                    ->where('branch_id', $branchId)
+                    ->exists();
+                if (!$allowed) {
+                    abort(403, 'Akun Anda tidak memiliki akses ke cabang ini.');
+                }
+            }
+        }
+
+        return $branchId;
     }
 }

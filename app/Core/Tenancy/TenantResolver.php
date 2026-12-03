@@ -24,13 +24,28 @@ class TenantResolver
             $tenantIdentifier = $request->header('X-Tenant-ID');
         }
 
-        // 3. Fallback: Cek Subdomain {slug}.salampos.my.id (atau domain dasar)
+        // 3. Fallback: Cek Subdomain {slug}.domain (abaikan jika host sama dengan APP_URL atau localhost/IP)
         if (!$tenantIdentifier) {
             $host = strtolower($request->getHost());
-            $parts = explode('.', $host);
-            $reserved = config('app.reserved_subdomains', ['www', 'api', 'app', 'console', 'toko']);
-            if (count($parts) > 2 && !in_array($parts[0], $reserved, true)) {
-                $tenantIdentifier = $parts[0];
+            $appHost = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+            $isRootOrLocal = $host === $appHost
+                || in_array($host, ['localhost', '127.0.0.1'], true)
+                || filter_var($host, FILTER_VALIDATE_IP) !== false;
+
+            if (!$isRootOrLocal) {
+                $parts = explode('.', $host);
+                $reserved = config('app.reserved_subdomains', ['www', 'api', 'app', 'console', 'toko']);
+                if (count($parts) > 2 && !in_array($parts[0], $reserved, true)) {
+                    $tenantIdentifier = $parts[0];
+                }
+            }
+        }
+
+        // 4. Fallback aman: Cek tenant aktif milik user yang sudah terautentikasi (tanpa fallback ke 1)
+        if (!$tenantIdentifier) {
+            $user = $request->user() ?? auth('sanctum')->user();
+            if ($user && method_exists($user, 'resolveActiveTenantId')) {
+                $tenantIdentifier = $user->resolveActiveTenantId();
             }
         }
 

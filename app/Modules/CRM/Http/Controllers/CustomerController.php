@@ -714,7 +714,15 @@ class CustomerController
      */
     public function kycPhoto(Request $request, int $id, string $type)
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $userRole = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($userRole, ['owner', 'admin', 'supervisor', 'super_admin'], true)) {
+            abort(403, 'Akses foto KYC hanya diizinkan untuk Owner, Admin, atau Supervisor.');
+        }
+
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $customer = Customer::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', $id)

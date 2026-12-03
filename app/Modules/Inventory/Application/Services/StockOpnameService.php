@@ -126,7 +126,8 @@ class StockOpnameService
                 }
             } else {
                 foreach ($balances as $bal) {
-                    $systemQty = (float) $bal->available_qty;
+                    // INV-06: Dasar opname adalah stok fisik gudang (on_hand_qty), bukan available_qty
+                    $systemQty = (float) $bal->on_hand_qty;
 
                     // Cari harga pokok dari inventory_cost_balances -> fallback inventory_cost_layers -> inventory_transactions
                     $unitCost = $this->resolveVariantUnitCost($tenantId, $warehouseId, (int) $bal->product_variant_id);

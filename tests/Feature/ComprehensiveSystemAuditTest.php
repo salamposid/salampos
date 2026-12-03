@@ -150,14 +150,16 @@ class ComprehensiveSystemAuditTest extends TestCase
      */
     public function test_finance_sak_emkm_reports(): void
     {
+        $admin = \App\Models\User::where('email', 'admin@salampos.id')->firstOrFail();
+
         // Laba Rugi SAK EMKM
-        $pnlRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+        $pnlRes = $this->actingAs($admin, 'sanctum')
             ->getJson('/api/v2/finance/reports/profit-and-loss');
 
         $pnlRes->assertStatus(200);
 
         // Neraca SAK EMKM
-        $bsRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+        $bsRes = $this->actingAs($admin, 'sanctum')
             ->getJson('/api/v2/finance/reports/balance-sheet');
 
         $bsRes->assertStatus(200);

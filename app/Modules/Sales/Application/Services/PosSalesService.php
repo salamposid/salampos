@@ -177,13 +177,17 @@ class PosSalesService
                 }
             }
 
-            // 3. Generate Nomor Invoice Resmi
+            // 3. Generate Nomor Invoice Resmi secara atomik
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = Sale::withoutGlobalScopes()
+            $prefix = sprintf('INV-%s-%02d-', $dateStr, $branchId);
+            $lastInvoice = Sale::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-            $invoiceNumber = sprintf('INV-%s-%02d-%05d', $dateStr, $branchId, $countToday);
+                ->where('invoice_number', 'like', $prefix . '%')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->value('invoice_number');
+            $nextSeq = $lastInvoice ? ((int) substr((string) $lastInvoice, strlen($prefix)) + 1) : 1;
+            $invoiceNumber = $prefix . sprintf('%05d', $nextSeq);
 
             // 4. Hitung Pembayaran & Evaluasi Kredit Tempo
             $totalTender = 0.0;
@@ -213,6 +217,18 @@ class PosSalesService
             $changeAmount = max(0.0, $totalTender - $grandTotal);
             $paidAmount = min($totalTender, $grandTotal);
             $unpaidAmount = max(0.0, $grandTotal - $paidAmount);
+
+            if ($unpaidAmount > 0.009 && !$hasTempoPayment) {
+                throw ValidationException::withMessages([
+                    'payments' => 'Pembayaran kurang dari total tagihan. Pilih metode Tempo / Piutang jika transaksi kredit.',
+                ]);
+            }
+
+            if ($hasTempoPayment && $unpaidAmount > 0.009 && !$customerId) {
+                throw ValidationException::withMessages([
+                    'customer_id' => 'Transaksi Tempo / Piutang wajib memilih pelanggan yang terdaftar.',
+                ]);
+            }
 
             $paymentStatus = 'unpaid';
             if ($paidAmount >= $grandTotal && $grandTotal > 0) {

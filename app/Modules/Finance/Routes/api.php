@@ -9,7 +9,7 @@ Route::get('/ping', function () {
     return response()->json(['module' => 'Finance', 'status' => 'active']);
 });
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->group(function () {
     // Chart of Accounts & General Ledger
     Route::get('/coa', [AccountingController::class, 'getCoa']);
     Route::post('/coa/setup-standard', [AccountingController::class, 'setupStandardCoa']);

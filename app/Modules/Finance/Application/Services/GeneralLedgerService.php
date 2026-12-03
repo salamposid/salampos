@@ -57,12 +57,32 @@ class GeneralLedgerService
 
         $date = $entryDate ? Carbon::parse($entryDate) : Carbon::today();
 
-        // 1. Validasi Keseimbangan Double-Entry (Debit == Credit)
+        // 1. Validasi Baris & Keseimbangan Double-Entry (Debit == Credit)
         $totalDebit = 0.0;
         $totalCredit = 0.0;
+        $accountIds = [];
+        $branchIds = $branchId ? [(int) $branchId] : [];
         foreach ($lines as $line) {
-            $totalDebit += (float) ($line['debit'] ?? 0.0);
-            $totalCredit += (float) ($line['credit'] ?? 0.0);
+            $debit = (float) ($line['debit'] ?? 0.0);
+            $credit = (float) ($line['credit'] ?? 0.0);
+
+            if ($debit < 0 || $credit < 0) {
+                throw new InvalidArgumentException("Nilai debit atau kredit pada baris jurnal tidak boleh negatif.");
+            }
+            if ($debit > 0.0001 && $credit > 0.0001) {
+                throw new InvalidArgumentException("Satu baris jurnal tidak boleh memiliki nilai debit dan kredit sekaligus.");
+            }
+            if ($debit <= 0.0001 && $credit <= 0.0001) {
+                throw new InvalidArgumentException("Baris jurnal tidak boleh bernilai nol pada debit dan kredit sekaligus.");
+            }
+
+            $accountIds[] = (int) ($line['account_id'] ?? 0);
+            if (!empty($line['branch_id'])) {
+                $branchIds[] = (int) $line['branch_id'];
+            }
+
+            $totalDebit += $debit;
+            $totalCredit += $credit;
         }
 
         $difference = abs(round($totalDebit - $totalCredit, 4));
@@ -84,8 +104,49 @@ class GeneralLedgerService
             $userId,
             $date,
             $totalDebit,
-            $totalCredit
+            $totalCredit,
+            $accountIds,
+            $branchIds
         ) {
+            // 1b. Idempotency Check berdasarkan sumber transaksi (cegah jurnal ganda)
+            if ($sourceType !== null && $sourceId !== null) {
+                $existing = JournalEntry::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('source_type', $sourceType)
+                    ->where('source_id', $sourceId)
+                    ->where('status', 'posted')
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existing) {
+                    return $existing->load('lines.account');
+                }
+            }
+
+            // 1c. Validasi kepemilikan tenant & status aktif seluruh akun COA serta cabang
+            $uniqueAccountIds = array_values(array_unique($accountIds));
+            $validAccountsCount = ChartOfAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->whereIn('id', $uniqueAccountIds)
+                ->count();
+
+            if ($validAccountsCount !== count($uniqueAccountIds)) {
+                throw new RuntimeException("Terdapat akun COA yang tidak valid, tidak aktif, atau bukan milik tenant #{$tenantId}.");
+            }
+
+            $uniqueBranchIds = array_values(array_unique(array_filter($branchIds)));
+            if (!empty($uniqueBranchIds)) {
+                $validBranchesCount = \Illuminate\Support\Facades\DB::table('branches')
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('id', $uniqueBranchIds)
+                    ->count();
+
+                if ($validBranchesCount !== count($uniqueBranchIds)) {
+                    throw new RuntimeException("Terdapat cabang jurnal yang bukan milik tenant #{$tenantId}.");
+                }
+            }
+
             // 2. Evaluasi Periode Akuntansi
             $period = AccountingPeriod::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
@@ -97,14 +158,39 @@ class GeneralLedgerService
                 throw new RuntimeException("Periode akuntansi '{$period->period_name}' sudah berstatus {$period->status}. Posting ditolak.");
             }
 
-            // 3. Generate Nomor Jurnal
-            $dateStr = $date->format('Ymd');
-            $countToday = JournalEntry::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
+            if (!$period) {
+                $monthStart = $date->copy()->startOfMonth()->toDateString();
+                $monthEnd = $date->copy()->endOfMonth()->toDateString();
+                $overlaps = AccountingPeriod::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('start_date', '<=', $monthEnd)
+                    ->where('end_date', '>=', $monthStart)
+                    ->exists();
 
-            $entryNumber = sprintf('JRN-%s-%02d-%05d', $dateStr, $branchId ?? 1, $countToday);
+                if ($overlaps) {
+                    throw new RuntimeException("Tidak ada periode akuntansi terbuka untuk tanggal {$date->toDateString()}.");
+                }
+
+                $period = AccountingPeriod::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'period_name' => 'Periode ' . $date->format('M Y'),
+                    'start_date' => $monthStart,
+                    'end_date' => $monthEnd,
+                    'status' => 'open',
+                ]);
+            }
+
+            // 3. Generate Nomor Jurnal secara atomik
+            $dateStr = $date->format('Ymd');
+            $prefix = sprintf('JRN-%s-%02d-', $dateStr, $branchId ?? 0);
+            $lastNumber = JournalEntry::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('entry_number', 'like', $prefix . '%')
+                ->orderByDesc('id')
+                ->lockForUpdate()
+                ->value('entry_number');
+            $nextSeq = $lastNumber ? ((int) substr((string) $lastNumber, strlen($prefix)) + 1) : 1;
+            $entryNumber = $prefix . sprintf('%05d', $nextSeq);
 
             // 4. Buat Header Jurnal (JournalEntry)
             $entry = JournalEntry::withoutGlobalScopes()->create([
@@ -197,14 +283,36 @@ class GeneralLedgerService
 
         $lines = [];
 
-        // 1. Pengakuan Kas / Piutang (Debit)
-        $paymentAccount = ($sale->payment_status === 'paid' && $cashAccId) ? $cashAccId : $receivableAccId;
-        $lines[] = [
-            'account_id' => $paymentAccount,
-            'debit' => (float) $sale->grand_total,
-            'credit' => 0.0,
-            'description' => "Penerimaan / Piutang Penjualan {$sale->invoice_number}",
-        ];
+        // 1. Pengakuan Kas & Piutang (Debit dipisah proporsional agar tidak terjadi pengakuan ganda)
+        $grandTotal = (float) $sale->grand_total;
+        $paidAmount = min($grandTotal, max(0.0, (float) $sale->paid_amount));
+        $unpaidAmount = max(0.0, round($grandTotal - $paidAmount, 4));
+
+        if ($paidAmount > 0.0001 && $cashAccId) {
+            $lines[] = [
+                'account_id' => $cashAccId,
+                'debit' => $paidAmount,
+                'credit' => 0.0,
+                'description' => "Penerimaan Kas Penjualan {$sale->invoice_number}",
+            ];
+        }
+
+        if ($unpaidAmount > 0.0001 && $receivableAccId) {
+            $lines[] = [
+                'account_id' => $receivableAccId,
+                'debit' => $unpaidAmount,
+                'credit' => 0.0,
+                'description' => "Piutang Penjualan Tempo {$sale->invoice_number}",
+            ];
+        } elseif ($paidAmount <= 0.0001 && $grandTotal > 0.0001) {
+            $fallbackAccount = $receivableAccId ?: $cashAccId;
+            $lines[] = [
+                'account_id' => $fallbackAccount,
+                'debit' => $grandTotal,
+                'credit' => 0.0,
+                'description' => "Piutang Penjualan {$sale->invoice_number}",
+            ];
+        }
 
         // 2. Pengakuan Pendapatan Bersih (Kredit)
         $netRevenue = (float) $sale->subtotal - (float) $sale->discount_amount + (float) $sale->additional_charges_amount;

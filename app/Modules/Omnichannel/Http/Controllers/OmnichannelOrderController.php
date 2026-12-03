@@ -918,7 +918,10 @@ class OmnichannelOrderController extends Controller
     public function handleWebhook(Request $request, string $channelCode): JsonResponse
     {
         $validated = $request->validate([
-            'tenant_id' => 'sometimes|integer',
+            'tenant_id' => 'sometimes|integer|min:1',
+            'external_shop_id' => 'nullable|string|max:120',
+            'external_order_id' => 'nullable|string|max:120',
+            'payment_status' => 'nullable|string|in:pending,paid,settlement,settled',
             'customer_name' => 'required|string|max:150',
             'customer_phone' => 'nullable|string|max:40',
             'shipping_address' => 'nullable|string|max:500',
@@ -933,7 +936,66 @@ class OmnichannelOrderController extends Controller
             'notes' => 'nullable|string|max:500',
         ]);
 
-        $tenantId = (int) ($validated['tenant_id'] ?? 1);
+        // Resolusi akun saluran & verifikasi signature/secret webhook (tanpa fallback ke tenant 1)
+        $accountQuery = SalesChannelAccount::withoutGlobalScopes()
+            ->where('is_active', true)
+            ->whereHas('channel', function ($q) use ($channelCode) {
+                $q->withoutGlobalScopes()->where('code', $channelCode)->whereNull('deleted_at');
+            });
+
+        if (!empty($validated['external_shop_id'])) {
+            $accountQuery->where('external_shop_id', $validated['external_shop_id']);
+        } elseif (!empty($validated['tenant_id'])) {
+            $accountQuery->where('tenant_id', (int) $validated['tenant_id']);
+        }
+
+        $account = $accountQuery->first();
+        $expectedSecret = trim((string) ($account?->auth_token ?? config('services.omnichannel.webhook_secret', '')));
+        $providedSecret = (string) ($request->header('X-Webhook-Secret') ?? '');
+        $providedSig = (string) ($request->header('X-Webhook-Signature') ?? '');
+
+        $signatureValid = false;
+        if ($expectedSecret !== '') {
+            if ($providedSecret !== '' && hash_equals($expectedSecret, $providedSecret)) {
+                $signatureValid = true;
+            } elseif ($providedSig !== '' && hash_equals(hash_hmac('sha256', (string) $request->getContent(), $expectedSecret), $providedSig)) {
+                $signatureValid = true;
+            }
+        }
+
+        if (!$signatureValid) {
+            return ApiResponse::error(
+                title: 'Webhook Tidak Terotorisasi',
+                message: 'Signature atau token webhook marketplace tidak valid.',
+                statusCode: 401,
+                errorCode: 'ERR_INVALID_WEBHOOK_SIGNATURE'
+            );
+        }
+
+        $tenantId = (int) ($account?->tenant_id ?? $validated['tenant_id'] ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error(
+                title: 'Tenant Tidak Teridentifikasi',
+                message: 'Akun marketplace tidak terhubung ke tenant aktif.',
+                statusCode: 400,
+                errorCode: 'ERR_TENANT_UNRESOLVED'
+            );
+        }
+
+        if (!empty($validated['external_order_id'])) {
+            $existingOrder = \App\Modules\Omnichannel\Domain\Models\SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('external_order_id', $validated['external_order_id'])
+                ->first();
+
+            if ($existingOrder) {
+                return ApiResponse::success([
+                    'order' => $existingOrder,
+                    'already_processed' => true,
+                ], 'Webhook idempotent: pesanan eksternal sudah tercatat.');
+            }
+        }
+
         $channel = SalesChannel::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -988,21 +1050,20 @@ class OmnichannelOrderController extends Controller
             ];
         }
 
-        $account = SalesChannelAccount::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->when($channel, fn ($q) => $q->where('sales_channel_id', $channel->id))
-            ->first();
+        $rawPayStatus = strtolower((string) ($validated['payment_status'] ?? 'pending'));
+        $resolvedPayStatus = in_array($rawPayStatus, ['paid', 'settlement', 'settled'], true) ? 'paid' : 'pending';
 
         $order = $this->orderService->createOnlineOrder([
             'tenant_id' => $tenantId,
             'sales_channel_account_id' => $account?->id,
+            'external_order_id' => $validated['external_order_id'] ?? null,
             'warehouse_id' => (int) $settings['default_warehouse_id'],
             'customer_name' => $validated['customer_name'],
             'customer_phone' => $validated['customer_phone'] ?? null,
             'shipping_address' => $validated['shipping_address'] ?? null,
             'shipping_city' => $validated['shipping_city'] ?? null,
             'payment_method' => 'marketplace_' . $channelCode,
-            'payment_status' => 'paid',
+            'payment_status' => $resolvedPayStatus,
             'notes' => $validated['notes'] ?? ("Order via Webhook " . strtoupper($channelCode)),
             'items' => $resolvedItems,
         ]);

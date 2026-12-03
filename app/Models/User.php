@@ -51,20 +51,22 @@ class User extends Authenticatable
     }
 
     /**
-     * Resolusi dinamis Tenant ID aktif dari Token Abilities atau Hubungan Tenant
+     * Resolusi dinamis Tenant ID aktif dari Header, Token Abilities, atau Keanggotaan Tenant (tanpa fallback ke 1)
      */
-    public function getTenantIdAttribute(): int
+    public function resolveActiveTenantId(): ?int
     {
         // Header X-Tenant-ID sudah divalidasi middleware ValidateTenantHeader (keanggotaan tenant aktif)
         if (request()->header('X-Tenant-ID')) {
-            return (int) request()->header('X-Tenant-ID');
+            $headerTenantId = (int) request()->header('X-Tenant-ID');
+            return $headerTenantId > 0 ? $headerTenantId : null;
         }
 
         $abilities = $this->currentAccessToken()?->abilities;
         if (is_array($abilities)) {
             foreach ($abilities as $ability) {
                 if (str_starts_with($ability, 'tenant:')) {
-                    return (int) substr($ability, 7);
+                    $tokenTenantId = (int) substr($ability, 7);
+                    return $tokenTenantId > 0 ? $tokenTenantId : null;
                 }
             }
         }
@@ -74,7 +76,15 @@ class User extends Authenticatable
             ->where('membership_status', 'active')
             ->value('tenant_id');
 
-        return (int) ($tenantId ?? 1);
+        return $tenantId ? (int) $tenantId : null;
+    }
+
+    /**
+     * Accessor Tenant ID aktif (tanpa fallback ke tenant 1)
+     */
+    public function getTenantIdAttribute(): ?int
+    {
+        return $this->resolveActiveTenantId();
     }
 
     /**
@@ -109,28 +119,58 @@ class User extends Authenticatable
     }
 
     /**
-     * Resolusi dinamis Branch ID aktif dari Token Abilities atau Hubungan Cabang
+     * Resolusi dinamis Branch ID aktif dari Header, Token Abilities, atau Akses Cabang Tenant (tanpa fallback ke 1)
      */
-    public function getBranchIdAttribute(): int
+    public function resolveActiveBranchId(): ?int
     {
         // Header X-Branch-ID sudah divalidasi middleware ValidateTenantHeader (milik tenant aktif)
         if (request()->header('X-Branch-ID')) {
-            return (int) request()->header('X-Branch-ID');
+            $headerBranchId = (int) request()->header('X-Branch-ID');
+            return $headerBranchId > 0 ? $headerBranchId : null;
         }
 
         $abilities = $this->currentAccessToken()?->abilities;
         if (is_array($abilities)) {
             foreach ($abilities as $ability) {
                 if (str_starts_with($ability, 'branch:')) {
-                    return (int) substr($ability, 7);
+                    $tokenBranchId = (int) substr($ability, 7);
+                    return $tokenBranchId > 0 ? $tokenBranchId : null;
                 }
             }
         }
 
-        $branchId = \Illuminate\Support\Facades\DB::table('user_branch_access')
-            ->where('user_id', $this->id)
-            ->value('branch_id');
+        $activeTenantId = $this->resolveActiveTenantId();
+        $branchQuery = \Illuminate\Support\Facades\DB::table('user_branch_access')
+            ->where('user_id', $this->id);
 
-        return (int) ($branchId ?? 1);
+        if ($activeTenantId) {
+            $branchQuery->where('tenant_id', $activeTenantId);
+        }
+
+        $branchId = $branchQuery->value('branch_id');
+        if ($branchId) {
+            return (int) $branchId;
+        }
+
+        if ($activeTenantId) {
+            $mainBranchId = \Illuminate\Support\Facades\DB::table('branches')
+                ->where('tenant_id', $activeTenantId)
+                ->where('status', 'active')
+                ->orderByDesc('is_main_branch')
+                ->orderBy('id')
+                ->value('id');
+
+            return $mainBranchId ? (int) $mainBranchId : null;
+        }
+
+        return null;
+    }
+
+    /**
+     * Accessor Branch ID aktif (tanpa fallback ke branch 1)
+     */
+    public function getBranchIdAttribute(): ?int
+    {
+        return $this->resolveActiveBranchId();
     }
 }

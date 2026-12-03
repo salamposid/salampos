@@ -116,25 +116,28 @@ class StoreSettingsController
                 ];
             });
 
-        $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
-        $employees = User::query()
-            ->select(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at'])
-            ->where('role', '!=', 'super_admin')
-            ->whereIn('id', $this->tenantMemberIds($tenantId))
-            ->orderBy('id')
-            ->get()
-            ->map(function ($u) use ($employeeBranchMap) {
-                return [
-                    'id' => $u->id,
-                    'name' => $u->name,
-                    'email' => $u->email,
-                    'phone' => $u->phone,
-                    'role' => $u->role,
-                    'status' => $u->status ?? 'active',
-                    'branch_id' => $employeeBranchMap[(string) $u->id] ?? null,
-                    'last_login_at' => $u->last_login_at,
-                ];
-            });
+        $employees = [];
+        if ($this->isAdminRole($request)) {
+            $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+            $employees = User::query()
+                ->select(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at'])
+                ->where('role', '!=', 'super_admin')
+                ->whereIn('id', $this->tenantMemberIds($tenantId))
+                ->orderBy('id')
+                ->get()
+                ->map(function ($u) use ($employeeBranchMap) {
+                    return [
+                        'id' => $u->id,
+                        'name' => $u->name,
+                        'email' => $u->email,
+                        'phone' => $u->phone,
+                        'role' => $u->role,
+                        'status' => $u->status ?? 'active',
+                        'branch_id' => $employeeBranchMap[(string) $u->id] ?? null,
+                        'last_login_at' => $u->last_login_at,
+                    ];
+                });
+        }
 
         $shiftSettings = $this->getJsonSetting($tenantId, 'store_shift_settings', [
             'require_open_shift' => true,

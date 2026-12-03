@@ -318,12 +318,30 @@ class PlatformConsoleTest extends TestCase
         ])->assertStatus(201);
         $gwInvId = $gwRes->json('data.id');
         $gwInvNum = $gwRes->json('data.invoice_number');
+        $gwPayable = (string) $gwRes->json('data.total_payable');
+
+        $serverKey = 'test-midtrans-server-key';
+        config(['services.payment_gateway.webhook_secret' => $serverKey]);
+        $signatureKey = hash('sha512', $gwInvNum . '200' . $gwPayable . $serverKey);
 
         $this->postJson('/api/v2/platform/billing/webhook/midtrans', [
             'order_id' => $gwInvNum,
+            'status_code' => '200',
+            'gross_amount' => $gwPayable,
+            'signature_key' => $signatureKey,
             'transaction_status' => 'settlement',
             'transaction_id' => 'MID-TEST-999',
         ])->assertStatus(200)->assertJsonPath('data.received', true);
+
+        // Idempotency check: webhook kedua tidak memproses ulang
+        $this->postJson('/api/v2/platform/billing/webhook/midtrans', [
+            'order_id' => $gwInvNum,
+            'status_code' => '200',
+            'gross_amount' => $gwPayable,
+            'signature_key' => $signatureKey,
+            'transaction_status' => 'settlement',
+            'transaction_id' => 'MID-TEST-999',
+        ])->assertStatus(200)->assertJsonPath('data.already_paid', true);
 
         $this->assertEquals('paid', DB::table('saas_invoices')->where('id', $gwInvId)->value('status'));
 

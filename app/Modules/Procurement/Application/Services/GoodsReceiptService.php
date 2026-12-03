@@ -51,6 +51,25 @@ class GoodsReceiptService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            // INV-02: Validasi gudang penerima milik tenant yang sama, aktif, dan sesuai cabang PO
+            $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $warehouseId)
+                ->where('status', 'active')
+                ->first();
+
+            if (!$warehouse) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'warehouse_id' => 'Gudang penerimaan tidak ditemukan atau tidak aktif pada tenant ini.',
+                ]);
+            }
+
+            if ($po->branch_id && $warehouse->branch_id && (int) $warehouse->branch_id !== (int) $po->branch_id) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'warehouse_id' => 'Gudang penerimaan tidak sesuai dengan cabang pada Purchase Order.',
+                ]);
+            }
+
             $receiptNumber = 'GR-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $goodsReceipt = GoodsReceipt::withoutGlobalScopes()->create([
@@ -89,8 +108,10 @@ class GoodsReceiptService
 
             foreach ($receivedItems as $itemInput) {
                 $poItemId = (int) $itemInput['purchase_order_item_id'];
+                // INV-03: Wajib item milik PO yang sedang diterima
                 $poItem = PurchaseOrderItem::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
+                    ->where('purchase_order_id', $po->id)
                     ->where('id', $poItemId)
                     ->lockForUpdate()
                     ->firstOrFail();
@@ -98,6 +119,15 @@ class GoodsReceiptService
                 $receivedQty = (float) $itemInput['received_qty'];
                 $rejectedQty = (float) ($itemInput['rejected_qty'] ?? 0.0);
                 $acceptedQty = max(0.0, $receivedQty - $rejectedQty);
+
+                // INV-04: Tolak penerimaan melebihi sisa kuantitas pesanan
+                $newReceivedTotal = (float) $poItem->received_qty + $acceptedQty;
+                if ($newReceivedTotal > (float) $poItem->ordered_qty + 0.0001) {
+                    $remainingQty = max(0.0, (float) $poItem->ordered_qty - (float) $poItem->received_qty);
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'received_qty' => "Kuantitas diterima ({$acceptedQty}) melebihi sisa pesanan PO (Maks: {$remainingQty}).",
+                    ]);
+                }
                 $baseUnitCost = (float) ($itemInput['unit_cost'] ?? $poItem->unit_price);
 
                 // Alokasi Landed Cost proporsional jika ada ongkos kirim

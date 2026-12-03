@@ -606,7 +606,15 @@ class PlatformBillingController extends Controller
 
     public function tenantInvoices(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error(
+                title: 'Tenant Tidak Teridentifikasi',
+                message: 'Akun Anda belum terhubung ke toko aktif.',
+                statusCode: Response::HTTP_BAD_REQUEST,
+                errorCode: 'ERR_TENANT_UNRESOLVED'
+            );
+        }
 
         $invoices = DB::table('saas_invoices as inv')
             ->join('subscription_plans as sp', 'sp.id', '=', 'inv.subscription_plan_id')
@@ -639,7 +647,25 @@ class PlatformBillingController extends Controller
 
     public function tenantCreateInvoice(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $userRole = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Owner atau Admin Toko yang berhak menerbitkan invoice langganan.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
+            );
+        }
+
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error(
+                title: 'Tenant Tidak Teridentifikasi',
+                message: 'Akun Anda belum terhubung ke toko aktif.',
+                statusCode: Response::HTTP_BAD_REQUEST,
+                errorCode: 'ERR_TENANT_UNRESOLVED'
+            );
+        }
         $validated = $request->validate([
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
             'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
@@ -682,7 +708,25 @@ class PlatformBillingController extends Controller
 
     public function tenantUploadProof(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $userRole = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Owner atau Admin Toko yang berhak mengunggah bukti pembayaran langganan.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
+            );
+        }
+
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error(
+                title: 'Tenant Tidak Teridentifikasi',
+                message: 'Akun Anda belum terhubung ke toko aktif.',
+                statusCode: Response::HTTP_BAD_REQUEST,
+                errorCode: 'ERR_TENANT_UNRESOLVED'
+            );
+        }
         $invoice = DB::table('saas_invoices')->where('id', $id)->where('tenant_id', $tenantId)->first();
 
         if (!$invoice) {
@@ -729,24 +773,115 @@ class PlatformBillingController extends Controller
 
     public function gatewayWebhook(Request $request, string $provider): JsonResponse
     {
-        $invoiceNumber = (string) ($request->input('order_id') ?? $request->input('external_id') ?? '');
-        $txStatus = strtolower((string) ($request->input('transaction_status') ?? $request->input('status') ?? ''));
-
-        $invoice = DB::table('saas_invoices')->where('invoice_number', $invoiceNumber)->first();
-        if (!$invoice) {
+        $cfg = $this->getPaymentConfig();
+        $serverKey = trim((string) ($cfg['gateway_server_key'] ?: config('services.payment_gateway.webhook_secret', '')));
+        if ($serverKey === '') {
             return ApiResponse::error(
-                title: 'Invoice Tidak Ditemukan',
-                message: 'Order ID tidak cocok dengan invoice mana pun.',
-                statusCode: Response::HTTP_NOT_FOUND,
-                errorCode: 'ERR_INVOICE_NOT_FOUND'
+                title: 'Signature Webhook Tidak Valid',
+                message: 'Kunci verifikasi webhook payment gateway belum diatur.',
+                statusCode: Response::HTTP_UNAUTHORIZED,
+                errorCode: 'ERR_INVALID_WEBHOOK_SIGNATURE'
             );
         }
 
-        if (in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true)) {
-            $this->markInvoicePaidAndActivate($invoice, null, "{$provider}:" . ($request->input('transaction_id') ?? 'auto'));
+        $invoiceNumber = (string) ($request->input('order_id') ?? $request->input('external_id') ?? '');
+        $txStatus = strtolower((string) ($request->input('transaction_status') ?? $request->input('status') ?? ''));
+        $normalizedProvider = strtolower(trim($provider));
+
+        // Verifikasi keaslian pengirim webhook sesuai provider
+        $isValidSignature = false;
+        if ($normalizedProvider === 'midtrans') {
+            $signatureKey = (string) $request->input('signature_key', '');
+            $statusCode = (string) $request->input('status_code', '');
+            $grossAmount = (string) $request->input('gross_amount', '');
+            if ($signatureKey !== '' && $statusCode !== '' && $grossAmount !== '') {
+                $expected = hash('sha512', $invoiceNumber . $statusCode . $grossAmount . $serverKey);
+                $isValidSignature = hash_equals($expected, $signatureKey);
+            }
         }
 
-        return ApiResponse::success(['received' => true], 'Webhook diproses.');
+        if (!$isValidSignature) {
+            $callbackToken = (string) ($request->header('X-CALLBACK-TOKEN') ?? $request->header('X-Webhook-Secret') ?? '');
+            if ($callbackToken !== '' && hash_equals($serverKey, $callbackToken)) {
+                $isValidSignature = true;
+            }
+        }
+
+        if (!$isValidSignature) {
+            $hmacHeader = (string) ($request->header('X-Webhook-Signature') ?? '');
+            if ($hmacHeader !== '') {
+                $expectedHmac = hash_hmac('sha256', (string) $request->getContent(), $serverKey);
+                $isValidSignature = hash_equals($expectedHmac, $hmacHeader);
+            }
+        }
+
+        if (!$isValidSignature) {
+            return ApiResponse::error(
+                title: 'Signature Webhook Tidak Valid',
+                message: 'Verifikasi keaslian pengirim webhook gagal.',
+                statusCode: Response::HTTP_UNAUTHORIZED,
+                errorCode: 'ERR_INVALID_WEBHOOK_SIGNATURE'
+            );
+        }
+
+        if ($invoiceNumber === '') {
+            return ApiResponse::error(
+                title: 'Order ID Kosong',
+                message: 'Payload webhook wajib menyertakan order_id atau external_id.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_INVALID_WEBHOOK_PAYLOAD'
+            );
+        }
+
+        return DB::transaction(function () use ($request, $invoiceNumber, $txStatus, $provider) {
+            $invoice = DB::table('saas_invoices')
+                ->where('invoice_number', $invoiceNumber)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$invoice) {
+                return ApiResponse::error(
+                    title: 'Invoice Tidak Ditemukan',
+                    message: 'Order ID tidak cocok dengan invoice mana pun.',
+                    statusCode: Response::HTTP_NOT_FOUND,
+                    errorCode: 'ERR_INVOICE_NOT_FOUND'
+                );
+            }
+
+            if (in_array($invoice->status, ['cancelled', 'expired'], true)) {
+                return ApiResponse::error(
+                    title: 'Invoice Tidak Berlaku',
+                    message: 'Invoice sudah kedaluwarsa atau dibatalkan.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_INVOICE_NOT_PAYABLE'
+                );
+            }
+
+            // Idempotency: invoice yang sudah berstatus paid tidak boleh memperpanjang langganan ulang
+            if ($invoice->status === 'paid') {
+                return ApiResponse::success(
+                    ['received' => true, 'already_paid' => true],
+                    'Webhook idempotent: invoice sudah berstatus lunas.'
+                );
+            }
+
+            $rawPaidAmount = $request->input('gross_amount') ?? $request->input('paid_amount') ?? $request->input('amount');
+            if ($rawPaidAmount !== null && round((float) $rawPaidAmount) < round((float) $invoice->total_payable)) {
+                return ApiResponse::error(
+                    title: 'Nominal Pembayaran Kurang',
+                    message: 'Nominal yang dibayarkan lebih kecil dari total tagihan invoice.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_AMOUNT_MISMATCH'
+                );
+            }
+
+            if (in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true)) {
+                $txRef = (string) ($request->input('transaction_id') ?? 'auto');
+                $this->markInvoicePaidAndActivate($invoice, null, "{$provider}:{$txRef}");
+            }
+
+            return ApiResponse::success(['received' => true], 'Webhook diproses.');
+        });
     }
 
     private function generateInvoice(

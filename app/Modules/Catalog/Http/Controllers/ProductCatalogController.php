@@ -29,7 +29,10 @@ class ProductCatalogController
      */
     public function lookupBarcode(Request $request, string $code): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $branchId = $request->query('branch_id')
             ? (int) $request->query('branch_id')
             : ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
@@ -69,7 +72,10 @@ class ProductCatalogController
             'sales_channel_id' => ['nullable', 'integer'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $branchId = $request->query('branch_id')
             ? (int) $request->query('branch_id')
             : ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
@@ -94,7 +100,10 @@ class ProductCatalogController
      */
     public function index(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $search = $request->query('q');
 
         // Mode POS kasir: format ter-denormalisasi dengan stok dan harga real-time per cabang
@@ -232,7 +241,10 @@ class ProductCatalogController
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $user = $request->user();
 
         $productCode = $validated['product_code'] ?? ('PRD-' . strtoupper(Str::random(6)));
@@ -400,7 +412,10 @@ class ProductCatalogController
             'image' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
 
         $product = Product::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -491,7 +506,10 @@ class ProductCatalogController
      */
     public function saveBranchPrice(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $validated = $request->validate([
             'branch_id' => ['required', 'integer', 'min:1'],
             'product_variant_id' => ['required', 'integer', 'min:1'],

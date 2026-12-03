@@ -60,13 +60,17 @@ class ValidateTenantHeader
      */
     protected function canAccessBranch(User $user, int $headerTenantId, int $branchId): bool
     {
-        if (strtolower((string) $user->role) === 'super_admin') {
-            return true;
-        }
-
         $branchTenantId = (int) (DB::table('branches')->where('id', $branchId)->value('tenant_id') ?? 0);
 
-        if ($branchTenantId <= 0 || !$user->canAccessTenant($branchTenantId)) {
+        if ($branchTenantId <= 0) {
+            return false;
+        }
+
+        if (strtolower((string) $user->role) === 'super_admin') {
+            return $headerTenantId <= 0 || $branchTenantId === $headerTenantId;
+        }
+
+        if (!$user->canAccessTenant($branchTenantId)) {
             return false;
         }
 

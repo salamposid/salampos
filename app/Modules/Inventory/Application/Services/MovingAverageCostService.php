@@ -56,8 +56,16 @@ class MovingAverageCostService
         $currentTotalValue = $costBalance ? (float) $costBalance->total_value : 0.0;
 
         // Rumus Moving Average Cost resmi:
-        // Jika saldo stok awal <= 0 (misal akibat transaksi minus), new cost = incoming price
-        if ($currentQty <= 0) {
+        // Jika saldo awal negatif (akibat penjualan saat stok minus), penerimaan menutup defisit lebih dulu
+        if ($currentQty < 0) {
+            $newTotalQty = $currentQty + $incomingQty;
+            if ($newTotalQty <= 0) {
+                $newCost = $currentCost > 0 ? $currentCost : $incomingUnitPrice;
+            } else {
+                $newCost = $incomingUnitPrice;
+            }
+            $newTotalValue = round($newTotalQty * $newCost, 4);
+        } elseif ($currentQty == 0.0) {
             $newCost = $incomingUnitPrice;
             $newTotalQty = $incomingQty;
             $newTotalValue = round($newTotalQty * $newCost, 4);
@@ -116,7 +124,7 @@ class MovingAverageCostService
         }
 
         $currentCost = (float) $costBalance->moving_average_cost;
-        $newQty = max(0.0, (float) $costBalance->total_quantity - $outboundQty);
+        $newQty = (float) $costBalance->total_quantity - $outboundQty;
         $newTotalValue = round($newQty * $currentCost, 4);
 
         $costBalance->update([

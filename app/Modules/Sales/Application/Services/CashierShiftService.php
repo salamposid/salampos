@@ -35,7 +35,7 @@ class CashierShiftService
             $openingCash,
             $notes
         ) {
-            // Cek apakah user atau register sudah memiliki shift yang berstatus 'open'
+            // Cek apakah user atau register sudah memiliki shift yang berstatus 'open' dengan row lock
             $existingShift = CashierShift::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('status', 'open')
@@ -43,6 +43,7 @@ class CashierShiftService
                     $q->where('user_id', $userId)
                       ->orWhere('cash_register_id', $cashRegisterId);
                 })
+                ->lockForUpdate()
                 ->first();
 
             if ($existingShift) {

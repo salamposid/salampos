@@ -68,9 +68,14 @@ class AccountsReceivableService
                 'notes' => "Piutang Penjualan Faktur {$sale->invoice_number}",
             ]);
 
-            // Jurnal Double-Entry Otomatis saat Piutang Terbit (SAK EMKM Basis Akrual):
-            // Debit: Piutang Usaha (accounts_receivable)
-            // Kredit: Pendapatan Penjualan (sales_revenue)
+            // Hanya buat jurnal piutang bila jurnal penjualan (source_type='sale') belum memposting piutang atas faktur ini
+            $saleJournalExists = \App\Modules\Finance\Domain\Models\JournalEntry::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('source_type', 'sale')
+                ->where('source_id', $sale->id)
+                ->where('status', 'posted')
+                ->exists();
+
             $mappings = AccountMapping::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->pluck('account_id', 'event_type')
@@ -79,7 +84,7 @@ class AccountsReceivableService
             $arAccId = $mappings['accounts_receivable'] ?? null;
             $salesAccId = $mappings['sales_revenue'] ?? null;
 
-            if ($arAccId && $salesAccId) {
+            if (!$saleJournalExists && $arAccId && $salesAccId) {
                 $this->glService->postJournal(
                     tenantId: $tenantId,
                     lines: [

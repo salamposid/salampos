@@ -143,10 +143,13 @@ class SalesReturnService
                     ->where('sale_id', $sale->id)
                     ->firstOrFail();
 
-                // Validasi batas maksimum kuantitas yang bisa diretur
-                $alreadyReturned = (float) SalesReturnItem::withoutGlobalScopes()
-                    ->where('sale_item_id', $saleItemId)
-                    ->sum('quantity');
+                // Validasi batas maksimum kuantitas yang bisa diretur (kecualikan retur yang dibatalkan)
+                $alreadyReturned = (float) \Illuminate\Support\Facades\DB::table('sales_return_items as sri')
+                    ->join('sales_returns as sr', 'sr.id', '=', 'sri.sales_return_id')
+                    ->where('sri.tenant_id', $tenantId)
+                    ->where('sri.sale_item_id', $saleItemId)
+                    ->where('sr.status', '!=', 'cancelled')
+                    ->sum('sri.quantity');
 
                 $maxAvailable = (float) $saleItem->quantity - $alreadyReturned;
                 if ($returnQty > $maxAvailable) {
@@ -155,7 +158,12 @@ class SalesReturnService
                     ]);
                 }
 
-                $unitPrice = (float) $saleItem->unit_price;
+                // Hitung nilai bersih proporsional item (setelah diskon & pajak per item)
+                $soldQty = max(0.0001, (float) $saleItem->quantity);
+                $netUnitPrice = ((float) ($saleItem->total ?? 0) > 0)
+                    ? ((float) $saleItem->total / $soldQty)
+                    : (float) $saleItem->unit_price;
+                $unitPrice = round($netUnitPrice, 4);
                 $itemSubtotal = round($returnQty * $unitPrice, 4);
                 $totalRefund += $itemSubtotal;
 
@@ -171,13 +179,23 @@ class SalesReturnService
                     'return_reason' => $retItem['return_reason'] ?? $reason,
                 ]);
 
+                // Gunakan HPP historis saat terjual atau Moving Average berjalan (jangan 0)
+                $restoreUnitCost = (float) ($saleItem->unit_cost ?? 0);
+                if ($restoreUnitCost <= 0) {
+                    $restoreUnitCost = (float) (\Illuminate\Support\Facades\DB::table('inventory_cost_balances')
+                        ->where('tenant_id', $tenantId)
+                        ->where('warehouse_id', $sale->warehouse_id)
+                        ->where('product_variant_id', $saleItem->product_variant_id)
+                        ->value('moving_average_cost') ?? 0);
+                }
+
                 // Restorasi stok fisik ke gudang persediaan
                 $this->inventoryService->recordStockIn(
                     tenantId: $tenantId,
                     warehouseId: $sale->warehouse_id,
                     productVariantId: $saleItem->product_variant_id,
                     quantity: $returnQty,
-                    unitCost: 0, // Menggunakan Moving Average aktual sistem
+                    unitCost: $restoreUnitCost,
                     transactionType: 'sales_return',
                     referenceType: 'sales_returns',
                     referenceId: $salesReturn->id,
@@ -186,9 +204,18 @@ class SalesReturnService
                 );
             }
 
+            // Batasi total refund agar tidak melebihi nominal yang benar-benar dibayar pelanggan
+            $previousRefunded = (float) PaymentRefund::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sale_id', $sale->id)
+                ->where('status', 'completed')
+                ->sum('refund_amount');
+            $maxRefundable = max(0.0, (float) $sale->paid_amount - $previousRefunded);
+            $effectiveRefund = min($totalRefund, $maxRefundable);
+
             // Perbarui total pengembalian dana
             $salesReturn->update([
-                'total_refund_amount' => $totalRefund,
+                'total_refund_amount' => $effectiveRefund,
             ]);
 
             // Buat catatan Payment Refund
@@ -198,7 +225,7 @@ class SalesReturnService
                 'sale_id' => $sale->id,
                 'payment_id' => null,
                 'refund_number' => $refundNumber,
-                'refund_amount' => $totalRefund,
+                'refund_amount' => $effectiveRefund,
                 'refund_method' => $refundMethod,
                 'reason' => $reason,
                 'status' => 'completed',

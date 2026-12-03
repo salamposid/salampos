@@ -52,8 +52,8 @@ class PurchaseOrderService
                 'total_amount' => $subtotal,
                 'status' => 'approved', // Langsung approved siap diterima
                 'notes' => $notes,
-                'created_by_user_id' => $userId ?? 1,
-                'approved_by_user_id' => $userId ?? 1,
+                'created_by_user_id' => $userId,
+                'approved_by_user_id' => $userId,
                 'approved_at' => now(),
             ]);
 

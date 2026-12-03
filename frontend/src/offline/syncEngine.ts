@@ -75,9 +75,28 @@ export class SyncEngine {
       const response = await apiClient.post('/api/v2/pos/sync/batch', payload);
 
       if (response.data && (response.data.status === 'success' || response.data.success)) {
-        // Hapus transaksi lokal yang sukses disinkronkan untuk efisiensi IndexedDB
-        await localDb.offlineSales.bulkDelete(uuids);
-        syncedCount = uuids.length;
+        const syncedUuids: string[] = response.data?.data?.synced_uuids || uuids;
+        const failedItems: Array<{ offline_sale_uuid: string; message?: string }> =
+          response.data?.data?.errors || [];
+        const failedMap = new Map(failedItems.map((f) => [f.offline_sale_uuid, f.message || 'Gagal sinkron']));
+
+        if (syncedUuids.length > 0) {
+          await localDb.offlineSales.where('offline_sale_uuid').anyOf(syncedUuids).modify({
+            sync_status: 'synced',
+            error_message: undefined,
+          });
+        }
+
+        for (const [failedUuid, errMsg] of failedMap.entries()) {
+          await localDb.offlineSales.where('offline_sale_uuid').equals(failedUuid).modify((item) => {
+            item.sync_status = 'failed';
+            item.retry_count = (item.retry_count || 0) + 1;
+            item.error_message = errMsg;
+          });
+          errors.push(errMsg);
+        }
+
+        syncedCount = syncedUuids.length;
       } else {
         // Kembalikan ke pending dengan increment retry_count
         await localDb.offlineSales.where('offline_sale_uuid').anyOf(uuids).modify((item) => {

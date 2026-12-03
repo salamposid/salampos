@@ -8,7 +8,7 @@ Route::get('/ping', function () {
     return response()->json(['module' => 'Reporting', 'status' => 'active']);
 });
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/dashboard', [AnalyticsDashboardController::class, 'getDashboard']);
     Route::get('/center', [TenantReportsController::class, 'center']);
     Route::get('/sales/daily', [AnalyticsDashboardController::class, 'getDailySales']);

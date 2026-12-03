@@ -13,7 +13,7 @@ Route::get('/ping', function () {
 Route::get('/public/reseller-register/{slug}', [PublicResellerRegistrationController::class, 'showStoreInfo']);
 Route::post('/public/reseller-register/{slug}', [PublicResellerRegistrationController::class, 'submit']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/settings', [CustomerController::class, 'getSettings']);
     Route::put('/settings', [CustomerController::class, 'updateSettings']);
     Route::get('/reseller-registration-link', [CustomerController::class, 'resellerRegistrationLink']);

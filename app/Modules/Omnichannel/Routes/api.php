@@ -15,7 +15,7 @@ Route::post('/public/store/{slug}/checkout', [PublicStorefrontController::class,
 // Webhook Marketplace (Shopee, Tokopedia, TikTok Shop, WhatsApp)
 Route::post('/webhooks/{channelCode}', [OmnichannelOrderController::class, 'handleWebhook']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/orders', [OmnichannelOrderController::class, 'orders']);
     Route::get('/cashier-queue', [OmnichannelOrderController::class, 'cashierQueue']);
     Route::post('/orders', [OmnichannelOrderController::class, 'createOrder']);

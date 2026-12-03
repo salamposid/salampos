@@ -15,9 +15,14 @@ class TenantScope implements Scope
     {
         $context = app(TenantContext::class);
 
-        // Hanya inject filter jika context tenant aktif terdeteksi
         if ($context->hasTenant()) {
             $builder->where($model->getTable() . '.tenant_id', '=', $context->id());
+            return;
+        }
+
+        // Fail-closed pada request HTTP API jika TenantContext belum terbentuk agar data lintas tenant tidak bocor
+        if (!app()->runningInConsole() && request()?->is('api/*')) {
+            $builder->whereRaw('1 = 0');
         }
     }
 }

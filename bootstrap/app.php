@@ -23,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'tenant' => \App\Core\Tenancy\IdentifyTenant::class,
             'branch' => \App\Core\Tenancy\EnforceBranchScope::class,
+            'role' => \App\Core\Authorization\EnsureTenantRole::class,
         ]);
 
         // Tolak header X-Tenant-ID yang menunjuk tenant di luar keanggotaan user

@@ -11,7 +11,7 @@ return new class extends Migration
         if (!Schema::hasTable('customer_recipients')) {
             Schema::create('customer_recipients', function (Blueprint $table) {
                 $table->id();
-                $table->unsignedBigInteger('tenant_id')->default(1)->index();
+                $table->unsignedBigInteger('tenant_id')->index();
                 $table->unsignedBigInteger('customer_id')->nullable()->index();
                 $table->string('name', 150);
                 $table->string('phone', 30)->nullable();

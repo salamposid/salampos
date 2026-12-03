@@ -157,39 +157,37 @@ class ExpenseService
                 ->where('account_name', 'like', '%Kas%')
                 ->first();
 
-            if ($expenseCoa && $cashCoa) {
-                try {
-                    $this->glService->postJournal(
-                        tenantId: $tenantId,
-                        lines: [
-                            [
-                                'account_id' => $expenseCoa->id,
-                                'debit' => $totalAmount,
-                                'credit' => 0.0,
-                                'description' => "Beban operasional {$expenseNumber}",
-                                'branch_id' => $branchId,
-                            ],
-                            [
-                                'account_id' => $cashCoa->id,
-                                'debit' => 0.0,
-                                'credit' => $totalAmount,
-                                'description' => "Pengeluaran dana dari {$account->account_name}",
-                                'branch_id' => $branchId,
-                            ],
-                        ],
-                        entryType: 'auto',
-                        sourceType: 'expense',
-                        sourceId: $expense->id,
-                        referenceNumber: $expenseNumber,
-                        description: "Pencatatan Beban {$expenseNumber}: {$payeeName}",
-                        branchId: $branchId,
-                        userId: $userId,
-                        entryDate: $expenseDate
-                    );
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning("Posting GL Expense Voucher failed: " . $e->getMessage());
-                }
+            if (!$expenseCoa || !$cashCoa) {
+                throw new RuntimeException("Akun COA beban atau kas/bank belum lengkap untuk membukukan voucher pengeluaran.");
             }
+
+            $this->glService->postJournal(
+                tenantId: $tenantId,
+                lines: [
+                    [
+                        'account_id' => $expenseCoa->id,
+                        'debit' => $totalAmount,
+                        'credit' => 0.0,
+                        'description' => "Beban operasional {$expenseNumber}",
+                        'branch_id' => $branchId,
+                    ],
+                    [
+                        'account_id' => $cashCoa->id,
+                        'debit' => 0.0,
+                        'credit' => $totalAmount,
+                        'description' => "Pengeluaran dana dari {$account->account_name}",
+                        'branch_id' => $branchId,
+                    ],
+                ],
+                entryType: 'auto',
+                sourceType: 'expense',
+                sourceId: $expense->id,
+                referenceNumber: $expenseNumber,
+                description: "Pencatatan Beban {$expenseNumber}: {$payeeName}",
+                branchId: $branchId,
+                userId: $userId,
+                entryDate: $expenseDate
+            );
 
             return $expense->load(['items.category', 'financialAccount']);
         });

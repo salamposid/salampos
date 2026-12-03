@@ -49,7 +49,7 @@ Dokumen ini berisi standar wajib untuk seluruh perancangan antarmuka (UI/UX), ar
   - Transaksi kasir hanya dapat diproses bila ada shift yang berstatus `open`.
   - Modal kas awal (*opening cash*), mutasi kas masuk/keluar (*cash in / cash out*), dan penutupan shift (*reconciliation*) wajib tercatat dengan rekonsiliasi selisih kas (*cash difference*).
 - **Inventori & Kartu Stok:**
-  - Penilaian stok fisik wajib menggunakan metode **FIFO (First-In, First-Out)**.
+  - Penilaian persediaan dan HPP menggunakan metode **Moving Average (Rata-Rata Bergerak)** per gudang.
   - Penjualan otomatis memotong stok di tabel `inventory_balances` dan mencatat riwayat mutasi di `inventory_transactions`.
 - **Standar Akuntansi SAK EMKM:**
   - Setiap penjualan tunai atau tempo otomatis memicu posting jurnal *double-entry* (Debit Kas/Piutang, Kredit Penjualan & Hutang PPN) agar Laporan Laba Rugi dan Neraca selalu *balanced*.

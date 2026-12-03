@@ -7,7 +7,7 @@ Route::get('/ping', function () {
     return response()->json(['module' => 'Inventory', 'status' => 'active']);
 });
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/balances', [InventoryController::class, 'balances']);
     Route::post('/adjust', [InventoryController::class, 'adjust']);
     Route::get('/transactions', [InventoryController::class, 'transactions']);

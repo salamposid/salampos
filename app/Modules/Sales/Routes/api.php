@@ -10,7 +10,7 @@ Route::get('/ping', function () {
     return response()->json(['module' => 'Sales', 'status' => 'active']);
 });
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::post('/shifts/open', [PosCashierController::class, 'openShift']);
     Route::post('/shifts/cash-movement', [PosCashierController::class, 'cashMovement']);
     Route::post('/shifts/close', [PosCashierController::class, 'closeShift']);

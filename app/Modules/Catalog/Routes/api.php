@@ -9,7 +9,7 @@ Route::get('/ping', function () {
 
 Route::get('/products/{id}/image', [ProductCatalogController::class, 'showImage']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/products', [ProductCatalogController::class, 'index']);
     Route::post('/products', [ProductCatalogController::class, 'store']);
     Route::post('/products/{id}/image', [ProductCatalogController::class, 'uploadImage']);

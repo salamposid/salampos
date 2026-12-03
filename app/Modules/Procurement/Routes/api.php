@@ -7,7 +7,7 @@ Route::get('/ping', function () {
     return response()->json(['module' => 'Procurement', 'status' => 'active']);
 });
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->group(function () {
     Route::get('/suppliers', [ProcurementController::class, 'suppliers']);
     Route::post('/suppliers', [ProcurementController::class, 'storeSupplier']);
     Route::get('/suppliers/{id}', [ProcurementController::class, 'showSupplier']);

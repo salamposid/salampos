@@ -328,4 +328,92 @@ class TenantIsolationHardeningTest extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.branch_name', 'Semua Cabang');
     }
+
+    public function test_user_without_tenant_membership_does_not_fallback_to_tenant_one(): void
+    {
+        $orphanUser = User::create([
+            'name' => 'Orphan Test User',
+            'email' => 'orphan-test-' . uniqid() . '@salampos.id',
+            'password' => bcrypt('Secret123!'),
+            'role' => 'cashier',
+            'status' => 'active',
+        ]);
+
+        $this->assertNull($orphanUser->tenant_id);
+        $this->assertNull($orphanUser->branch_id);
+
+        $this->actingAs($orphanUser, 'sanctum')
+            ->getJson('/api/v2/catalog/products')
+            ->assertStatus(400);
+    }
+
+    public function test_super_admin_cannot_use_nonexistent_or_mismatched_branch_header(): void
+    {
+        $superAdmin = User::where('role', 'super_admin')->first();
+        if (!$superAdmin) {
+            $this->markTestSkipped('Super admin user not found.');
+        }
+
+        $foreignBranchId = (int) DB::table('branches')
+            ->where('tenant_id', $this->tenantThreeId)
+            ->value('id');
+
+        $this->actingAs($superAdmin, 'sanctum')
+            ->withHeaders([
+                'X-Tenant-ID' => (string) $this->tenantOneId,
+                'X-Branch-ID' => (string) $foreignBranchId,
+            ])
+            ->getJson('/api/v2/catalog/products')
+            ->assertStatus(403);
+    }
+
+    public function test_unsigned_billing_and_omnichannel_webhooks_are_rejected(): void
+    {
+        $this->postJson('/api/v2/platform/billing/webhook/midtrans', [
+            'order_id' => 'INV-FAKE-001',
+            'transaction_status' => 'settlement',
+        ])->assertStatus(401);
+
+        $this->postJson('/api/v2/omnichannel/webhooks/shopee', [
+            'tenant_id' => $this->tenantOneId,
+            'customer_name' => 'Penipu Webhook',
+            'items' => [['product_variant_id' => 1, 'quantity' => 1, 'unit_price' => 1000]],
+        ])->assertStatus(401);
+    }
+
+    public function test_cashier_is_blocked_from_finance_procurement_billing_and_employee_list(): void
+    {
+        $cashier = User::factory()->create(['role' => 'cashier', 'status' => 'active']);
+        DB::table('tenant_users')->insert([
+            'tenant_id' => $this->tenantOneId,
+            'user_id' => $cashier->id,
+            'membership_status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // SEC-10: Cashier tidak menerima daftar PII karyawan di store-settings
+        $settingsRes = $this->actingAs($cashier, 'sanctum')
+            ->getJson('/api/v2/saas/store-settings')
+            ->assertStatus(200);
+        $this->assertSame([], $settingsRes->json('data.employees'));
+
+        // SEC-12: Cashier ditolak saat membuat invoice langganan
+        $this->actingAs($cashier, 'sanctum')
+            ->postJson('/api/v2/platform/billing/invoices', [
+                'subscription_plan_id' => 1,
+                'duration_months' => 1,
+                'payment_mode' => 'manual_transfer',
+            ])->assertStatus(403);
+
+        // SEC-17: Cashier ditolak di modul Finance
+        $this->actingAs($cashier, 'sanctum')
+            ->postJson('/api/v2/finance/journals', [])
+            ->assertStatus(403);
+
+        // SEC-18: Cashier ditolak di modul Procurement
+        $this->actingAs($cashier, 'sanctum')
+            ->postJson('/api/v2/procurement/orders', [])
+            ->assertStatus(403);
+    }
 }
