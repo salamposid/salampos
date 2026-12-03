@@ -1,0 +1,912 @@
+import React, { useState } from 'react';
+import { usePosStore } from '../../stores/usePosStore';
+import { posService } from '../../services/api/posService';
+import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
+import { syncService } from '../../services/api/syncService';
+import { calculatePointsEarned } from '../../utils/crmSettings';
+import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { v4 as uuidv4 } from 'uuid';
+import {
+  Trash2,
+  Plus,
+  Minus,
+  ShoppingCart,
+  User,
+  UserCheck,
+  CreditCard,
+  Percent,
+  Clock,
+  PauseCircle,
+  UtensilsCrossed,
+  AlertTriangle,
+  Banknote,
+  MessageSquare,
+  Loader2,
+  AlertCircle,
+} from 'lucide-react';
+
+interface CartSidebarProps {
+  onOpenCustomerModal?: () => void;
+  onOpenRecipientModal?: () => void;
+  onOpenDiscountModal?: () => void;
+}
+
+export const CartSidebar: React.FC<CartSidebarProps> = ({
+  onOpenCustomerModal,
+  onOpenRecipientModal,
+  onOpenDiscountModal,
+}) => {
+  const {
+    cart,
+    activeShift,
+    activeBranchId,
+    updateQuantity,
+    setItemQuantity,
+    setItemNote,
+    updateItemUnit,
+    removeItem,
+    clearCart,
+    removeCustomer,
+    customerId,
+    customerName,
+    customerPhone,
+    customerTier,
+    customerPoints,
+    recipientId,
+    recipientName,
+    recipientPhone,
+    recipientNotes,
+    orderNote,
+    setOrderNote,
+    enableRecipients,
+    recipientMode,
+    redeemedPoints,
+    pointsDiscount,
+    redeemPoints,
+    getSubtotal,
+    getTierDiscountAmount,
+    getTotalDiscounts,
+    getTaxAmount,
+    getRoundingAmount,
+    disableRounding,
+    setDisableRounding,
+    getGrandTotal,
+    setIsPaymentModalOpen,
+    setIsReceiptModalOpen,
+    setLastSale,
+    holdCurrentOrder,
+    heldOrders,
+    setIsHeldOrdersModalOpen,
+    orderType,
+    setOrderType,
+    selectedTable,
+    setSelectedTable,
+    setIsTableModalOpen,
+    enableFnbMode,
+    enableMultiUnit,
+  } = usePosStore();
+
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [editingQtyId, setEditingQtyId] = useState<number | null>(null);
+  const [qtyDraft, setQtyDraft] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [showOrderNoteInput, setShowOrderNoteInput] = useState(false);
+  const [orderNoteDraft, setOrderNoteDraft] = useState('');
+  const [isQuickPaying, setIsQuickPaying] = useState(false);
+  const [quickPayError, setQuickPayError] = useState<string | null>(null);
+
+  const subtotal = getSubtotal();
+  const discounts = getTotalDiscounts();
+  const tax = getTaxAmount();
+  const rounding = getRoundingAmount();
+  const grandTotal = getGrandTotal();
+  const totalItems = cart.reduce((a, b) => a + b.quantity, 0);
+
+  const handleHoldOrder = () => {
+    if (cart.length === 0) return;
+    holdCurrentOrder();
+  };
+
+  const handleToggleRedeem = () => {
+    if (redeemedPoints > 0) {
+      redeemPoints(0);
+    } else {
+      const maxPoints = Math.min(customerPoints, Math.floor(subtotal / 100));
+      redeemPoints(maxPoints);
+    }
+  };
+
+  const handleConfirmClear = () => {
+    clearCart();
+    setShowOrderNoteInput(false);
+    setOrderNoteDraft('');
+    setQuickPayError(null);
+    setShowClearConfirm(false);
+  };
+
+  const startEditingQty = (variantId: number, currentQty: number) => {
+    setEditingQtyId(variantId);
+    setQtyDraft(String(currentQty));
+  };
+
+  const commitEditingQty = (variantId: number) => {
+    const parsed = parseInt(qtyDraft, 10);
+    if (!Number.isNaN(parsed) && parsed >= 1) {
+      setItemQuantity(variantId, parsed);
+    }
+    setEditingQtyId(null);
+  };
+
+  const startEditingNote = (variantId: number, currentNote?: string) => {
+    if (editingNoteId === variantId) {
+      setEditingNoteId(null);
+      return;
+    }
+    setEditingNoteId(variantId);
+    setNoteDraft(currentNote || '');
+  };
+
+  const commitEditingNote = (variantId: number) => {
+    setItemNote(variantId, noteDraft);
+    setEditingNoteId(null);
+  };
+
+  const handleExactCashCheckout = async () => {
+    if (cart.length === 0 || isQuickPaying) return;
+    if (recipientMode === 'required' && !recipientName.trim()) {
+      setQuickPayError('Penerima barang wajib dipilih atau diisi sebelum menyelesaikan transaksi.');
+      onOpenRecipientModal?.();
+      return;
+    }
+    setIsQuickPaying(true);
+    setQuickPayError(null);
+
+    const offlineSaleId = uuidv4();
+    const itemNotesSummary = cart
+      .filter((i) => i.note)
+      .map((i) => `${i.product_name}: ${i.note}`)
+      .join('; ');
+
+    const tierDiscount = getTierDiscountAmount();
+    const cartSubtotal = Math.max(1, subtotal);
+
+    const payload = {
+      offline_sale_id: offlineSaleId,
+      branch_id: activeBranchId || 1,
+      warehouse_id: 1,
+      cashier_shift_id: activeShift ? activeShift.id : undefined,
+      customer_id: customerId || undefined,
+      recipient_id: recipientMode !== 'off' ? recipientId || undefined : undefined,
+      recipient_name: recipientMode !== 'off' ? recipientName || undefined : undefined,
+      recipient_phone: recipientMode !== 'off' ? recipientPhone || undefined : undefined,
+      recipient_notes: recipientMode !== 'off' ? recipientNotes || undefined : undefined,
+      redeem_points: redeemedPoints > 0 ? redeemedPoints : undefined,
+      order_type: orderType || 'pos',
+      disable_rounding: disableRounding,
+      table_id: selectedTable ? selectedTable.id : undefined,
+      table_number: selectedTable ? selectedTable.table_number : undefined,
+      items: cart.map((item) => ({
+        product_variant_id: item.product_variant_id,
+        quantity: item.quantity * (item.conversion_factor || 1),
+        unit_price: Math.round(item.unit_price / (item.conversion_factor || 1)),
+        discount_amount:
+          item.discount_amount +
+          (tierDiscount > 0 ? Math.round((tierDiscount * item.subtotal) / cartSubtotal) : 0),
+      })),
+      payments: [
+        {
+          payment_method_id: 1, // Tunai (Cash)
+          tender_amount: grandTotal,
+        },
+      ],
+      notes: [
+        selectedTable
+          ? `Dine-In ${selectedTable.table_number} (${selectedTable.section}) - Tamu: ${customerName}`
+          : 'Transaksi POS - Tunai Pas',
+        recipientName && recipientMode !== 'off'
+          ? `Penerima: ${recipientName}${recipientPhone ? ` (${recipientPhone})` : ''}${recipientNotes ? ` - ${recipientNotes}` : ''}`
+          : '',
+        orderNote ? `Catatan: ${orderNote}` : '',
+        itemNotesSummary,
+      ]
+        .filter(Boolean)
+        .join(' | '),
+    };
+
+    try {
+      let invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+      let saleDate = new Date().toISOString();
+
+      if (window.navigator.onLine) {
+        try {
+          const sale = await posService.checkout(payload);
+          invoiceNumber = sale.invoice_number;
+          saleDate = sale.sale_date || saleDate;
+        } catch (onlineErr: any) {
+          const isNetworkFailure =
+            !onlineErr.response || onlineErr.code === 'ERR_NETWORK' || !window.navigator.onLine;
+          if (isNetworkFailure) {
+            await syncService.queueOfflineSale(offlineSaleId, payload);
+            invoiceNumber = `OFF-${offlineSaleId.slice(0, 8).toUpperCase()}`;
+          } else {
+            const serverMsg =
+              onlineErr.response?.data?.message ||
+              onlineErr.message ||
+              'Transaksi Tunai Pas ditolak oleh server.';
+            throw new Error(serverMsg);
+          }
+        }
+      } else {
+        await syncService.queueOfflineSale(offlineSaleId, payload);
+        invoiceNumber = `OFF-${offlineSaleId.slice(0, 8).toUpperCase()}`;
+      }
+
+      setLastSale({
+        invoice_number: invoiceNumber,
+        sale_date: saleDate,
+        items: cart,
+        subtotal: getSubtotal(),
+        tax: getTaxAmount(),
+        tax_enabled: getEffectiveTaxConfig().taxEnabled,
+        tax_label: getEffectiveTaxConfig().taxLabel,
+        rounding: getRoundingAmount(),
+        rounding_label: getEffectiveTaxConfig().roundingLabel,
+        grand_total: grandTotal,
+        paid_amount: grandTotal,
+        change_amount: 0,
+        payment_method: 'CASH',
+        customer_name: customerName,
+        customer_phone: customerPhone || undefined,
+        recipient_name: recipientMode !== 'off' ? recipientName || undefined : undefined,
+        recipient_phone: recipientMode !== 'off' ? recipientPhone || undefined : undefined,
+        recipient_notes: recipientMode !== 'off' ? recipientNotes || undefined : undefined,
+        order_note: orderNote || undefined,
+        order_type: orderType,
+        table_number: selectedTable?.table_number,
+        points_earned: customerId ? calculatePointsEarned(grandTotal, customerTier) : 0,
+        points_redeemed: redeemedPoints,
+        is_offline: invoiceNumber.startsWith('OFF-'),
+      });
+
+      if (selectedTable) {
+        setSelectedTable(null);
+      }
+
+      clearCart();
+      setIsReceiptModalOpen(true);
+    } catch (err: any) {
+      setQuickPayError(err.message || 'Gagal memproses pembayaran Tunai Pas.');
+    } finally {
+      setIsQuickPaying(false);
+    }
+  };
+
+  return (
+    <aside className="hidden lg:flex lg:flex-col w-full lg:w-96 bg-white border border-slate-200/90 lg:my-2.5 lg:mr-3 lg:h-[calc(100%-20px)] lg:rounded-2xl shadow-sm overflow-hidden">
+      {/* Sidebar Header: Row 1 = Pelanggan & Penerima, Row 2 = Jumlah Item, Diskon, Catatan (ikon), Tahan (terpadu) */}
+      <div className="p-3.5 border-b border-slate-200 bg-slate-50/60 space-y-2.5">
+        {/* Baris 1: Pelanggan & Penerima (jika diaktifkan) */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center min-h-[38px] flex-1 min-w-0 bg-white border border-slate-200 hover:border-[#0D9488] rounded-xl shadow-2xs overflow-hidden transition-all">
+            <button
+              type="button"
+              onClick={onOpenCustomerModal}
+              className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-bold transition-all cursor-pointer min-w-0 flex-1"
+              title="Pilih Pelanggan / Pembeli (Shortcut: F3)"
+            >
+              <User
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  customerName !== 'Pelanggan Umum' ? 'text-lime-700' : 'text-[#0D9488]'
+                }`}
+              />
+              <span className="truncate">{customerName}</span>
+              {customerPoints > 0 && (
+                <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.2 rounded-full border border-amber-300 shrink-0">
+                  ⭐ {customerPoints}
+                </span>
+              )}
+            </button>
+            {customerName !== 'Pelanggan Umum' && (
+              <button
+                type="button"
+                onClick={removeCustomer}
+                className="p-1.5 text-slate-400 hover:text-rose-600 transition-colors"
+                title="Hapus Pelanggan"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {recipientMode !== 'off' && enableRecipients && (
+            <button
+              type="button"
+              onClick={onOpenRecipientModal}
+              className={`min-h-[38px] flex-1 flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer shadow-2xs min-w-0 ${
+                recipientName
+                  ? 'bg-teal-50 hover:bg-teal-100 border-teal-300 text-[#0F766E]'
+                  : recipientMode === 'required'
+                  ? 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900'
+                  : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-600'
+              }`}
+              title={
+                recipientMode === 'required'
+                  ? 'Pilih Penerima Barang (Wajib sebelum bayar)'
+                  : 'Pilih Penerima Barang (Jasa Titip / Reseller)'
+              }
+            >
+              <UserCheck
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  recipientName
+                    ? 'text-[#0D9488]'
+                    : recipientMode === 'required'
+                    ? 'text-amber-600'
+                    : 'text-slate-400'
+                }`}
+              />
+              <span className="truncate">
+                {recipientName || (recipientMode === 'required' ? 'Penerima *' : 'Penerima')}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Baris 2: Jumlah Item (+ Tukar Poin) di kiri; Diskon, Catatan (ikon saja), Tahan (terpadu + badge), Kosongkan di kanan */}
+        <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 gap-1.5">
+          <div className="flex items-center space-x-1.5 min-w-0">
+            <span className="text-xs text-slate-600 font-bold tabular-nums shrink-0">
+              {totalItems} item
+            </span>
+
+            {customerPoints > 0 && (
+              <button
+                type="button"
+                onClick={handleToggleRedeem}
+                className={`min-h-[34px] px-2 py-1 rounded-lg text-[10px] font-bold border flex items-center space-x-1 transition-all cursor-pointer truncate ${
+                  redeemedPoints > 0
+                    ? 'bg-amber-100 border-amber-300 text-amber-900 shadow-2xs'
+                    : 'bg-white border-amber-200 text-amber-700 hover:bg-amber-50'
+                }`}
+                title="Tukar poin pelanggan menjadi diskon"
+              >
+                <span className="truncate">
+                  ⭐ {redeemedPoints > 0 ? 'Batal Poin' : `Tukar (${customerPoints})`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center space-x-1.5 shrink-0">
+            {/* Diskon (dipindah ke bawah di sebelah kiri Catatan & Tahan) */}
+            <button
+              type="button"
+              onClick={onOpenDiscountModal}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-bold flex items-center space-x-1 transition-all cursor-pointer shrink-0 shadow-2xs ${
+                discounts > 0 || pointsDiscount > 0
+                  ? 'bg-lime-100 hover:bg-lime-200 border-lime-300 text-lime-900'
+                  : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-700 hover:text-[#0F766E]'
+              }`}
+              title={
+                discounts > 0 || pointsDiscount > 0
+                  ? `Diskon aktif: -Rp ${(discounts + pointsDiscount).toLocaleString('id-ID')} (Shortcut: F4)`
+                  : 'Tambah Diskon (Shortcut: F4)'
+              }
+            >
+              <Percent className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {discounts > 0 || pointsDiscount > 0
+                  ? `-Rp ${(discounts + pointsDiscount).toLocaleString('id-ID')}`
+                  : 'Diskon'}
+              </span>
+            </button>
+
+            {/* Catatan (Hanya Ikon, diletakkan di sebelah kiri Tahan) */}
+            <button
+              type="button"
+              onClick={() => {
+                setOrderNoteDraft(orderNote || '');
+                setShowOrderNoteInput((prev) => !prev);
+              }}
+              className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl border transition-all relative cursor-pointer shadow-2xs ${
+                orderNote
+                  ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
+                  : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-600 hover:text-[#0F766E]'
+              }`}
+              title={orderNote ? `Catatan Nota: ${orderNote}` : 'Tambah Catatan Transaksi'}
+              aria-label="Catatan Transaksi"
+            >
+              <MessageSquare className="w-4 h-4" />
+              {orderNote && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#0D9488]" />
+              )}
+            </button>
+
+            {/* Tombol Tahan Terpadu (Daftar Transaksi Ditahan + Tahan Nota, dengan badge jumlah di dalamnya) */}
+            <button
+              type="button"
+              onClick={() => setIsHeldOrdersModalOpen(true)}
+              className={`min-h-[36px] px-2.5 py-1 rounded-xl border text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer shadow-2xs ${
+                heldOrders.length > 0
+                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                  : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-400'
+              }`}
+              title="Tahan Nota & Daftar Transaksi Ditahan [F9]"
+            >
+              <PauseCircle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>Tahan</span>
+              {heldOrders.length > 0 && (
+                <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#0D9488] text-white text-[10px] flex items-center justify-center font-bold tabular-nums">
+                  {heldOrders.length}
+                </span>
+              )}
+            </button>
+
+            {/* Tombol Kosongkan Keranjang / Reset Pelanggan & Penerima */}
+            {(cart.length > 0 ||
+              customerName !== 'Pelanggan Umum' ||
+              Boolean(recipientName) ||
+              Boolean(orderNote)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickPayError(null);
+                  if (cart.length > 0) {
+                    setShowClearConfirm(true);
+                  } else {
+                    clearCart();
+                    setShowOrderNoteInput(false);
+                    setOrderNoteDraft('');
+                  }
+                }}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer border border-transparent hover:border-rose-200"
+                title={
+                  cart.length > 0
+                    ? 'Kosongkan Nota / Keranjang'
+                    : 'Reset Pelanggan ke Umum & Hapus Penerima'
+                }
+                aria-label={
+                  cart.length > 0
+                    ? 'Kosongkan Keranjang Belanja'
+                    : 'Reset Pelanggan ke Umum dan Hapus Penerima'
+                }
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Input / Preview Catatan Nota (muncul saat ikon Catatan diklik atau sudah ada catatan) */}
+        {showOrderNoteInput ? (
+          <div className="flex items-center gap-1.5 pt-2 border-t border-slate-200/60">
+            <input
+              type="text"
+              value={orderNoteDraft}
+              onChange={(e) => setOrderNoteDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  setOrderNote(orderNoteDraft.trim());
+                  setShowOrderNoteInput(false);
+                } else if (e.key === 'Escape') {
+                  setShowOrderNoteInput(false);
+                }
+              }}
+              autoFocus
+              placeholder="Catatan nota / tujuan titipan..."
+              className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-teal-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setOrderNote(orderNoteDraft.trim());
+                setShowOrderNoteInput(false);
+              }}
+              className="px-3 py-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold rounded-xl cursor-pointer"
+            >
+              Simpan
+            </button>
+          </div>
+        ) : (
+          orderNote && (
+            <div
+              onClick={() => {
+                setOrderNoteDraft(orderNote);
+                setShowOrderNoteInput(true);
+              }}
+              className="px-2.5 py-1.5 bg-teal-50/80 border border-teal-200 rounded-xl text-[11px] text-[#0F766E] flex items-center justify-between gap-2 cursor-pointer hover:bg-teal-100/70 transition-colors"
+              title="Klik untuk ubah catatan nota"
+            >
+              <span className="truncate font-medium">Catatan: {orderNote}</span>
+            </div>
+          )
+        )}
+
+        {/* Order Type & Table Selector (Hanya tampil jika Mode Usaha F&B / Resto aktif) */}
+        {enableFnbMode && (
+          <div className="flex items-center justify-between pt-2 border-t border-slate-200/60">
+            <div className="flex items-center space-x-1.5">
+              <button
+                type="button"
+                onClick={() => setIsTableModalOpen(true)}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-extrabold flex items-center space-x-1 transition-all cursor-pointer ${
+                  orderType === 'dine_in'
+                    ? 'bg-[#0F766E] text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-700 hover:border-teal-400'
+                }`}
+                title="Pilih Meja Restoran (Dine-In)"
+              >
+                <UtensilsCrossed className="w-3.5 h-3.5" />
+                <span>{selectedTable ? selectedTable.table_number : 'Meja Dine-In'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderType(orderType === 'takeaway' ? 'pos' : 'takeaway');
+                  if (orderType !== 'takeaway') setSelectedTable(null);
+                }}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                  orderType === 'takeaway'
+                    ? 'bg-amber-600 text-white shadow-2xs'
+                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+                title="Pesanan Dibawa Pulang"
+              >
+                Takeaway
+              </button>
+            </div>
+
+            <span className="text-[10px] uppercase font-mono font-bold text-slate-500">
+              {orderType === 'dine_in' ? 'Dine-In' : orderType === 'takeaway' ? 'Takeaway' : 'Retail'}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Cart Items List */}
+      <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3">
+        {cart.map((item) => (
+          <div
+            key={item.product_variant_id}
+            className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-300 transition-all space-y-1 shadow-sm"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex-1 min-w-0">
+                <h5 className="text-xs font-bold text-slate-800 line-clamp-2 leading-snug">
+                  {item.product_name}
+                </h5>
+                <div className="flex items-center space-x-1.5 text-[11px] text-slate-600 mt-0.5">
+                  <span className="font-semibold text-slate-700 tabular-nums">
+                    Rp {item.unit_price.toLocaleString('id-ID')}
+                  </span>
+                  {item.unit_name && <span className="text-slate-400">/ {item.unit_name}</span>}
+                </div>
+                {item.discount_amount > 0 && (
+                  <p className="text-[10px] font-bold text-[#0D9488] mt-0.5 tabular-nums">
+                    Hemat: Rp {item.discount_amount.toLocaleString('id-ID')}
+                  </p>
+                )}
+              </div>
+
+              <div className="text-right shrink-0">
+                <p className="text-xs font-black text-slate-900 tabular-nums">
+                  Rp {item.subtotal.toLocaleString('id-ID')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => startEditingNote(item.product_variant_id, item.note)}
+                  className={`mt-1 inline-flex items-center justify-center p-1 rounded-lg transition-colors cursor-pointer ${
+                    item.note
+                      ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
+                      : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'
+                  }`}
+                  title={item.note ? `Ubah catatan: ${item.note}` : 'Tambah catatan item'}
+                  aria-label="Catatan item"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {item.note && editingNoteId !== item.product_variant_id && (
+              <p className="text-[11px] text-teal-800 bg-teal-50/70 border border-teal-100 rounded-lg px-2.5 py-1">
+                Catatan: {item.note}
+              </p>
+            )}
+
+            {editingNoteId === item.product_variant_id && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitEditingNote(item.product_variant_id);
+                    } else if (e.key === 'Escape') {
+                      setEditingNoteId(null);
+                    }
+                  }}
+                  autoFocus
+                  placeholder="Contoh: tanpa es, bungkus terpisah..."
+                  className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-teal-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+                <button
+                  type="button"
+                  onClick={() => commitEditingNote(item.product_variant_id)}
+                  className="px-2.5 py-1.5 bg-[#0D9488] text-white text-[11px] font-bold rounded-lg hover:bg-[#0F766E] cursor-pointer"
+                >
+                  Simpan
+                </button>
+              </div>
+            )}
+
+            {/* Multi-Satuan Selector Pills & 44px Quantity Controls */}
+            <div className="pt-2 border-t border-slate-200/50 flex items-center justify-between gap-2">
+              <div className="flex items-center space-x-1 flex-wrap gap-y-1">
+                {enableMultiUnit && item.available_units && item.available_units.length > 0 ? (
+                  item.available_units.map((u) => {
+                    const isUnitActive = (item.unit_name || 'Pcs') === u.unit_name;
+                    return (
+                      <button
+                        key={u.unit_name}
+                        type="button"
+                        onClick={() => updateItemUnit(item.product_variant_id, u.unit_name)}
+                        className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-all cursor-pointer ${
+                          isUnitActive
+                            ? 'bg-[#0F766E] text-white border-[#0F766E] shadow-2xs'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                        }`}
+                        title={`Pilih satuan ${u.unit_name}`}
+                      >
+                        {u.unit_name}
+                      </button>
+                    );
+                  })
+                ) : (
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-600">
+                    {item.unit_name || 'Pcs'}
+                  </span>
+                )}
+              </div>
+
+              {/* Quantity Stepper (compact 32px) & Remove */}
+              <div className="flex items-center gap-1 shrink-0">
+                <div className="inline-flex items-center bg-white border border-slate-200 rounded-lg divide-x divide-slate-100 overflow-hidden h-8">
+                  <button
+                    type="button"
+                    onClick={() => updateQuantity(item.product_variant_id, -1)}
+                    aria-label={`Kurangi jumlah ${item.product_name}`}
+                    className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-rose-600 hover:bg-rose-50 active:bg-rose-100 transition-colors cursor-pointer"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+
+                  {editingQtyId === item.product_variant_id ? (
+                    <FormattedNumberInput
+                      min={1}
+                      value={Number(qtyDraft) || 0}
+                      onChange={(val) => setQtyDraft(val > 0 ? String(val) : '')}
+                      onBlur={() => commitEditingQty(item.product_variant_id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitEditingQty(item.product_variant_id);
+                        } else if (e.key === 'Escape') {
+                          setEditingQtyId(null);
+                        }
+                      }}
+                      autoFocus
+                      aria-label={`Ubah jumlah ${item.product_name}`}
+                      className="w-12 h-8 text-center text-[11px] font-bold text-slate-900 tabular-nums bg-teal-50/50 focus:outline-none focus:ring-1 focus:ring-inset focus:ring-[#0D9488]"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startEditingQty(item.product_variant_id, item.quantity)}
+                      title="Klik untuk ketik jumlah langsung"
+                      aria-label={`Jumlah ${item.quantity}, klik untuk ubah langsung`}
+                      className="min-w-[26px] h-8 px-1 text-center text-[11px] font-bold text-slate-900 tabular-nums hover:bg-teal-50/70 hover:text-[#0F766E] transition-colors cursor-text"
+                    >
+                      {item.quantity}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => updateQuantity(item.product_variant_id, 1)}
+                    aria-label={`Tambah jumlah ${item.product_name}`}
+                    className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-[#0F766E] hover:bg-teal-50 active:bg-teal-100 transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => removeItem(item.product_variant_id)}
+                  aria-label={`Hapus ${item.product_name} dari keranjang`}
+                  className="w-8 h-8 flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                  title="Hapus item"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ))}
+
+        {cart.length === 0 && (
+          <div className="h-64 flex flex-col items-center justify-center text-slate-500 space-y-2">
+            <ShoppingCart className="w-12 h-12 stroke-1 text-slate-400 mb-1" />
+            <p className="text-xs font-bold text-slate-600">Keranjang kasir masih kosong.</p>
+            <p className="text-[11px] text-slate-500">Pindai barcode atau pilih produk di sebelah kiri.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Financial Summary & Checkout CTA */}
+      <div className="p-4 border-t border-slate-200 bg-slate-50 space-y-3">
+        {quickPayError && (
+          <div
+            role="alert"
+            className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start space-x-2 text-[11px] text-rose-700"
+          >
+            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+            <span>{quickPayError}</span>
+          </div>
+        )}
+
+        {cart.length > 0 && (
+          <div className="space-y-1.5 text-xs">
+            <div className="flex justify-between text-slate-600">
+              <span>Subtotal ({totalItems} item)</span>
+              <span className="tabular-nums font-semibold">Rp {subtotal.toLocaleString('id-ID')}</span>
+            </div>
+
+            {discounts > 0 && (
+              <div className="flex justify-between text-[#0D9488] font-bold">
+                <span>Diskon</span>
+                <span className="tabular-nums">-Rp {discounts.toLocaleString('id-ID')}</span>
+              </div>
+            )}
+
+            {pointsDiscount > 0 && (
+              <div className="flex justify-between text-amber-700 font-bold">
+                <span>Tukar Poin Member ({redeemedPoints} pt)</span>
+                <span className="tabular-nums">-Rp {pointsDiscount.toLocaleString('id-ID')}</span>
+              </div>
+            )}
+
+            {(() => {
+              const taxCfg = getEffectiveTaxConfig();
+              if (!taxCfg.taxEnabled) return null;
+              return (
+                <div className="flex justify-between text-slate-600">
+                  <span>
+                    {taxCfg.taxLabel}
+                    {taxCfg.taxInclusive ? ' (Termasuk Harga)' : ''}
+                  </span>
+                  <span className="tabular-nums font-semibold">Rp {tax.toLocaleString('id-ID')}</span>
+                </div>
+              );
+            })()}
+
+            {(getEffectiveTaxConfig().roundingMode > 0 || rounding !== 0) && (
+              <div className="flex justify-between items-center text-slate-600">
+                <div className="flex items-center gap-1.5">
+                  <span>{getEffectiveTaxConfig().roundingLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDisableRounding(!disableRounding)}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
+                      disableRounding
+                        ? 'bg-slate-100 text-slate-500 border-slate-300 hover:bg-slate-200'
+                        : 'bg-teal-50 text-[#0F766E] border-teal-200 hover:bg-teal-100'
+                    }`}
+                    title="Klik untuk aktif/nonaktifkan pembulatan pada transaksi ini"
+                  >
+                    {disableRounding ? 'Nonaktif' : 'Aktif'}
+                  </button>
+                </div>
+                <span className="tabular-nums font-semibold">
+                  {rounding >= 0 ? '' : '-'}Rp {Math.abs(rounding).toLocaleString('id-ID')}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="pt-1 border-t border-slate-200 flex justify-between items-baseline">
+          <span className="text-sm font-bold text-slate-900">Total Pembayaran</span>
+          <span className="text-xl font-black text-[#0F766E] tabular-nums">
+            Rp {grandTotal.toLocaleString('id-ID')}
+          </span>
+        </div>
+
+        {/* Action Buttons: Tunai Pas (1-Klik) & Bayar [F8] */}
+        <div className="grid grid-cols-12 gap-2">
+          <button
+            type="button"
+            onClick={handleExactCashCheckout}
+            disabled={cart.length === 0 || isQuickPaying}
+            title="Selesaikan langsung dengan uang tunai pas"
+            className={`col-span-5 min-h-[48px] px-3 rounded-xl font-bold text-xs flex items-center justify-center space-x-1.5 transition-all ${
+              cart.length > 0 && !isQuickPaying
+                ? 'bg-white border-2 border-[#0D9488] text-[#0F766E] hover:bg-teal-50 cursor-pointer active:scale-98'
+                : 'bg-slate-100 border border-slate-200 text-slate-400 cursor-not-allowed'
+            }`}
+          >
+            {isQuickPaying ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Banknote className="w-4 h-4 shrink-0" />
+            )}
+            <span>Tunai Pas</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (recipientMode === 'required' && !recipientName.trim()) {
+                setQuickPayError('Penerima barang wajib dipilih atau diisi sebelum menyelesaikan transaksi.');
+                onOpenRecipientModal?.();
+                return;
+              }
+              setQuickPayError(null);
+              setIsPaymentModalOpen(true);
+            }}
+            disabled={cart.length === 0 || isQuickPaying}
+            title="Proses Pembayaran (Shortcut: F8)"
+            className={`col-span-7 min-h-[48px] px-4 rounded-xl font-bold text-sm shadow-md flex items-center justify-center space-x-2 transition-all ${
+              cart.length > 0 && !isQuickPaying
+                ? 'bg-[#0D9488] hover:bg-[#0F766E] active:bg-[#115E59] text-white cursor-pointer active:scale-98 shadow-teal-900/20'
+                : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+            }`}
+          >
+            <CreditCard className="w-4 h-4 shrink-0" />
+            <span className="truncate">Bayar</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Confirmation Dialog for Clear Cart */}
+      {showClearConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 border border-slate-200">
+            <div className="flex items-center space-x-2.5 text-rose-600 mb-2">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-base font-bold text-slate-900">Kosongkan Keranjang?</h3>
+            </div>
+            <p className="text-xs text-slate-600 mb-6 leading-relaxed">
+              Seluruh {totalItems} item dalam keranjang belanja ini akan dihapus
+              {customerName !== 'Pelanggan Umum' || recipientName
+                ? ' serta data pelanggan dan penerima direset ke Umum'
+                : ''}
+              . Anda yakin ingin melanjutkan?
+            </p>
+            <div className="flex justify-end space-x-2">
+              <button
+                type="button"
+                onClick={() => setShowClearConfirm(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmClear}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs transition-colors"
+              >
+                Ya, Kosongkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </aside>
+  );
+};

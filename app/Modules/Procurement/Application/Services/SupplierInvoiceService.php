@@ -1,0 +1,361 @@
+<?php
+
+namespace App\Modules\Procurement\Application\Services;
+
+use App\Core\Events\EventEnvelope;
+use App\Core\Outbox\OutboxService;
+use App\Modules\Finance\Application\Services\AccountsPayableService;
+use App\Modules\Finance\Application\Services\GeneralLedgerService;
+use App\Modules\Finance\Domain\Models\ChartOfAccount;
+use App\Modules\Procurement\Domain\Models\GoodsReceipt;
+use App\Modules\Procurement\Domain\Models\GoodsReceiptItem;
+use App\Modules\Procurement\Domain\Models\PurchaseLandedCost;
+use App\Modules\Procurement\Domain\Models\PurchaseLandedCostAllocation;
+use App\Modules\Procurement\Domain\Models\PurchaseOrder;
+use App\Modules\Procurement\Domain\Models\Supplier;
+use App\Modules\Procurement\Domain\Models\SupplierInvoice;
+use App\Modules\Procurement\Domain\Models\SupplierInvoiceItem;
+use App\Modules\Procurement\Domain\Models\SupplierInvoiceReceipt;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use InvalidArgumentException;
+use RuntimeException;
+
+class SupplierInvoiceService
+{
+    public function __construct(
+        protected AccountsPayableService $apService,
+        protected GeneralLedgerService $glService,
+        protected OutboxService $outboxService
+    ) {}
+
+    /**
+     * Catat Faktur Tagihan Pemasok (Supplier Invoice / Bill) dengan 3-Way Matching
+     */
+    public function createSupplierInvoice(
+        int $tenantId,
+        int $branchId,
+        int $supplierId,
+        string $supplierInvoiceNumber,
+        string $invoiceDate,
+        string $dueDate,
+        ?int $purchaseOrderId = null,
+        array $items = [],
+        array $goodsReceiptIds = [],
+        float $discountAmount = 0.0,
+        float $taxAmount = 0.0,
+        ?string $notes = null,
+        ?int $userId = null
+    ): SupplierInvoice {
+        if (empty($items)) {
+            throw new InvalidArgumentException("Item tagihan supplier tidak boleh kosong.");
+        }
+
+        return DB::transaction(function () use (
+            $tenantId,
+            $branchId,
+            $supplierId,
+            $supplierInvoiceNumber,
+            $invoiceDate,
+            $dueDate,
+            $purchaseOrderId,
+            $items,
+            $goodsReceiptIds,
+            $discountAmount,
+            $taxAmount,
+            $notes,
+            $userId
+        ) {
+            $supplier = Supplier::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $supplierId)
+                ->firstOrFail();
+
+            // 1. Generate Nomor Tagihan Internal
+            $dateStr = Carbon::parse($invoiceDate)->format('Ymd');
+            $countToday = SupplierInvoice::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereDate('created_at', Carbon::today())
+                ->count() + 1;
+            $invoiceNumber = sprintf('BILL-%s-%04d', $dateStr, $countToday);
+
+            // 2. Hitung Nilai Subtotal & Total
+            $subtotal = 0.0;
+            $calculatedItems = [];
+            foreach ($items as $itemInput) {
+                $qty = (float) $itemInput['quantity'];
+                $price = (float) $itemInput['unit_price'];
+                $disc = (float) ($itemInput['discount_amount'] ?? 0.0);
+                $taxRate = (float) ($itemInput['tax_rate'] ?? 0.0);
+
+                $lineSubtotal = round($qty * $price, 4);
+                $lineTax = round(($lineSubtotal - $disc) * ($taxRate / 100), 4);
+                $lineTotal = round($lineSubtotal - $disc + $lineTax, 4);
+
+                $subtotal += $lineSubtotal;
+
+                $calculatedItems[] = [
+                    'goods_receipt_item_id' => $itemInput['goods_receipt_item_id'] ?? null,
+                    'product_variant_id' => $itemInput['product_variant_id'] ?? null,
+                    'quantity' => $qty,
+                    'unit_price' => $price,
+                    'discount_amount' => $disc,
+                    'tax_rate' => $taxRate,
+                    'tax_amount' => $lineTax,
+                    'subtotal' => $lineSubtotal,
+                    'total' => $lineTotal,
+                ];
+            }
+
+            $totalAmount = max(0.0, round($subtotal - $discountAmount + $taxAmount, 4));
+
+            // 3. Simpan Header Supplier Invoice
+            $invoice = SupplierInvoice::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'supplier_id' => $supplierId,
+                'purchase_order_id' => $purchaseOrderId,
+                'invoice_number' => $invoiceNumber,
+                'supplier_invoice_number' => $supplierInvoiceNumber,
+                'invoice_date' => $invoiceDate,
+                'due_date' => $dueDate,
+                'subtotal' => $subtotal,
+                'discount_amount' => $discountAmount,
+                'tax_amount' => $taxAmount,
+                'total_amount' => $totalAmount,
+                'paid_amount' => 0.0,
+                'outstanding_amount' => $totalAmount,
+                'status' => 'unpaid',
+                'notes' => $notes,
+                'created_by_user_id' => $userId,
+            ]);
+
+            // 4. Simpan Baris Item Invoice
+            foreach ($calculatedItems as $itemData) {
+                SupplierInvoiceItem::withoutGlobalScopes()->create(array_merge($itemData, [
+                    'tenant_id' => $tenantId,
+                    'supplier_invoice_id' => $invoice->id,
+                ]));
+            }
+
+            // 5. Hubungkan dengan Tanda Terima Barang (Goods Receipts / BPB)
+            if (!empty($goodsReceiptIds)) {
+                foreach ($goodsReceiptIds as $grId) {
+                    SupplierInvoiceReceipt::withoutGlobalScopes()->firstOrCreate([
+                        'tenant_id' => $tenantId,
+                        'supplier_invoice_id' => $invoice->id,
+                        'goods_receipt_id' => (int) $grId,
+                    ]);
+                }
+            }
+
+            // 6. Hubungkan ke Modul 6 (Accounts Payable / Utang Usaha)
+            $payable = $this->apService->createFromPurchase(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                supplierId: $supplierId,
+                amount: $totalAmount,
+                dueDate: $dueDate,
+                supplierInvoiceId: $invoice->id,
+                referenceDoc: "Tagihan {$supplierInvoiceNumber} ({$invoiceNumber})"
+            );
+
+            // 7. Posting Jurnal Double-Entry SAK EMKM ke General Ledger
+            // Debit: Persediaan Barang / Beban Pembelian, Kredit: Utang Usaha
+            $inventoryCoa = ChartOfAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where(function ($q) {
+                    $q->where('account_name', 'like', '%Persediaan%')
+                      ->orWhere('account_name', 'like', '%Inventory%');
+                })
+                ->first();
+
+            $payableCoa = ChartOfAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('type', 'liability')
+                ->where(function ($q) {
+                    $q->where('account_name', 'like', '%Utang Usaha%')
+                      ->orWhere('account_name', 'like', '%Hutang Usaha%');
+                })
+                ->first();
+
+            if ($inventoryCoa && $payableCoa) {
+                try {
+                    $this->glService->postJournal(
+                        tenantId: $tenantId,
+                        lines: [
+                            [
+                                'account_id' => $inventoryCoa->id,
+                                'debit' => $totalAmount,
+                                'credit' => 0.0,
+                                'description' => "Pengakuan Pembelian Barang {$invoiceNumber} dari {$supplier->name}",
+                                'branch_id' => $branchId,
+                            ],
+                            [
+                                'account_id' => $payableCoa->id,
+                                'debit' => 0.0,
+                                'credit' => $totalAmount,
+                                'description' => "Kewajiban Utang Tagihan {$supplierInvoiceNumber}",
+                                'branch_id' => $branchId,
+                            ],
+                        ],
+                        entryType: 'auto',
+                        sourceType: 'purchase_invoice',
+                        sourceId: $invoice->id,
+                        referenceNumber: $invoiceNumber,
+                        description: "Faktur Pembelian {$supplierInvoiceNumber}: {$supplier->name}",
+                        branchId: $branchId,
+                        userId: $userId,
+                        entryDate: $invoiceDate
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning("Posting GL Supplier Invoice failed: " . $e->getMessage());
+                }
+            }
+
+            // 8. Tulis Domain Event ke Transactional Outbox
+            $envelope = EventEnvelope::create(
+                eventType: 'procurement.supplier_invoice.posted',
+                aggregateType: 'SupplierInvoice',
+                aggregateId: $invoice->id,
+                tenantId: $tenantId,
+                branchId: $branchId,
+                data: [
+                    'supplier_invoice_id' => $invoice->id,
+                    'invoice_number' => $invoiceNumber,
+                    'supplier_invoice_number' => $supplierInvoiceNumber,
+                    'supplier_id' => $supplierId,
+                    'supplier_name' => $supplier->name,
+                    'total_amount' => $totalAmount,
+                    'payable_id' => $payable->id,
+                    'due_date' => $dueDate,
+                    'posted_at' => now()->toIso8601String(),
+                ]
+            );
+            $this->outboxService->record($envelope);
+
+            return $invoice->load(['supplier', 'purchaseOrder', 'items.variant.product', 'receipts', 'payable']);
+        });
+    }
+
+    /**
+     * Catat dan Alokasikan Biaya Pengadaan Tambahan (Landed Cost) ke Goods Receipt
+     */
+    public function recordLandedCost(
+        int $tenantId,
+        int $goodsReceiptId,
+        string $costType,
+        string $costName,
+        float $amount,
+        string $allocationMethod = 'value'
+    ): PurchaseLandedCost {
+        if ($amount <= 0) {
+            throw new InvalidArgumentException("Nominal biaya landed cost harus lebih dari 0.");
+        }
+
+        return DB::transaction(function () use (
+            $tenantId,
+            $goodsReceiptId,
+            $costType,
+            $costName,
+            $amount,
+            $allocationMethod
+        ) {
+            $gr = GoodsReceipt::withoutGlobalScopes()
+                ->with('items')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $goodsReceiptId)
+                ->firstOrFail();
+
+            $landedCost = PurchaseLandedCost::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'goods_receipt_id' => $gr->id,
+                'cost_type' => $costType,
+                'cost_name' => $costName,
+                'amount' => $amount,
+                'allocation_method' => $allocationMethod,
+            ]);
+
+            // Alokasikan proporsional ke masing-masing item
+            $totalBase = 0.0;
+            foreach ($gr->items as $item) {
+                if ($allocationMethod === 'quantity') {
+                    $totalBase += (float) $item->accepted_qty;
+                } else {
+                    $totalBase += (float) ($item->accepted_qty * $item->unit_cost);
+                }
+            }
+
+            if ($totalBase > 0) {
+                foreach ($gr->items as $item) {
+                    $itemBase = ($allocationMethod === 'quantity')
+                        ? (float) $item->accepted_qty
+                        : (float) ($item->accepted_qty * $item->unit_cost);
+
+                    $portion = $itemBase / $totalBase;
+                    $allocatedAmount = round($amount * $portion, 4);
+
+                    PurchaseLandedCostAllocation::withoutGlobalScopes()->create([
+                        'tenant_id' => $tenantId,
+                        'purchase_landed_cost_id' => $landedCost->id,
+                        'goods_receipt_item_id' => $item->id,
+                        'allocated_amount' => $allocatedAmount,
+                    ]);
+                }
+            }
+
+            return $landedCost->load('allocations');
+        });
+    }
+
+    /**
+     * Ambil Daftar Faktur Tagihan Supplier
+     */
+    public function getInvoices(
+        int $tenantId,
+        ?int $supplierId = null,
+        ?string $status = null,
+        ?string $search = null,
+        int $perPage = 20
+    ): LengthAwarePaginator {
+        $query = SupplierInvoice::withoutGlobalScopes()
+            ->with(['supplier', 'purchaseOrder', 'payable'])
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('id');
+
+        if ($supplierId) {
+            $query->where('supplier_id', $supplierId);
+        }
+
+        if ($status) {
+            $query->where('status', $status);
+        }
+
+        if ($search) {
+            $query->where(function ($q) use ($search) {
+                $q->where('invoice_number', 'like', "%{$search}%")
+                  ->orWhere('supplier_invoice_number', 'like', "%{$search}%")
+                  ->orWhereHas('supplier', function ($sq) use ($search) {
+                      $sq->where('name', 'like', "%{$search}%");
+                  });
+            });
+        }
+
+        return $query->paginate($perPage);
+    }
+
+    /**
+     * Detail Faktur Tagihan Supplier
+     */
+    public function getInvoiceDetail(int $tenantId, int $invoiceId): SupplierInvoice
+    {
+        return SupplierInvoice::withoutGlobalScopes()
+            ->with(['supplier', 'purchaseOrder.items', 'items.variant.product', 'receipts', 'payable'])
+            ->where('tenant_id', $tenantId)
+            ->where('id', $invoiceId)
+            ->firstOrFail();
+    }
+}

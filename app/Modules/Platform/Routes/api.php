@@ -1,0 +1,78 @@
+<?php
+
+use App\Modules\Platform\Http\Controllers\AuditNotificationController;
+use App\Modules\Platform\Http\Controllers\PlatformBackupController;
+use App\Modules\Platform\Http\Controllers\PlatformBillingController;
+use App\Modules\Platform\Http\Controllers\PlatformConsoleController;
+use App\Modules\Platform\Http\Controllers\PlatformFinanceController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/ping', function () {
+    return response()->json(['module' => 'Platform', 'status' => 'active']);
+});
+
+Route::post('/billing/webhook/{provider}', [PlatformBillingController::class, 'gatewayWebhook']);
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/overview', [PlatformConsoleController::class, 'overview']);
+    Route::get('/retention', [PlatformConsoleController::class, 'retention']);
+    Route::get('/tenants', [PlatformConsoleController::class, 'tenants']);
+    Route::get('/tenants/{id}', [PlatformConsoleController::class, 'tenantDetail']);
+    Route::post('/tenants/{id}/toggle-status', [PlatformConsoleController::class, 'toggleTenantStatus']);
+    Route::post('/tenants/{id}/reset-password', [PlatformConsoleController::class, 'resetTenantOwnerPassword']);
+    Route::post('/tenants/{id}/impersonate-session', [PlatformConsoleController::class, 'logSupportImpersonation']);
+    Route::post('/tenants/{id}/subscription', [PlatformConsoleController::class, 'updateTenantSubscription']);
+    Route::post('/tenants/{id}/addons', [PlatformConsoleController::class, 'updateTenantAddons']);
+    Route::post('/tenants/{id}/modules/{moduleId}/toggle', [PlatformConsoleController::class, 'toggleTenantModule']);
+    Route::post('/tenants/{id}/domains', [PlatformConsoleController::class, 'storeTenantDomain']);
+    Route::delete('/tenants/{id}/domains/{domainId}', [PlatformConsoleController::class, 'deleteTenantDomain']);
+    Route::get('/tickets', [PlatformConsoleController::class, 'tickets']);
+    Route::post('/tickets', [PlatformConsoleController::class, 'storeTicket']);
+    Route::post('/tickets/{id}/status', [PlatformConsoleController::class, 'updateTicketStatus']);
+    Route::get('/notifications/inbox', [PlatformConsoleController::class, 'notificationsInbox']);
+    Route::post('/notifications/{id}/follow-up', [PlatformConsoleController::class, 'followUpNotification']);
+    Route::post('/notifications/read-all', [PlatformConsoleController::class, 'markAllNotificationsRead']);
+    Route::get('/modules', [PlatformConsoleController::class, 'modules']);
+    Route::get('/plans', [PlatformConsoleController::class, 'plans']);
+    Route::post('/plans', [PlatformConsoleController::class, 'storePlan']);
+    Route::put('/plans/{id}', [PlatformConsoleController::class, 'updatePlan']);
+    Route::get('/addon-pricing', [PlatformBillingController::class, 'addonPricing']);
+    Route::put('/addon-pricing', [PlatformBillingController::class, 'updateAddonPricing']);
+    Route::get('/billing', [PlatformConsoleController::class, 'billing']);
+    Route::post('/billing/{subscriptionId}/confirm', [PlatformConsoleController::class, 'confirmBilling']);
+    Route::get('/billing/overview', [PlatformBillingController::class, 'overview']);
+    Route::post('/billing/invoices', [PlatformBillingController::class, 'createInvoiceForTenant']);
+    Route::post('/billing/invoices/{id}/verify', [PlatformBillingController::class, 'verifyInvoice']);
+    Route::get('/billing/invoices/{id}/proof', [PlatformBillingController::class, 'showProof']);
+    Route::put('/billing/payment-config', [PlatformBillingController::class, 'updatePaymentConfig']);
+    Route::post('/billing/qris-image', [PlatformBillingController::class, 'uploadQrisImage']);
+    Route::get('/finance/overview', [PlatformFinanceController::class, 'overview']);
+    Route::post('/finance/transactions', [PlatformFinanceController::class, 'storeTransaction']);
+    Route::get('/finance/transactions/{id}/proof', [PlatformFinanceController::class, 'showProof']);
+    Route::post('/finance/accounts', [PlatformFinanceController::class, 'storeAccount']);
+    Route::put('/finance/accounts/{id}', [PlatformFinanceController::class, 'updateAccount']);
+    Route::get('/announcements', [PlatformConsoleController::class, 'announcements']);
+    Route::post('/announcements', [PlatformConsoleController::class, 'storeAnnouncement']);
+    Route::post('/announcements/{id}/toggle', [PlatformConsoleController::class, 'toggleAnnouncement']);
+    Route::get('/team', [PlatformConsoleController::class, 'team']);
+    Route::post('/team', [PlatformConsoleController::class, 'storeTeamMember']);
+    Route::post('/team/{id}/role', [PlatformConsoleController::class, 'updateTeamRole']);
+    Route::get('/health', [PlatformConsoleController::class, 'health']);
+    Route::get('/backups', [PlatformBackupController::class, 'index']);
+    Route::post('/backups', [PlatformBackupController::class, 'store']);
+    Route::put('/backups/config', [PlatformBackupController::class, 'updateConfig']);
+    Route::post('/backups/{id}/verify', [PlatformBackupController::class, 'verify']);
+    Route::post('/backups/{id}/download', [PlatformBackupController::class, 'download']);
+    Route::delete('/backups/{id}', [PlatformBackupController::class, 'destroy']);
+    Route::get('/notes', [PlatformConsoleController::class, 'notes']);
+    Route::post('/notes', [PlatformConsoleController::class, 'storeNote']);
+    Route::put('/notes/{id}', [PlatformConsoleController::class, 'updateNote']);
+    Route::delete('/notes/{id}', [PlatformConsoleController::class, 'deleteNote']);
+    Route::get('/console-audit', [PlatformConsoleController::class, 'consoleAudit']);
+    Route::get('/audit-logs', [AuditNotificationController::class, 'getAuditLogs']);
+    Route::get('/activity-logs', [AuditNotificationController::class, 'getActivityLogs']);
+    Route::get('/notifications', [AuditNotificationController::class, 'getNotifications']);
+    Route::post('/notifications/{id}/read', [AuditNotificationController::class, 'markNotificationRead']);
+    Route::post('/webhooks', [AuditNotificationController::class, 'registerWebhook']);
+    Route::get('/webhooks', [AuditNotificationController::class, 'getWebhooks']);
+});

@@ -1,0 +1,431 @@
+<?php
+
+namespace App\Modules\Omnichannel\Application\Services;
+
+use App\Core\Events\EventEnvelope;
+use App\Core\Outbox\OutboxService;
+use App\Modules\Catalog\Domain\Models\ProductVariant;
+use App\Modules\Inventory\Application\Services\InventoryService;
+use App\Modules\Inventory\Domain\Models\InventoryReservation;
+use App\Modules\Omnichannel\Domain\Models\SalesOrder;
+use App\Modules\Omnichannel\Domain\Models\SalesOrderItem;
+use App\Modules\Sales\Domain\Models\Payment;
+use App\Modules\Sales\Domain\Models\PaymentAllocation;
+use App\Modules\Sales\Domain\Models\PaymentMethod;
+use App\Modules\Sales\Domain\Models\Sale;
+use App\Modules\Sales\Domain\Models\SaleItem;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+
+class OmnichannelOrderService
+{
+    public function __construct(
+        protected InventoryService $inventoryService,
+        protected OutboxService $outboxService
+    ) {}
+
+    /**
+     * Buat Pesanan Masuk Online & Lakukan Soft-Reservation Stok 30 Menit
+     */
+    public function createOnlineOrder(array $payload): SalesOrder
+    {
+        $tenantId = (int) $payload['tenant_id'];
+        $warehouseId = (int) $payload['warehouse_id'];
+        $itemsInput = $payload['items'] ?? [];
+
+        if (empty($itemsInput)) {
+            throw new RuntimeException("Item pesanan tidak boleh kosong.");
+        }
+
+        return DB::transaction(function () use ($tenantId, $warehouseId, $itemsInput, $payload) {
+            $dateStr = Carbon::now()->format('Ymd');
+            $countToday = SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereDate('created_at', Carbon::today())
+                ->count() + 1;
+
+            $orderNumber = sprintf('SO-%s-%04d', $dateStr, $countToday);
+
+            $subtotal = 0.0;
+            $totalItemDiscount = 0.0;
+
+            foreach ($itemsInput as $item) {
+                $qty = (float) ($item['quantity'] ?? 1);
+                $price = (float) ($item['unit_price'] ?? 0);
+                $disc = (float) ($item['discount_amount'] ?? 0);
+                $subtotal += ($qty * $price);
+                $totalItemDiscount += $disc;
+            }
+
+            $shippingCost = (float) ($payload['shipping_cost'] ?? 0.0);
+            $orderDiscount = (float) ($payload['discount_amount'] ?? $totalItemDiscount);
+            $grandTotal = max(0.0, $subtotal - $orderDiscount + $shippingCost);
+
+            // 1. Simpan SalesOrder
+            $order = SalesOrder::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'order_number' => $orderNumber,
+                'online_store_id' => $payload['online_store_id'] ?? null,
+                'sales_channel_account_id' => $payload['sales_channel_account_id'] ?? null,
+                'customer_id' => $payload['customer_id'] ?? null,
+                'customer_name' => $payload['customer_name'] ?? 'Pelanggan Online',
+                'customer_phone' => $payload['customer_phone'] ?? null,
+                'customer_email' => $payload['customer_email'] ?? null,
+                'shipping_address' => $payload['shipping_address'] ?? null,
+                'shipping_city' => $payload['shipping_city'] ?? null,
+                'shipping_postal_code' => $payload['shipping_postal_code'] ?? null,
+                'subtotal' => $subtotal,
+                'discount_amount' => $orderDiscount,
+                'shipping_cost' => $shippingCost,
+                'tax_amount' => 0.0,
+                'grand_total' => $grandTotal,
+                'payment_method' => $payload['payment_method'] ?? 'bank_transfer',
+                'payment_status' => $payload['payment_status'] ?? 'unpaid',
+                'status' => 'pending',
+                'notes' => $payload['notes'] ?? null,
+            ]);
+
+            // 2. Simpan Item & Reservasi Stok Fisik di Gudang (TTL sesuai pengaturan Omnichannel)
+            $ttlMinutes = 30;
+            $settingRow = DB::table('tenant_settings')
+                ->where('tenant_id', $tenantId)
+                ->where('setting_key', 'omnichannel_settings')
+                ->first();
+            if ($settingRow && !empty($settingRow->setting_value)) {
+                $decoded = json_decode((string) $settingRow->setting_value, true);
+                if (is_array($decoded) && !empty($decoded['reservation_ttl_minutes'])) {
+                    $ttlMinutes = max(5, min(1440, (int) $decoded['reservation_ttl_minutes']));
+                }
+            }
+
+            foreach ($itemsInput as $item) {
+                $variantId = (int) $item['product_variant_id'];
+                $qty = (float) $item['quantity'];
+                $price = (float) $item['unit_price'];
+                $disc = (float) ($item['discount_amount'] ?? 0);
+                $itemSubtotal = ($qty * $price) - $disc;
+
+                // Varian wajib milik tenant pemesan agar produk toko lain tidak bisa dipesan
+                $variant = ProductVariant::withoutGlobalScopes()
+                    ->with('product')
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $variantId)
+                    ->first();
+
+                if (!$variant) {
+                    throw ValidationException::withMessages([
+                        'items' => "Produk varian #{$variantId} tidak terdaftar pada toko ini.",
+                    ]);
+                }
+
+                SalesOrderItem::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'sales_order_id' => $order->id,
+                    'product_variant_id' => $variantId,
+                    'product_name' => $variant->product ? $variant->product->product_name : 'Produk',
+                    'variant_name' => $variant->variant_name,
+                    'sku' => $variant->sku,
+                    'quantity' => $qty,
+                    'unit_price' => $price,
+                    'discount_amount' => $disc,
+                    'subtotal' => $itemSubtotal,
+                ]);
+
+                // Soft-reservation di Modul 4
+                $this->inventoryService->reserveStock(
+                    tenantId: $tenantId,
+                    warehouseId: $warehouseId,
+                    productVariantId: $variantId,
+                    quantity: $qty,
+                    reservationType: 'omnichannel',
+                    referenceId: $order->id,
+                    ttlMinutes: $ttlMinutes
+                );
+            }
+
+            // 3. Tulis Domain Event ke Transactional Outbox
+            $envelope = EventEnvelope::create(
+                eventType: 'omnichannel.order.created',
+                aggregateType: 'SalesOrder',
+                aggregateId: $order->id,
+                tenantId: $tenantId,
+                branchId: null,
+                data: [
+                    'order_id' => $order->id,
+                    'order_number' => $orderNumber,
+                    'grand_total' => $grandTotal,
+                    'warehouse_id' => $warehouseId,
+                    'created_at' => Carbon::now()->toIso8601String(),
+                ]
+            );
+            $this->outboxService->record($envelope);
+
+            return $order->load('items');
+        });
+    }
+
+    /**
+     * Konfirmasi Pesanan Online & Konversi Menjadi Dokumen Penjualan Resmi (Sale Modul 3)
+     */
+    public function confirmOrder(
+        int $tenantId,
+        int $orderId,
+        int $branchId,
+        int $warehouseId,
+        int $userId,
+        ?int $paymentMethodId = null,
+        ?int $cashierShiftId = null,
+        float $marketplaceFeeAmount = 0.0,
+        float $taxWithheldAmount = 0.0,
+        string $taxMode = 'store_tax'
+    ): array {
+        return DB::transaction(function () use (
+            $tenantId,
+            $orderId,
+            $branchId,
+            $warehouseId,
+            $userId,
+            $paymentMethodId,
+            $cashierShiftId,
+            $marketplaceFeeAmount,
+            $taxWithheldAmount,
+            $taxMode
+        ) {
+            $order = SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $orderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($order->status !== 'pending') {
+                throw new RuntimeException("Hanya pesanan berstatus 'pending' yang dapat dikonfirmasi.");
+            }
+
+            // 1. Dapatkan reservasi aktif pesanan ini
+            $reservations = InventoryReservation::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('reference_id', $order->id)
+                ->where('reservation_type', 'omnichannel')
+                ->where('status', 'active')
+                ->get();
+
+            // 2. Buat Dokumen Penjualan Resmi (Sale)
+            $dateStr = Carbon::now()->format('Ymd');
+            $countToday = Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereDate('created_at', Carbon::today())
+                ->count() + 1;
+            $invoiceNumber = sprintf('INV-ONL-%s-%02d-%04d', $dateStr, $branchId, $countToday);
+
+            $effectiveTaxAmount = in_array($taxMode, ['withheld_by_marketplace', 'non_taxable'], true)
+                ? 0.0
+                : (float) $order->tax_amount;
+            $fee = max(0.0, $marketplaceFeeAmount);
+            $taxWithheld = $taxMode === 'withheld_by_marketplace' ? max(0.0, $taxWithheldAmount) : 0.0;
+            $netPayout = max(0.0, (float) $order->grand_total - $fee - $taxWithheld);
+
+            $extraNotes = [];
+            if ($fee > 0) {
+                $extraNotes[] = 'Biaya Marketplace: Rp ' . number_format($fee, 0, ',', '.');
+            }
+            if ($taxMode === 'withheld_by_marketplace') {
+                $extraNotes[] = 'Pajak Dipotong Marketplace: Rp ' . number_format($taxWithheld, 0, ',', '.');
+            } elseif ($taxMode === 'non_taxable') {
+                $extraNotes[] = 'Barang Tidak Kena Pajak (Bebas Pajak)';
+            }
+            if ($fee > 0 || $taxWithheld > 0) {
+                $extraNotes[] = 'Net Payout: Rp ' . number_format($netPayout, 0, ',', '.');
+            }
+
+            $sale = Sale::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'warehouse_id' => $warehouseId,
+                'pos_terminal_id' => null,
+                'cashier_shift_id' => $cashierShiftId,
+                'customer_id' => $order->customer_id,
+                'user_id' => $userId,
+                'sales_order_id' => $order->id,
+                'invoice_number' => $invoiceNumber,
+                'offline_sale_uuid' => null,
+                'sale_date' => Carbon::now(),
+                'order_type' => 'online',
+                'subtotal' => $order->subtotal,
+                'discount_amount' => $order->discount_amount,
+                'tax_amount' => $effectiveTaxAmount,
+                'additional_charges_amount' => $order->shipping_cost,
+                'rounding_amount' => 0.0,
+                'grand_total' => $order->grand_total,
+                'paid_amount' => $order->grand_total,
+                'change_amount' => 0.0,
+                'payment_status' => 'paid',
+                'status' => 'completed',
+                'notes' => trim("Konversi dari Pesanan Online #{$order->order_number}" . (!empty($extraNotes) ? ' | ' . implode(' | ', $extraNotes) : '')),
+            ]);
+
+            // 3. Penuhi Reservasi dan Catat SaleItem
+            $orderItems = SalesOrderItem::withoutGlobalScopes()
+                ->where('sales_order_id', $order->id)
+                ->get();
+
+            foreach ($orderItems as $item) {
+                // Cari reservasi terkait
+                $res = $reservations->firstWhere('product_variant_id', $item->product_variant_id);
+                $unitCost = 0.0;
+
+                if ($res) {
+                    $fulfillResult = $this->inventoryService->fulfillReservation(
+                        tenantId: $tenantId,
+                        reservationId: $res->id,
+                        transactionType: 'online_sale',
+                        referenceType: 'Sale',
+                        referenceId: $sale->id,
+                        userId: $userId
+                    );
+                    $unitCost = $fulfillResult['unit_cost'] ?? 0.0;
+                } else {
+                    // Fallback jika tidak ada reservasi langsung potong stok
+                    $stockOut = $this->inventoryService->recordStockOut(
+                        tenantId: $tenantId,
+                        warehouseId: $warehouseId,
+                        productVariantId: $item->product_variant_id,
+                        quantity: (float) $item->quantity,
+                        transactionType: 'online_sale',
+                        referenceType: 'Sale',
+                        referenceId: $sale->id,
+                        userId: $userId,
+                        notes: "Penjualan Online {$invoiceNumber}"
+                    );
+                    $unitCost = $stockOut['unit_cost'] ?? 0.0;
+                }
+
+                $variant = ProductVariant::withoutGlobalScopes()
+                    ->with('baseUnit')
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $item->product_variant_id)
+                    ->first();
+
+                SaleItem::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'sale_id' => $sale->id,
+                    'product_variant_id' => $item->product_variant_id,
+                    'unit_id' => $variant ? $variant->base_unit_id : null,
+                    'product_name' => $item->product_name,
+                    'variant_name' => $item->variant_name,
+                    'sku' => $item->sku,
+                    'quantity' => $item->quantity,
+                    'unit_price' => $item->unit_price,
+                    'unit_cost' => $unitCost,
+                    'discount_percent' => 0.0,
+                    'discount_amount' => $item->discount_amount,
+                    'tax_amount' => 0.0,
+                    'subtotal' => $item->subtotal,
+                    'total' => $item->subtotal,
+                ]);
+            }
+
+            // 4. Catat Payment jika ada paymentMethodId
+            if ($paymentMethodId) {
+                $payNumber = sprintf('PAY-ONL-%s-%04d', $dateStr, $sale->id);
+                $payment = Payment::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'payment_number' => $payNumber,
+                    'payment_method_id' => $paymentMethodId,
+                    'payment_date' => Carbon::now(),
+                    'tender_amount' => $order->grand_total,
+                    'change_amount' => 0.0,
+                    'net_amount' => $netPayout,
+                    'payment_type' => 'sale',
+                    'reference_number' => $order->order_number,
+                    'status' => 'completed',
+                    'idempotency_key' => (string) Str::uuid(),
+                    'user_id' => $userId,
+                ]);
+
+                PaymentAllocation::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'payment_id' => $payment->id,
+                    'allocatable_type' => 'sale',
+                    'allocatable_id' => $sale->id,
+                    'amount' => $order->grand_total,
+                ]);
+            }
+
+            // 5. Update Status Pesanan Online
+            $order->status = 'confirmed';
+            $order->payment_status = 'paid';
+            $order->save();
+
+            // 6. Tulis Domain Event ke Transactional Outbox
+            $envelope = EventEnvelope::create(
+                eventType: 'omnichannel.order.confirmed',
+                aggregateType: 'SalesOrder',
+                aggregateId: $order->id,
+                tenantId: $tenantId,
+                branchId: $branchId,
+                data: [
+                    'order_id' => $order->id,
+                    'order_number' => $order->order_number,
+                    'sale_id' => $sale->id,
+                    'invoice_number' => $invoiceNumber,
+                    'grand_total' => $order->grand_total,
+                    'marketplace_fee_amount' => $fee,
+                    'tax_withheld_amount' => $taxWithheld,
+                    'tax_mode' => $taxMode,
+                    'net_payout' => $netPayout,
+                    'confirmed_at' => Carbon::now()->toIso8601String(),
+                ]
+            );
+            $this->outboxService->record($envelope);
+
+            return [
+                'order' => $order->fresh(),
+                'sale' => $sale->load('items'),
+                'financial_breakdown' => [
+                    'gross_total' => (float) $order->grand_total,
+                    'marketplace_fee_amount' => $fee,
+                    'tax_withheld_amount' => $taxWithheld,
+                    'tax_mode' => $taxMode,
+                    'net_payout' => $netPayout,
+                ],
+            ];
+        });
+    }
+
+    /**
+     * Batalkan Pesanan Online dan Lepas Reservasi Stok
+     */
+    public function cancelOrder(int $tenantId, int $orderId): SalesOrder
+    {
+        return DB::transaction(function () use ($tenantId, $orderId) {
+            $order = SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $orderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (in_array($order->status, ['cancelled', 'completed'], true)) {
+                throw new RuntimeException("Pesanan dengan status '{$order->status}' tidak dapat dibatalkan.");
+            }
+
+            $reservations = InventoryReservation::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('reference_id', $order->id)
+                ->where('reservation_type', 'omnichannel')
+                ->where('status', 'active')
+                ->get();
+
+            foreach ($reservations as $res) {
+                $this->inventoryService->releaseReservation($tenantId, $res->id);
+            }
+
+            $order->status = 'cancelled';
+            $order->save();
+
+            return $order;
+        });
+    }
+}

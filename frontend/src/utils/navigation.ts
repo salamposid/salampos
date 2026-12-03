@@ -1,0 +1,225 @@
+import { BusinessTab } from '../App';
+import { PlatformTabType } from '../stores/usePlatformStore';
+
+export type UserRole =
+  | 'cashier'
+  | 'supervisor'
+  | 'admin'
+  | 'owner'
+  | 'super_admin'
+  | 'platform_finance'
+  | 'platform_support';
+
+export const BUSINESS_ROUTES: Record<BusinessTab, string> = {
+  pos: '#/pos',
+  sales_history: '#/sales-history',
+  omnichannel: '#/omnichannel',
+  dashboard: '#/dashboard',
+  reports: '#/reports',
+  catalog: '#/catalog',
+  inventory: '#/inventory',
+  procurement: '#/procurement',
+  finance: '#/finance',
+  crm: '#/crm',
+  store_settings: '#/store-settings',
+  audit_logs: '#/audit-logs',
+  support_tickets: '#/support-tickets',
+  devices: '#/devices',
+  preferences: '#/preferences',
+};
+
+export const PLATFORM_ROUTES: Record<string, string> = {
+  dashboard: '#/platform/dashboard',
+  retention: '#/platform/retention',
+  tenants: '#/platform/tenants',
+  tickets: '#/platform/tickets',
+  plans: '#/platform/plans',
+  billing: '#/platform/billing',
+  finance: '#/platform/finance',
+  announcements: '#/platform/announcements',
+  notifications: '#/platform/notifications',
+  team: '#/platform/team',
+  health: '#/platform/health',
+  backups: '#/platform/backups',
+  notes: '#/platform/notes',
+  audit: '#/platform/audit',
+};
+
+export const PLATFORM_ROLE_PERMISSIONS: Record<
+  'super_admin' | 'platform_finance' | 'platform_support',
+  PlatformTabType[]
+> = {
+  super_admin: [
+    'dashboard',
+    'retention',
+    'tenants',
+    'tickets',
+    'users',
+    'plans',
+    'subscriptions',
+    'billing',
+    'finance',
+    'modules',
+    'announcements',
+    'notifications',
+    'team',
+    'health',
+    'backups',
+    'notes',
+    'settings',
+    'audit',
+  ],
+  platform_finance: ['dashboard', 'plans', 'billing', 'finance', 'notifications', 'notes'],
+  platform_support: [
+    'dashboard',
+    'retention',
+    'tenants',
+    'tickets',
+    'announcements',
+    'notifications',
+    'health',
+    'notes',
+  ],
+};
+
+export const ROLE_PERMISSIONS: Record<UserRole, BusinessTab[]> = {
+  cashier: ['pos', 'sales_history', 'crm', 'support_tickets', 'preferences'],
+  supervisor: ['pos', 'sales_history', 'omnichannel', 'dashboard', 'reports', 'inventory', 'crm', 'audit_logs', 'support_tickets', 'preferences'],
+  admin: [
+    'pos',
+    'sales_history',
+    'omnichannel',
+    'dashboard',
+    'reports',
+    'catalog',
+    'inventory',
+    'procurement',
+    'crm',
+    'store_settings',
+    'audit_logs',
+    'support_tickets',
+    'devices',
+    'preferences',
+  ],
+  owner: [
+    'pos',
+    'sales_history',
+    'omnichannel',
+    'dashboard',
+    'reports',
+    'catalog',
+    'inventory',
+    'procurement',
+    'finance',
+    'crm',
+    'store_settings',
+    'audit_logs',
+    'support_tickets',
+    'devices',
+    'preferences',
+  ],
+  super_admin: [
+    'pos',
+    'sales_history',
+    'omnichannel',
+    'dashboard',
+    'reports',
+    'catalog',
+    'inventory',
+    'procurement',
+    'finance',
+    'crm',
+    'store_settings',
+    'audit_logs',
+    'support_tickets',
+    'devices',
+    'preferences',
+  ],
+  platform_finance: [],
+  platform_support: [],
+};
+
+export function normalizeUserRole(rawRole?: string, email?: string): UserRole {
+  if (!rawRole && email) {
+    if (email.includes('superadmin') || email.includes('host')) return 'super_admin';
+    if (email.includes('owner')) return 'owner';
+    if (email.includes('admin')) return 'admin';
+    if (email.includes('supervisor')) return 'supervisor';
+    return 'cashier';
+  }
+
+  const role = (rawRole || '').toLowerCase().trim();
+  if (role === 'super_admin' || role === 'superadmin' || role === 'platform_admin') return 'super_admin';
+  if (role === 'platform_finance') return 'platform_finance';
+  if (role === 'platform_support') return 'platform_support';
+  if (role === 'owner' || role === 'pemilik') return 'owner';
+  if (role === 'admin' || role === 'admin_toko' || role === 'store_admin') return 'admin';
+  if (role === 'supervisor' || role === 'spv') return 'supervisor';
+  return 'cashier';
+}
+
+export function isPlatformRole(role: UserRole): boolean {
+  return role === 'super_admin' || role === 'platform_finance' || role === 'platform_support';
+}
+
+export function canAccessPlatformTab(role: UserRole, tab: PlatformTabType): boolean {
+  if (!isPlatformRole(role)) return false;
+  const allowed = PLATFORM_ROLE_PERMISSIONS[role as 'super_admin' | 'platform_finance' | 'platform_support'];
+  return allowed ? allowed.includes(tab) : false;
+}
+
+export function canAccessBusinessTab(role: UserRole, tab: BusinessTab): boolean {
+  const allowed = ROLE_PERMISSIONS[role] || ROLE_PERMISSIONS.cashier;
+  return allowed.includes(tab);
+}
+
+export function parseHashRoute(): {
+  context: 'tenant' | 'platform';
+  businessTab?: BusinessTab;
+  platformTab?: PlatformTabType;
+} {
+  const hash = window.location.hash || '#/pos';
+
+  if (hash.startsWith('#/platform')) {
+    const parts = hash.split('/');
+    const pTab = (parts[2] || 'dashboard') as PlatformTabType;
+    return {
+      context: 'platform',
+      platformTab: pTab,
+    };
+  }
+
+  if (hash === '#/audit_logs') {
+    return {
+      context: 'tenant',
+      businessTab: 'audit_logs',
+    };
+  }
+
+  const tabMatch = Object.entries(BUSINESS_ROUTES).find(([_, h]) => h === hash);
+  if (tabMatch) {
+    return {
+      context: 'tenant',
+      businessTab: tabMatch[0] as BusinessTab,
+    };
+  }
+
+  return {
+    context: 'tenant',
+    businessTab: 'pos',
+  };
+}
+
+export function setHashRoute(context: 'tenant' | 'platform', tab: string) {
+  if (context === 'platform') {
+    const targetHash = PLATFORM_ROUTES[tab] || `#/platform/${tab}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  } else {
+    const targetHash = BUSINESS_ROUTES[tab as BusinessTab] || `/#${tab}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }
+}

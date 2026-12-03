@@ -1,0 +1,492 @@
+<?php
+
+namespace App\Modules\Procurement\Http\Controllers;
+
+use App\Core\Api\ApiResponse;
+use App\Modules\Procurement\Application\Services\GoodsReceiptService;
+use App\Modules\Procurement\Application\Services\PurchaseOrderService;
+use App\Modules\Procurement\Application\Services\SupplierInvoiceService;
+use App\Modules\Procurement\Domain\Models\GoodsReceipt;
+use App\Modules\Procurement\Domain\Models\PurchaseOrder;
+use App\Modules\Procurement\Domain\Models\Supplier;
+use App\Modules\Procurement\Domain\Models\SupplierInvoice;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
+
+class ProcurementController
+{
+    public function __construct(
+        protected PurchaseOrderService $poService,
+        protected GoodsReceiptService $grService,
+        protected SupplierInvoiceService $invoiceService
+    ) {}
+
+    /**
+     * Daftar rekanan supplier
+     * GET /api/v2/procurement/suppliers
+     */
+    public function suppliers(Request $request): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $search = $request->query('q');
+
+        $query = Supplier::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId);
+
+        if (!$request->boolean('include_inactive')) {
+            $query->where('is_active', true);
+        }
+
+        if ($search) {
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', "%{$search}%")
+                    ->orWhere('code', 'like', "%{$search}%");
+            });
+        }
+
+        $suppliers = $query->paginate(20);
+
+        return ApiResponse::success($suppliers, 'Daftar pemasok/supplier.');
+    }
+
+    /**
+     * Daftarkan supplier baru
+     * POST /api/v2/procurement/suppliers
+     */
+    public function storeSupplier(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'company_name' => ['nullable', 'string', 'max:150'],
+            'code' => ['nullable', 'string', 'max:50'],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'email' => ['nullable', 'email', 'max:100'],
+            'address' => ['nullable', 'string'],
+            'payment_terms_days' => ['nullable', 'integer', 'min:0'],
+            'credit_limit' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $code = $validated['code'] ?? ('SUPP-' . strtoupper(Str::random(6)));
+
+        $supplier = Supplier::withoutGlobalScopes()->create([
+            'tenant_id' => $tenantId,
+            'code' => $code,
+            'name' => $validated['name'],
+            'company_name' => $validated['company_name'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+            'email' => $validated['email'] ?? null,
+            'address' => $validated['address'] ?? null,
+            'payment_terms_days' => $validated['payment_terms_days'] ?? 0,
+            'credit_limit' => $validated['credit_limit'] ?? 0,
+            'is_active' => true,
+        ]);
+
+        return ApiResponse::success($supplier, 'Supplier berhasil didaftarkan.', Response::HTTP_CREATED);
+    }
+
+    private function hasSupplierTransactions(int $tenantId, int $supplierId): bool
+    {
+        $tables = [
+            'purchase_orders',
+            'goods_receipts',
+            'supplier_invoices',
+            'purchase_returns',
+            'supplier_advances',
+            'supplier_credit_notes',
+        ];
+
+        foreach ($tables as $table) {
+            if (Schema::hasTable($table) && DB::table($table)->where('tenant_id', $tenantId)->where('supplier_id', $supplierId)->exists()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Detail & riwayat transaksi supplier
+     * GET /api/v2/procurement/suppliers/{id}
+     */
+    public function showSupplier(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $supplier = Supplier::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $orders = PurchaseOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('supplier_id', $id)
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get(['id', 'po_number', 'po_date', 'total_amount', 'status']);
+
+        $invoices = SupplierInvoice::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('supplier_id', $id)
+            ->orderByDesc('id')
+            ->limit(15)
+            ->get(['id', 'invoice_number', 'supplier_invoice_number', 'invoice_date', 'due_date', 'total_amount', 'outstanding_amount', 'status']);
+
+        $totalOrders = PurchaseOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('supplier_id', $id)
+            ->count();
+
+        $totalOrderedAmount = (float) PurchaseOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('supplier_id', $id)
+            ->sum('total_amount');
+
+        $outstandingAmount = (float) SupplierInvoice::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('supplier_id', $id)
+            ->sum('outstanding_amount');
+
+        return ApiResponse::success([
+            'supplier' => $supplier,
+            'summary' => [
+                'total_orders' => $totalOrders,
+                'total_ordered_amount' => $totalOrderedAmount,
+                'total_invoices' => $invoices->count(),
+                'outstanding_amount' => $outstandingAmount,
+                'can_hard_delete' => !$this->hasSupplierTransactions($tenantId, $id),
+            ],
+            'recent_orders' => $orders,
+            'recent_invoices' => $invoices,
+        ], 'Detail profil & riwayat supplier.');
+    }
+
+    /**
+     * Perbarui data supplier
+     * PUT /api/v2/procurement/suppliers/{id}
+     */
+    public function updateSupplier(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $supplier = Supplier::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'company_name' => ['nullable', 'string', 'max:150'],
+            'code' => ['nullable', 'string', 'max:50'],
+            'phone' => ['nullable', 'string', 'max:50'],
+            'email' => ['nullable', 'email', 'max:100'],
+            'address' => ['nullable', 'string'],
+            'payment_terms_days' => ['nullable', 'integer', 'min:0'],
+            'credit_limit' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $supplier->update([
+            'code' => $validated['code'] ?? $supplier->code,
+            'name' => $validated['name'],
+            'company_name' => $validated['company_name'] ?? null,
+            'phone' => $validated['phone'] ?? null,
+            'email' => $validated['email'] ?? null,
+            'address' => $validated['address'] ?? null,
+            'payment_terms_days' => $validated['payment_terms_days'] ?? 0,
+            'credit_limit' => $validated['credit_limit'] ?? 0,
+        ]);
+
+        return ApiResponse::success($supplier->fresh(), 'Data supplier berhasil diperbarui.');
+    }
+
+    /**
+     * Aktifkan / nonaktifkan supplier
+     * POST /api/v2/procurement/suppliers/{id}/toggle-status
+     */
+    public function toggleSupplierStatus(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $supplier = Supplier::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $supplier->is_active = !$supplier->is_active;
+        $supplier->save();
+
+        return ApiResponse::success(
+            $supplier,
+            $supplier->is_active ? 'Supplier berhasil diaktifkan kembali.' : 'Supplier berhasil dinonaktifkan (diarsipkan).'
+        );
+    }
+
+    /**
+     * Hapus permanen (hard delete) supplier yang belum pernah bertransaksi
+     * DELETE /api/v2/procurement/suppliers/{id}
+     */
+    public function destroySupplier(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $supplier = Supplier::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        if ($this->hasSupplierTransactions($tenantId, $id)) {
+            return ApiResponse::error(
+                title: 'Supplier Memiliki Riwayat Transaksi',
+                message: 'Supplier yang sudah memiliki PO, penerimaan barang, atau faktur tidak dapat dihapus permanen. Gunakan fitur Nonaktifkan untuk mengarsipkannya.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_SUPPLIER_HAS_TRANSACTIONS'
+            );
+        }
+
+        $supplierName = $supplier->name;
+        $supplier->forceDelete();
+
+        return ApiResponse::success(['id' => $id], "Supplier \"{$supplierName}\" berhasil dihapus permanen.");
+    }
+
+    /**
+     * Buat Purchase Order
+     * POST /api/v2/procurement/orders
+     */
+    public function createOrder(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'supplier_id' => ['required', 'integer'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.product_variant_id' => ['required', 'integer'],
+            'items.*.unit_id' => ['nullable', 'integer'],
+            'items.*.ordered_qty' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'expected_delivery_date' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $branchId = (int) ($request->header('X-Branch-ID') ?? 1);
+        $user = $request->user();
+
+        $po = $this->poService->createPurchaseOrder(
+            tenantId: $tenantId,
+            branchId: $branchId,
+            supplierId: (int) $validated['supplier_id'],
+            items: $validated['items'],
+            expectedDeliveryDate: $validated['expected_delivery_date'] ?? null,
+            notes: $validated['notes'] ?? null,
+            userId: $user?->id
+        );
+
+        return ApiResponse::success($po, 'Purchase Order berhasil diterbitkan.', Response::HTTP_CREATED);
+    }
+
+    /**
+     * Daftar Purchase Orders
+     * GET /api/v2/procurement/orders
+     */
+    public function orders(Request $request): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $branchId = $request->header('X-Branch-ID');
+
+        $query = PurchaseOrder::withoutGlobalScopes()
+            ->with(['supplier', 'items.variant.product', 'items.unit'])
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('id');
+
+        if ($branchId) {
+            $query->where('branch_id', (int) $branchId);
+        }
+
+        $orders = $query->paginate(20);
+
+        return ApiResponse::success($orders, 'Daftar Purchase Orders.');
+    }
+
+    /**
+     * Detail Purchase Order
+     * GET /api/v2/procurement/orders/{id}
+     */
+    public function showOrder(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $order = PurchaseOrder::withoutGlobalScopes()
+            ->with(['supplier', 'items.variant.product', 'items.unit'])
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        return ApiResponse::success($order, 'Detail Purchase Order.');
+    }
+
+    /**
+     * Daftar Riwayat Penerimaan Barang (Goods Receipts)
+     * GET /api/v2/procurement/receipts
+     */
+    public function receipts(Request $request): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $receipts = GoodsReceipt::withoutGlobalScopes()
+            ->with(['supplier', 'warehouse', 'purchaseOrder', 'items.variant.product'])
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('id')
+            ->paginate(20);
+
+        return ApiResponse::success($receipts, 'Daftar Penerimaan Barang.');
+    }
+
+    /**
+     * Terima barang fisik dari PO (Goods Receipt) & Alokasi Landed Cost
+     * POST /api/v2/procurement/receipts
+     */
+    public function receiveGoods(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'purchase_order_id' => ['required', 'integer'],
+            'warehouse_id' => ['required', 'integer'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.purchase_order_item_id' => ['required', 'integer'],
+            'items.*.received_qty' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.rejected_qty' => ['nullable', 'numeric', 'min:0'],
+            'items.*.unit_cost' => ['nullable', 'numeric', 'min:0'],
+            'delivery_order_number' => ['nullable', 'string', 'max:100'],
+            'landed_cost' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $user = $request->user();
+
+        $gr = $this->grService->receiveFromPurchaseOrder(
+            tenantId: $tenantId,
+            purchaseOrderId: (int) $validated['purchase_order_id'],
+            warehouseId: (int) $validated['warehouse_id'],
+            receivedItems: $validated['items'],
+            deliveryOrderNumber: $validated['delivery_order_number'] ?? null,
+            userId: $user?->id,
+            notes: $validated['notes'] ?? null,
+            landedCost: (float) ($validated['landed_cost'] ?? 0.0)
+        );
+
+        return ApiResponse::success($gr, 'Barang fisik berhasil diterima dan stok persediaan telah diperbarui.', Response::HTTP_CREATED);
+    }
+
+    /**
+     * Daftar Faktur Tagihan Supplier (Bills)
+     * GET /api/v2/procurement/invoices
+     */
+    public function invoices(Request $request): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $supplierId = $request->query('supplier_id') ? (int) $request->query('supplier_id') : null;
+        $status = $request->query('status');
+        $search = $request->query('q');
+
+        $invoices = $this->invoiceService->getInvoices(
+            tenantId: $tenantId,
+            supplierId: $supplierId,
+            status: $status,
+            search: $search,
+            perPage: (int) $request->query('per_page', 20)
+        );
+
+        return ApiResponse::success($invoices, 'Daftar Faktur Tagihan Supplier (Accounts Payable).');
+    }
+
+    /**
+     * Catat Faktur Tagihan Supplier Baru (3-Way Matching)
+     * POST /api/v2/procurement/invoices
+     */
+    public function storeInvoice(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'supplier_id' => ['required', 'integer'],
+            'supplier_invoice_number' => ['required', 'string', 'max:100'],
+            'invoice_date' => ['required', 'date'],
+            'due_date' => ['required', 'date'],
+            'purchase_order_id' => ['nullable', 'integer'],
+            'goods_receipt_ids' => ['nullable', 'array'],
+            'goods_receipt_ids.*' => ['integer'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.goods_receipt_item_id' => ['nullable', 'integer'],
+            'items.*.product_variant_id' => ['nullable', 'integer'],
+            'items.*.quantity' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'items.*.discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'items.*.tax_rate' => ['nullable', 'numeric', 'min:0'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'tax_amount' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string'],
+        ]);
+
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $branchId = (int) ($request->header('X-Branch-ID') ?? 1);
+        $user = $request->user();
+
+        $invoice = $this->invoiceService->createSupplierInvoice(
+            tenantId: $tenantId,
+            branchId: $branchId,
+            supplierId: (int) $validated['supplier_id'],
+            supplierInvoiceNumber: $validated['supplier_invoice_number'],
+            invoiceDate: $validated['invoice_date'],
+            dueDate: $validated['due_date'],
+            purchaseOrderId: isset($validated['purchase_order_id']) ? (int) $validated['purchase_order_id'] : null,
+            items: $validated['items'],
+            goodsReceiptIds: $validated['goods_receipt_ids'] ?? [],
+            discountAmount: (float) ($validated['discount_amount'] ?? 0.0),
+            taxAmount: (float) ($validated['tax_amount'] ?? 0.0),
+            notes: $validated['notes'] ?? null,
+            userId: $user?->id
+        );
+
+        return ApiResponse::success($invoice, 'Faktur tagihan pemasok berhasil diterbitkan dan kewajiban utang usaha telah dicatat.', Response::HTTP_CREATED);
+    }
+
+    /**
+     * Detail Faktur Tagihan Supplier
+     * GET /api/v2/procurement/invoices/{id}
+     */
+    public function showInvoice(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $invoice = $this->invoiceService->getInvoiceDetail($tenantId, $id);
+
+        return ApiResponse::success($invoice, 'Detail Faktur Tagihan Supplier.');
+    }
+
+    /**
+     * Catat Biaya Landed Cost Tambahan ke Goods Receipt
+     * POST /api/v2/procurement/receipts/{id}/landed-costs
+     */
+    public function recordLandedCost(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'cost_type' => ['required', 'in:freight,customs,insurance,handling,other'],
+            'cost_name' => ['required', 'string', 'max:150'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'allocation_method' => ['nullable', 'in:value,quantity,weight,volume'],
+        ]);
+
+        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+
+        $landedCost = $this->invoiceService->recordLandedCost(
+            tenantId: $tenantId,
+            goodsReceiptId: $id,
+            costType: $validated['cost_type'],
+            costName: $validated['cost_name'],
+            amount: (float) $validated['amount'],
+            allocationMethod: $validated['allocation_method'] ?? 'value'
+        );
+
+        return ApiResponse::success($landedCost, 'Biaya landed cost berhasil dicatat dan dialokasikan ke barang penerimaan.', Response::HTTP_CREATED);
+    }
+}

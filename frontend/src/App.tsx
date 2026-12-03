@@ -1,0 +1,569 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { PosCashierScreen } from './features/sales/PosCashierScreen';
+import { catalogService } from './services/api/catalogService';
+import { storeSettingsService } from './services/api/storeSettingsService';
+import { SalesHistoryScreen } from './features/sales/SalesHistoryScreen';
+import { PaymentModal } from './features/sales/PaymentModal';
+import { ReceiptModal } from './features/sales/ReceiptModal';
+import { ShiftModal } from './features/sales/ShiftModal';
+import { LoginModal } from './features/auth/LoginModal';
+import { ForgotPasswordModal } from './features/auth/ForgotPasswordModal';
+import { NewTenantOnboardingModal } from './features/auth/NewTenantOnboardingModal';
+import { ExecutiveDashboardScreen } from './features/reporting/ExecutiveDashboardScreen';
+import { CatalogManagementScreen } from './features/catalog/CatalogManagementScreen';
+import { InventoryScreen } from './features/inventory/InventoryScreen';
+import { FinanceAccountingScreen } from './features/finance/FinanceAccountingScreen';
+import { CustomerCrmScreen } from './features/crm/CustomerCrmScreen';
+import { PublicResellerRegisterPage } from './features/crm/PublicResellerRegisterPage';
+import { ProcurementScreen } from './features/procurement/ProcurementScreen';
+import { OmnichannelScreen } from './features/omnichannel/OmnichannelScreen';
+import { PublicStorefrontPage } from './features/omnichannel/PublicStorefrontPage';
+import { DeviceSettingsScreen } from './features/settings/DeviceSettingsScreen';
+import { MyPreferencesScreen } from './features/settings/MyPreferencesScreen';
+import { StoreSettingsScreen } from './features/settings/StoreSettingsScreen';
+import { TenantAuditScreen } from './features/settings/TenantAuditScreen';
+import { TenantSupportTicketsScreen } from './features/saas/TenantSupportTicketsScreen';
+import { ReportCenterScreen } from './features/reporting/ReportCenterScreen';
+
+// Navigation & Layout Components
+import { BusinessSidebar } from './components/navigation/BusinessSidebar';
+import { BusinessHeader } from './components/navigation/BusinessHeader';
+import { MobileBottomNavigation } from './components/navigation/MobileBottomNavigation';
+import { CommandPaletteModal } from './components/navigation/CommandPaletteModal';
+import { SupportModeBanner } from './components/layout/SupportModeBanner';
+import { SubscriptionBanner } from './components/layout/SubscriptionBanner';
+import { OfflineBanner } from './components/feedback/OfflineBanner';
+
+// Platform Super Admin Console Components
+import { PlatformAdminLayout } from './features/platform/PlatformAdminLayout';
+import { PlatformDashboardScreen } from './features/platform/PlatformDashboardScreen';
+import { TenantDirectoryScreen } from './features/platform/TenantDirectoryScreen';
+import { SubscriptionPlansScreen } from './features/platform/SubscriptionPlansScreen';
+import { PlatformBillingScreen } from './features/platform/PlatformBillingScreen';
+import { PlatformFinanceScreen } from './features/platform/PlatformFinanceScreen';
+import { PlatformAnnouncementsScreen } from './features/platform/PlatformAnnouncementsScreen';
+import { PlatformNotificationsScreen } from './features/platform/PlatformNotificationsScreen';
+import { PlatformAuditTrailScreen } from './features/platform/PlatformAuditTrailScreen';
+import { PlatformRetentionScreen } from './features/platform/PlatformRetentionScreen';
+import { PlatformTicketsScreen } from './features/platform/PlatformTicketsScreen';
+import { PlatformTeamScreen } from './features/platform/PlatformTeamScreen';
+import { PlatformBackupScreen } from './features/platform/PlatformBackupScreen';
+import { PlatformHealthScreen } from './features/platform/PlatformHealthScreen';
+import { PlatformNotesScreen } from './features/platform/PlatformNotesScreen';
+
+import { usePosStore } from './stores/usePosStore';
+import { usePlatformStore, type PlatformTabType } from './stores/usePlatformStore';
+import { posService } from './services/api/posService';
+import { apiClient } from './services/api/apiClient';
+import { ToastProvider } from './components/ui';
+import {
+  getEcosystemInfo,
+  getTokenStorageKey,
+  getUserStorageKey,
+} from './utils/ecosystem';
+import {
+  parseHashRoute,
+  setHashRoute,
+  canAccessBusinessTab,
+  canAccessPlatformTab,
+  isPlatformRole,
+  normalizeUserRole,
+} from './utils/navigation';
+
+export type BusinessTab =
+  | 'pos'
+  | 'sales_history'
+  | 'omnichannel'
+  | 'dashboard'
+  | 'reports'
+  | 'catalog'
+  | 'inventory'
+  | 'procurement'
+  | 'finance'
+  | 'crm'
+  | 'store_settings'
+  | 'audit_logs'
+  | 'support_tickets'
+  | 'devices'
+  | 'preferences';
+
+export const App: React.FC = () => {
+  const { appContext, activePlatformTab, impersonatedTenant, setAppContext, setActivePlatformTab } =
+    usePlatformStore();
+  const [activeTab, setActiveTabState] = useState<BusinessTab>('pos');
+
+  // Command Palette State (Ctrl + K)
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+
+  // Auth Modals State
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
+  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
+
+  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [isAuthChecked, setIsAuthChecked] = useState(false);
+  const { setActiveShift } = usePosStore();
+
+  const tabTitles: Record<string, string> = {
+    pos: 'Kasir (POS)',
+    sales_history: 'Riwayat Transaksi',
+    omnichannel: 'Omnichannel & Marketplace',
+    dashboard: 'Executive BI',
+    reports: 'Pusat Laporan Bisnis',
+    catalog: 'Katalog Master Produk',
+    inventory: 'Stok & Gudang',
+    procurement: 'Pengadaan & Pembelian',
+    finance: 'Keuangan & SAK EMKM',
+    crm: 'Pelanggan',
+    store_settings: 'Pengaturan Toko',
+    audit_logs: 'Audit & Riwayat Aktivitas',
+    support_tickets: 'Bantuan & Tiket Support',
+    devices: 'Perangkat Kasir',
+    preferences: 'Preferensi Saya',
+  };
+
+  const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
+
+  // Safe navigation with RBAC check and Hash updating
+  const navigateToBusinessTab = useCallback(
+    (tab: BusinessTab) => {
+      if (!canAccessBusinessTab(userRole, tab)) {
+        setActiveTabState('pos');
+        setHashRoute('tenant', 'pos');
+        return;
+      }
+      setActiveTabState(tab);
+      setHashRoute('tenant', tab);
+    },
+    [userRole]
+  );
+
+  const navigateToPlatformTab = useCallback(
+    (tab: PlatformTabType) => {
+      if (!isPlatformRole(userRole)) {
+        navigateToBusinessTab('pos');
+        return;
+      }
+      const safeTab = canAccessPlatformTab(userRole, tab) ? tab : 'dashboard';
+      setActivePlatformTab(safeTab);
+      setHashRoute('platform', safeTab);
+    },
+    [userRole, navigateToBusinessTab, setActivePlatformTab]
+  );
+
+  const loadActiveShift = async () => {
+    try {
+      const shift = await posService.getCurrentShift();
+      if (shift) {
+        setActiveShift(shift);
+      }
+    } catch (err) {
+      console.warn('Gagal memuat shift kasir aktif:', err);
+    }
+  };
+
+  // 1. Initial auth, impersonation ticket & routing setup
+  useEffect(() => {
+    let active = true;
+    const tokenKey = getTokenStorageKey();
+    const userKey = getUserStorageKey();
+
+    const extractTicket = (): string | null => {
+      if (typeof window === 'undefined') return null;
+      const searchParams = new URLSearchParams(window.location.search);
+      const fromSearch = searchParams.get('impersonate_ticket');
+      if (fromSearch) return fromSearch;
+      const hashQueryIdx = window.location.hash.indexOf('?');
+      if (hashQueryIdx !== -1) {
+        const hashParams = new URLSearchParams(window.location.hash.slice(hashQueryIdx + 1));
+        return hashParams.get('impersonate_ticket');
+      }
+      return null;
+    };
+
+    const init = async () => {
+      if (typeof window !== 'undefined' && window.location.hash.startsWith('#/onboarding')) {
+        setIsOnboardingOpen(true);
+      }
+
+      const ticket = extractTicket();
+      if (ticket) {
+        try {
+          const res: any = await apiClient.post('/auth/exchange-impersonate-ticket', { ticket });
+          if (!active) return;
+          const payload = res.data;
+          if (payload?.token && payload?.user) {
+            localStorage.setItem(tokenKey, payload.token);
+            localStorage.setItem(userKey, JSON.stringify(payload.user));
+            setCurrentUser(payload.user);
+            setIsLoginModalOpen(false);
+            if (payload.impersonated_tenant) {
+              usePlatformStore.getState().startImpersonation(payload.impersonated_tenant);
+            } else {
+              setAppContext('tenant');
+            }
+            window.history.replaceState(null, '', `${window.location.pathname}#/dashboard`);
+            setActiveTabState('dashboard');
+            setIsAuthChecked(true);
+            return;
+          }
+        } catch {
+          // Abaikan tiket kedaluwarsa dan lanjutkan pengecekan sesi normal
+        }
+      }
+
+      const token = localStorage.getItem(tokenKey);
+      const storedUser = localStorage.getItem(userKey);
+
+      if (!token) {
+        setCurrentUser(null);
+        setIsLoginModalOpen(true);
+      } else {
+        if (storedUser) {
+          try {
+            const user = JSON.parse(storedUser);
+            setCurrentUser(user);
+          } catch {
+            localStorage.removeItem(tokenKey);
+            localStorage.removeItem(userKey);
+            setCurrentUser(null);
+            setIsLoginModalOpen(true);
+          }
+        }
+        loadActiveShift();
+      }
+      if (active) {
+        setIsAuthChecked(true);
+      }
+    };
+
+    init();
+    return () => {
+      active = false;
+    };
+  }, [setActiveShift, setAppContext]);
+
+  // 2. Hashchange listener for Browser History (Back / Forward / Direct URL)
+  useEffect(() => {
+    if (!isAuthChecked) return;
+
+    const handleHashSync = () => {
+      const parsed = parseHashRoute();
+      if (parsed.context === 'platform') {
+        const role = normalizeUserRole(currentUser?.role, currentUser?.email);
+        if (isPlatformRole(role)) {
+          setAppContext('platform');
+          const requestedTab = parsed.platformTab || 'dashboard';
+          const safeTab = canAccessPlatformTab(role, requestedTab) ? requestedTab : 'dashboard';
+          setActivePlatformTab(safeTab);
+          if (safeTab !== requestedTab) {
+            setHashRoute('platform', safeTab);
+          }
+        } else if (currentUser) {
+          // Deny non-platform user from platform routes
+          setAppContext('tenant');
+          navigateToBusinessTab('pos');
+        }
+      } else {
+        setAppContext('tenant');
+        const targetTab = parsed.businessTab || 'pos';
+        if (!currentUser) {
+          setActiveTabState(targetTab);
+          return;
+        }
+        const role = normalizeUserRole(currentUser?.role, currentUser?.email);
+        if (canAccessBusinessTab(role, targetTab)) {
+          setActiveTabState(targetTab);
+        } else {
+          navigateToBusinessTab('pos');
+        }
+      }
+    };
+
+    // Initial check on load after auth state is resolved
+    handleHashSync();
+
+    window.addEventListener('hashchange', handleHashSync);
+    return () => window.removeEventListener('hashchange', handleHashSync);
+  }, [isAuthChecked, currentUser, setAppContext, setActivePlatformTab, navigateToBusinessTab]);
+
+  // Sinkronkan aturan operasional kasir dari Pengaturan Toko saat tenant aktif
+  useEffect(() => {
+    if (!isAuthChecked || !currentUser || appContext !== 'tenant') return;
+    storeSettingsService
+      .getAll()
+      .then((bundle) => {
+        if (bundle?.pos_settings) {
+          usePosStore.getState().syncStorePosSettings(bundle.pos_settings);
+        }
+      })
+      .catch(() => {
+        // Fallback menggunakan cache lokal bila offline
+      });
+  }, [isAuthChecked, currentUser, appContext]);
+
+  // Global Ctrl + K for Command Palette
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const handleLoginSuccess = (user: any) => {
+    setCurrentUser(user);
+    setIsLoginModalOpen(false);
+    const role = normalizeUserRole(user?.role, user?.email);
+    const eco = getEcosystemInfo();
+    if (isPlatformRole(role) && !eco.is_multi_host) {
+      setAppContext('platform');
+      setActivePlatformTab('dashboard');
+      setHashRoute('platform', 'dashboard');
+    } else {
+      setAppContext('tenant');
+      navigateToBusinessTab('pos');
+      loadActiveShift();
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem(getTokenStorageKey());
+    localStorage.removeItem(getUserStorageKey());
+    localStorage.removeItem('salampos_cached_customers');
+    localStorage.removeItem('salampos_store_settings');
+    localStorage.removeItem('salampos_crm_settings');
+    catalogService.clearCache();
+    usePosStore.getState().clearCart();
+    usePosStore.getState().setCachedCustomers([]);
+    setCurrentUser(null);
+    setActiveShift(null);
+    setAppContext('tenant');
+    navigateToBusinessTab('pos');
+    setIsLoginModalOpen(true);
+  };
+
+  const handleOnboardingComplete = (userPayload: any) => {
+    if (userPayload && userPayload.email) {
+      setCurrentUser(userPayload);
+      setIsLoginModalOpen(false);
+    }
+    setIsOnboardingOpen(false);
+    setAppContext('tenant');
+    navigateToBusinessTab('dashboard');
+  };
+
+  // Rute Publik Pendaftaran Mandiri Reseller (tidak membutuhkan login)
+  const publicResellerMatch =
+    typeof window !== 'undefined'
+      ? window.location.pathname.match(/\/daftar-reseller\/([^/?#]+)/) ||
+        window.location.hash.match(/daftar-reseller\/([^/?#]+)/)
+      : null;
+
+  if (publicResellerMatch && publicResellerMatch[1]) {
+    return (
+      <ToastProvider>
+        <PublicResellerRegisterPage slug={decodeURIComponent(publicResellerMatch[1])} />
+      </ToastProvider>
+    );
+  }
+
+  // Rute Publik Storefront Toko Online (tidak membutuhkan login)
+  const publicStorefrontMatch =
+    typeof window !== 'undefined'
+      ? window.location.pathname.match(/\/toko\/([^/?#]+)/) ||
+        window.location.hash.match(/toko\/([^/?#]+)/)
+      : null;
+
+  if (publicStorefrontMatch && publicStorefrontMatch[1]) {
+    return (
+      <ToastProvider>
+        <PublicStorefrontPage storeSlug={decodeURIComponent(publicStorefrontMatch[1])} />
+      </ToastProvider>
+    );
+  }
+
+  // 0. FULL-PAGE AUTH GATE (Jika belum login / belum memiliki token)
+  if (!isAuthChecked) {
+    return null;
+  }
+
+  if (!currentUser) {
+    return (
+      <ToastProvider>
+        <LoginModal
+          isOpen={true}
+          fullPage={true}
+          onSuccess={handleLoginSuccess}
+          onOpenForgotPassword={() => setIsForgotPasswordOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <ForgotPasswordModal
+          isOpen={isForgotPasswordOpen}
+          onClose={() => setIsForgotPasswordOpen(false)}
+          onSuccess={() => {
+            setIsForgotPasswordOpen(false);
+          }}
+        />
+        <NewTenantOnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => setIsOnboardingOpen(false)}
+          onComplete={handleOnboardingComplete}
+        />
+      </ToastProvider>
+    );
+  }
+
+  // 1. JIKA BERADA DI DALAM LINGKUNGAN PLATFORM MANAGEMENT (SUPER ADMIN ONLY)
+  if (appContext === 'platform') {
+    return (
+      <ToastProvider>
+        <PlatformAdminLayout onLogout={handleLogout}>
+          <OfflineBanner />
+          {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
+          {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
+          {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
+          {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
+          {activePlatformTab === 'plans' && <SubscriptionPlansScreen />}
+          {activePlatformTab === 'billing' && <PlatformBillingScreen />}
+          {activePlatformTab === 'finance' && <PlatformFinanceScreen />}
+          {activePlatformTab === 'announcements' && <PlatformAnnouncementsScreen />}
+          {activePlatformTab === 'notifications' && <PlatformNotificationsScreen />}
+          {activePlatformTab === 'team' && <PlatformTeamScreen />}
+          {activePlatformTab === 'health' && <PlatformHealthScreen />}
+          {activePlatformTab === 'backups' && <PlatformBackupScreen />}
+          {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}
+          {activePlatformTab === 'notes' && <PlatformNotesScreen />}
+
+          {/* Global Modals */}
+          <LoginModal
+            isOpen={isLoginModalOpen}
+            onSuccess={handleLoginSuccess}
+            onClose={() => setIsLoginModalOpen(false)}
+            onOpenForgotPassword={() => setIsForgotPasswordOpen(true)}
+            onOpenOnboarding={() => setIsOnboardingOpen(true)}
+          />
+          <ForgotPasswordModal
+            isOpen={isForgotPasswordOpen}
+            onClose={() => setIsForgotPasswordOpen(false)}
+            onSuccess={() => {
+              setIsLoginModalOpen(true);
+            }}
+          />
+          <NewTenantOnboardingModal
+            isOpen={isOnboardingOpen}
+            onClose={() => setIsOnboardingOpen(false)}
+            onComplete={handleOnboardingComplete}
+          />
+        </PlatformAdminLayout>
+      </ToastProvider>
+    );
+  }
+
+  // 2. JIKA BERADA DI DALAM LINGKUNGAN BUSINESS MANAGEMENT (TENANT APP / POS TOKO)
+  return (
+    <ToastProvider>
+      <div className="h-screen flex flex-col bg-slate-100/80 font-sans antialiased text-slate-900 overflow-hidden">
+        {/* Offline Mode Indicator */}
+        <OfflineBanner />
+
+        {/* Support Mode Top Banner (Muncul jika Super Admin sedang masuk toko) */}
+        <SupportModeBanner />
+        <SubscriptionBanner onOpenSubscriptionTab={() => navigateToBusinessTab('store_settings')} />
+
+        {/* Full-Width Floating Header (seperti Platform Console, memanjang tanpa terpotong Sidebar) */}
+        <BusinessHeader
+          activeTab={activeTab}
+          activeTabTitle={tabTitles[activeTab] || 'SalamPOS'}
+          tenantName={impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          onOpenLoginModal={() => setIsLoginModalOpen(true)}
+          currentUser={currentUser}
+          onLogout={handleLogout}
+          onSelectTab={navigateToBusinessTab}
+        />
+
+        {/* Main Dual-Column Layout: Sidebar (hidden on dedicated POS screen) + Content */}
+        <div className="flex-1 flex overflow-hidden min-h-0">
+          {/* Desktop Sidebar (Collapsible 250px / 72px) - disembunyikan khusus pada halaman Kasir (POS) */}
+          {activeTab !== 'pos' && (
+            <BusinessSidebar
+              activeTab={activeTab}
+              setActiveTab={navigateToBusinessTab}
+              tenantName={impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
+              currentUser={currentUser}
+            />
+          )}
+
+          {/* Right Area: Dynamic Screen */}
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            <main className={`flex-1 overflow-hidden flex flex-col ${activeTab === 'pos' ? 'pb-0' : 'pb-16 md:pb-0'}`}>
+              {activeTab === 'pos' && <PosCashierScreen />}
+              {activeTab === 'sales_history' && <SalesHistoryScreen />}
+              {activeTab === 'omnichannel' && <OmnichannelScreen />}
+              {activeTab === 'dashboard' && <ExecutiveDashboardScreen />}
+              {activeTab === 'reports' && <ReportCenterScreen />}
+              {activeTab === 'catalog' && <CatalogManagementScreen />}
+              {activeTab === 'inventory' && <InventoryScreen />}
+              {activeTab === 'procurement' && <ProcurementScreen />}
+              {activeTab === 'finance' && <FinanceAccountingScreen />}
+              {activeTab === 'crm' && <CustomerCrmScreen />}
+              {activeTab === 'store_settings' && <StoreSettingsScreen />}
+              {activeTab === 'audit_logs' && <TenantAuditScreen />}
+              {activeTab === 'support_tickets' && <TenantSupportTicketsScreen />}
+              {activeTab === 'devices' && <DeviceSettingsScreen />}
+              {activeTab === 'preferences' && <MyPreferencesScreen currentUser={currentUser} />}
+            </main>
+          </div>
+        </div>
+
+        {/* 5-Item Mobile Bottom Navigation (disembunyikan khusus pada halaman Kasir POS) */}
+        {activeTab !== 'pos' && (
+          <MobileBottomNavigation
+            activeTab={activeTab}
+            setActiveTab={navigateToBusinessTab}
+            onLogout={handleLogout}
+            currentUser={currentUser}
+          />
+        )}
+
+        {/* Global Command Palette (Ctrl + K) */}
+        <CommandPaletteModal
+          isOpen={isCommandPaletteOpen}
+          onClose={() => setIsCommandPaletteOpen(false)}
+          onSelectTab={navigateToBusinessTab}
+          currentUser={currentUser}
+        />
+
+        {/* Modals & Overlays */}
+        <PaymentModal />
+        <ReceiptModal />
+        <ShiftModal />
+        <LoginModal
+          isOpen={isLoginModalOpen}
+          onSuccess={handleLoginSuccess}
+          onClose={() => setIsLoginModalOpen(false)}
+          onOpenForgotPassword={() => setIsForgotPasswordOpen(true)}
+          onOpenOnboarding={() => setIsOnboardingOpen(true)}
+        />
+        <ForgotPasswordModal
+          isOpen={isForgotPasswordOpen}
+          onClose={() => setIsForgotPasswordOpen(false)}
+          onSuccess={() => {
+            setIsLoginModalOpen(true);
+          }}
+        />
+        <NewTenantOnboardingModal
+          isOpen={isOnboardingOpen}
+          onClose={() => setIsOnboardingOpen(false)}
+          onComplete={handleOnboardingComplete}
+        />
+      </div>
+    </ToastProvider>
+  );
+};
+
+export default App;

@@ -1,0 +1,354 @@
+<?php
+
+namespace App\Modules\Omnichannel\Http\Controllers;
+
+use App\Core\Api\ApiResponse;
+use App\Http\Controllers\Controller;
+use App\Modules\Omnichannel\Application\Services\OmnichannelOrderService;
+use App\Modules\Omnichannel\Domain\Models\OnlineStore;
+use App\Modules\Omnichannel\Domain\Models\SalesChannel;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
+
+class PublicStorefrontController extends Controller
+{
+    public function __construct(
+        protected OmnichannelOrderService $orderService
+    ) {}
+
+    /**
+     * Data Publik Storefront Toko Online + Katalog Produk + Saldo Stok Gudang Online
+     * GET /api/v2/omnichannel/public/store/{slug}
+     */
+    public function show(string $slug): JsonResponse
+    {
+        $store = OnlineStore::withoutGlobalScopes()
+            ->where('slug', $slug)
+            ->first();
+
+        if (!$store) {
+            return ApiResponse::error(
+                title: 'Toko Tidak Ditemukan',
+                message: 'Alamat storefront toko online tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND
+            );
+        }
+
+        if (!$store->is_published) {
+            return ApiResponse::error(
+                title: 'Storefront Belum Dipublikasikan',
+                message: 'Toko online ini sedang dalam mode draft oleh pemilik toko.',
+                statusCode: Response::HTTP_FORBIDDEN
+            );
+        }
+
+        $webChannel = SalesChannel::withoutGlobalScopes()
+            ->where('tenant_id', $store->tenant_id)
+            ->whereIn('code', ['WEBSTORE', 'online_store'])
+            ->orderByRaw("CASE WHEN code = 'WEBSTORE' THEN 0 ELSE 1 END")
+            ->first();
+
+        if ($webChannel && !$webChannel->is_active) {
+            return ApiResponse::error(
+                title: 'Saluran Toko Online Nonaktif',
+                message: 'Saluran Toko Online Mandiri sedang dinonaktifkan oleh pemilik toko.',
+                statusCode: Response::HTTP_FORBIDDEN
+            );
+        }
+
+        $tenant = DB::table('tenants')->where('id', $store->tenant_id)->first();
+        $settings = $this->readOmnichannelSettings($store->tenant_id);
+        $warehouseId = (int) $settings['default_warehouse_id'];
+        $warehouse = DB::table('warehouses')
+            ->where('tenant_id', $store->tenant_id)
+            ->where('id', $warehouseId)
+            ->select('id', 'name', 'address')
+            ->first();
+
+        $products = DB::table('product_variants as pv')
+            ->join('products as p', 'pv.product_id', '=', 'p.id')
+            ->leftJoin('product_categories as pc', 'p.product_category_id', '=', 'pc.id')
+            ->leftJoin('units as u', 'pv.base_unit_id', '=', 'u.id')
+            ->leftJoin('inventory_balances as ib', function ($join) use ($warehouseId) {
+                $join->on('ib.product_variant_id', '=', 'pv.id')
+                    ->where('ib.warehouse_id', '=', $warehouseId);
+            })
+            ->leftJoin('price_list_items as pli', function ($join) {
+                $join->on('pli.product_variant_id', '=', 'pv.id')
+                    ->where('pli.min_quantity', '<=', 1);
+            })
+            ->where('p.tenant_id', $store->tenant_id)
+            ->where('p.is_active', true)
+            ->where('pv.is_active', true)
+            ->select(
+                'pv.id as product_variant_id',
+                'p.id as product_id',
+                'p.product_name',
+                'p.image_url',
+                'pv.variant_name',
+                'pv.sku',
+                DB::raw('CAST(COALESCE(pli.unit_price, 0) AS UNSIGNED) as price'),
+                DB::raw('GREATEST(0, CAST(COALESCE(ib.available_qty, 0) AS SIGNED)) as stock_available'),
+                DB::raw("COALESCE(pc.name, 'Umum') as category"),
+                DB::raw("COALESCE(u.unit_symbol, 'PCS') as unit_symbol")
+            )
+            ->orderBy('p.product_name')
+            ->get()
+            ->unique('product_variant_id')
+            ->values();
+
+        $catalogConfig = $this->readWebstoreCatalogConfig($store->tenant_id);
+        $products = $products->filter(function ($item) use ($catalogConfig) {
+            $vid = (int) $item->product_variant_id;
+            if ($catalogConfig['visibility_mode'] === 'selected_only') {
+                return in_array($vid, $catalogConfig['included_variant_ids'], true);
+            }
+            return !in_array($vid, $catalogConfig['excluded_variant_ids'], true);
+        })->values();
+
+        $categories = $products->pluck('category')->unique()->values();
+
+        $logoUrl = $store->logo_url;
+        if (!$logoUrl && !empty($tenant?->logo)) {
+            $logoUrl = str_starts_with($tenant->logo, 'http') || str_starts_with($tenant->logo, '/')
+                ? $tenant->logo
+                : '/storage/' . ltrim($tenant->logo, '/');
+        }
+
+        return ApiResponse::success([
+            'store' => [
+                'id' => $store->id,
+                'name' => $store->name,
+                'slug' => $store->slug,
+                'tagline' => $store->tagline,
+                'description' => $store->description,
+                'primary_color' => $store->primary_color ?: '#0D9488',
+                'logo_url' => $logoUrl,
+                'phone' => $tenant->phone ?? null,
+                'address' => $tenant->address ?? null,
+            ],
+            'settings' => [
+                'pickup_in_store_enabled' => (bool) $settings['pickup_in_store_enabled'],
+                'delivery_enabled' => (bool) $settings['delivery_enabled'],
+                'min_order_amount' => (float) $settings['min_order_amount'],
+                'reservation_ttl_minutes' => (int) $settings['reservation_ttl_minutes'],
+                'warehouse_name' => $warehouse->name ?? 'Gudang Utama',
+                'warehouse_address' => $warehouse->address ?? ($tenant->address ?? null),
+            ],
+            'categories' => $categories,
+            'products' => $products,
+        ], 'Data storefront berhasil dimuat.');
+    }
+
+    /**
+     * Checkout Publik Storefront -> Buat SalesOrder + Reservasi Stok
+     * POST /api/v2/omnichannel/public/store/{slug}/checkout
+     */
+    public function checkout(Request $request, string $slug): JsonResponse
+    {
+        $store = OnlineStore::withoutGlobalScopes()
+            ->where('slug', $slug)
+            ->first();
+
+        if (!$store || !$store->is_published) {
+            return ApiResponse::error(
+                title: 'Storefront Tidak Tersedia',
+                message: 'Toko online tidak ditemukan atau sedang nonaktif.',
+                statusCode: Response::HTTP_NOT_FOUND
+            );
+        }
+
+        $webChannel = SalesChannel::withoutGlobalScopes()
+            ->where('tenant_id', $store->tenant_id)
+            ->whereIn('code', ['WEBSTORE', 'online_store'])
+            ->orderByRaw("CASE WHEN code = 'WEBSTORE' THEN 0 ELSE 1 END")
+            ->first();
+
+        if ($webChannel && !$webChannel->is_active) {
+            return ApiResponse::error(
+                title: 'Saluran Toko Online Nonaktif',
+                message: 'Toko online sedang tidak menerima pesanan saat ini.',
+                statusCode: Response::HTTP_FORBIDDEN
+            );
+        }
+
+        $validated = $request->validate([
+            'customer_name' => 'required|string|max:150',
+            'customer_phone' => 'required|string|max:40',
+            'delivery_method' => 'required|in:pickup,delivery',
+            'shipping_address' => 'nullable|string|max:500',
+            'shipping_city' => 'nullable|string|max:100',
+            'payment_method' => 'required|in:transfer,qris,cod_pickup,whatsapp',
+            'notes' => 'nullable|string|max:500',
+            'items' => 'required|array|min:1',
+            'items.*.product_variant_id' => 'required|integer',
+            'items.*.quantity' => 'required|numeric|gt:0',
+        ]);
+
+        $settings = $this->readOmnichannelSettings($store->tenant_id);
+
+        if ($validated['delivery_method'] === 'pickup' && !$settings['pickup_in_store_enabled']) {
+            return ApiResponse::error(
+                title: 'Ambil di Toko Tidak Aktif',
+                message: 'Toko saat ini tidak melayani pengambilan langsung di toko.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
+            );
+        }
+
+        if ($validated['delivery_method'] === 'delivery') {
+            if (!$settings['delivery_enabled']) {
+                return ApiResponse::error(
+                    title: 'Pengiriman Kurir Tidak Aktif',
+                    message: 'Toko saat ini hanya melayani pengambilan di toko.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
+                );
+            }
+            if (empty(trim((string) ($validated['shipping_address'] ?? '')))) {
+                return ApiResponse::error(
+                    title: 'Alamat Wajib Diisi',
+                    message: 'Alamat pengiriman wajib diisi untuk pengiriman kurir.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
+                );
+            }
+        }
+
+        $warehouseId = (int) $settings['default_warehouse_id'];
+        $catalogConfig = $this->readWebstoreCatalogConfig($store->tenant_id);
+        $resolvedItems = [];
+        $computedSubtotal = 0.0;
+
+        foreach ($validated['items'] as $reqItem) {
+            $variantId = (int) $reqItem['product_variant_id'];
+            $qty = (float) $reqItem['quantity'];
+
+            $isAllowedOnline = $catalogConfig['visibility_mode'] === 'selected_only'
+                ? in_array($variantId, $catalogConfig['included_variant_ids'], true)
+                : !in_array($variantId, $catalogConfig['excluded_variant_ids'], true);
+
+            if (!$isAllowedOnline) {
+                return ApiResponse::error(
+                    title: 'Produk Khusus Offline',
+                    message: 'Salah satu produk hanya tersedia untuk pembelian langsung di toko fisik.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
+                );
+            }
+
+            $variantRow = DB::table('product_variants as pv')
+                ->join('products as p', 'pv.product_id', '=', 'p.id')
+                ->leftJoin('price_list_items as pli', function ($join) {
+                    $join->on('pli.product_variant_id', '=', 'pv.id')
+                        ->where('pli.min_quantity', '<=', 1);
+                })
+                ->where('pv.id', $variantId)
+                ->where('p.tenant_id', $store->tenant_id)
+                ->where('p.is_active', true)
+                ->where('pv.is_active', true)
+                ->select('pv.id', DB::raw('COALESCE(pli.unit_price, 0) as unit_price'))
+                ->first();
+
+            if (!$variantRow) {
+                return ApiResponse::error(
+                    title: 'Produk Tidak Ditemukan',
+                    message: "Produk varian #{$variantId} tidak tersedia di toko ini.",
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
+                );
+            }
+
+            $unitPrice = (float) $variantRow->unit_price;
+            $computedSubtotal += ($unitPrice * $qty);
+            $resolvedItems[] = [
+                'product_variant_id' => $variantId,
+                'quantity' => $qty,
+                'unit_price' => $unitPrice,
+                'discount_amount' => 0,
+            ];
+        }
+
+        $minOrder = (float) $settings['min_order_amount'];
+        if ($minOrder > 0 && $computedSubtotal < $minOrder) {
+            return ApiResponse::error(
+                title: 'Minimal Belanja Belum Terpenuhi',
+                message: 'Minimal belanja toko online ini adalah Rp ' . number_format($minOrder, 0, ',', '.'),
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
+            );
+        }
+
+        $tenant = DB::table('tenants')->where('id', $store->tenant_id)->first();
+
+        $order = $this->orderService->createOnlineOrder([
+            'tenant_id' => $store->tenant_id,
+            'online_store_id' => $store->id,
+            'warehouse_id' => $warehouseId,
+            'customer_name' => $validated['customer_name'],
+            'customer_phone' => $validated['customer_phone'],
+            'shipping_address' => $validated['delivery_method'] === 'pickup'
+                ? null
+                : $validated['shipping_address'],
+            'shipping_city' => $validated['delivery_method'] === 'pickup'
+                ? null
+                : ($validated['shipping_city'] ?? null),
+            'payment_method' => $validated['payment_method'],
+            'notes' => $validated['notes'] ?? null,
+            'items' => $resolvedItems,
+        ]);
+
+        return ApiResponse::success([
+            'order' => $order,
+            'reservation_ttl_minutes' => (int) $settings['reservation_ttl_minutes'],
+            'store_name' => $store->name,
+            'store_phone' => $tenant->phone ?? null,
+        ], 'Pesanan storefront berhasil dibuat dan stok direservasi.', 201);
+    }
+
+    protected function readOmnichannelSettings(int $tenantId): array
+    {
+        $defaultWarehouseId = (int) (DB::table('warehouses')
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->value('id') ?? 1);
+
+        $defaults = [
+            'default_warehouse_id' => $defaultWarehouseId,
+            'reservation_ttl_minutes' => 30,
+            'pickup_in_store_enabled' => true,
+            'delivery_enabled' => true,
+            'min_order_amount' => 0,
+        ];
+
+        $row = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'omnichannel_settings')
+            ->first();
+
+        if (!$row || empty($row->setting_value)) {
+            return $defaults;
+        }
+
+        $decoded = json_decode((string) $row->setting_value, true);
+        return is_array($decoded) ? array_merge($defaults, $decoded) : $defaults;
+    }
+
+    protected function readWebstoreCatalogConfig(int $tenantId): array
+    {
+        $defaults = [
+            'visibility_mode' => 'all_except_excluded',
+            'excluded_variant_ids' => [],
+            'included_variant_ids' => [],
+        ];
+
+        $row = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'omnichannel_webstore_catalog')
+            ->first();
+
+        if (!$row || empty($row->setting_value)) {
+            return $defaults;
+        }
+
+        $decoded = json_decode((string) $row->setting_value, true);
+        return is_array($decoded) ? array_merge($defaults, $decoded) : $defaults;
+    }
+}

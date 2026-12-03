@@ -1,0 +1,344 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { usePlatformStore, type PlatformTabType } from '../../stores/usePlatformStore';
+import { canAccessPlatformTab, normalizeUserRole, setHashRoute } from '../../utils/navigation';
+import { apiClient } from '../../services/api/apiClient';
+import { getAppUrl, getEcosystemInfo, getUserStorageKey } from '../../utils/ecosystem';
+import {
+  LayoutDashboard,
+  Building2,
+  Layers,
+  Receipt,
+  Megaphone,
+  ShieldCheck,
+  Store,
+  LogOut,
+  Activity,
+  ChevronRight,
+  TrendingUp,
+  LifeBuoy,
+  UserCog,
+  Server,
+  StickyNote,
+  Bell,
+  Landmark,
+  DatabaseBackup,
+} from 'lucide-react';
+
+interface PlatformAdminLayoutProps {
+  children: React.ReactNode;
+  onLogout?: () => void;
+}
+
+export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ children, onLogout }) => {
+  const { activePlatformTab, setActivePlatformTab, setAppContext, triggerTenantsReset } = usePlatformStore();
+  const [isOpeningApp, setIsOpeningApp] = useState(false);
+  const [isBellOpen, setIsBellOpen] = useState(false);
+  const bellRef = useRef<HTMLDivElement>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [recentNotifs, setRecentNotifs] = useState<Array<{ id: number; title: string; tenant_name: string; is_read: boolean }>>([]);
+
+  useEffect(() => {
+    if (!isBellOpen) return;
+
+    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
+      if (bellRef.current && !bellRef.current.contains(event.target as Node)) {
+        setIsBellOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsBellOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('touchstart', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isBellOpen]);
+
+  useEffect(() => {
+    apiClient
+      .get('/platform/notifications/inbox')
+      .then((res: any) => {
+        const data = res?.data?.items ? res.data : res?.data?.data;
+        if (data) {
+          setUnreadCount(data.unread_count ?? 0);
+          setRecentNotifs((data.items ?? []).slice(0, 5));
+        }
+      })
+      .catch(() => {});
+  }, [activePlatformTab]);
+
+  const navGroups = [
+    {
+      title: 'Ringkasan & Analitik',
+      items: [
+        { id: 'dashboard' as PlatformTabType, label: 'Dashboard Platform', icon: LayoutDashboard },
+        { id: 'retention' as PlatformTabType, label: 'Retensi & Churn', icon: TrendingUp },
+      ],
+    },
+    {
+      title: 'Manajemen Pelanggan',
+      items: [
+        { id: 'tenants' as PlatformTabType, label: 'Organisasi & Tenant', icon: Building2 },
+        { id: 'tickets' as PlatformTabType, label: 'Tiket Bantuan', icon: LifeBuoy },
+      ],
+    },
+    {
+      title: 'Monetisasi & Billing',
+      items: [
+        { id: 'plans' as PlatformTabType, label: 'Paket & Add-On', icon: Layers },
+        { id: 'billing' as PlatformTabType, label: 'Billing & Pembayaran', icon: Receipt },
+        { id: 'finance' as PlatformTabType, label: 'Keuangan Platform', icon: Landmark },
+      ],
+    },
+    {
+      title: 'Operasional & Sistem',
+      items: [
+        { id: 'announcements' as PlatformTabType, label: 'Pengumuman Sistem', icon: Megaphone },
+        { id: 'notifications' as PlatformTabType, label: 'Notifikasi & Tindak Lanjut', icon: Bell },
+        { id: 'team' as PlatformTabType, label: 'Tim Platform & RBAC', icon: UserCog },
+        { id: 'health' as PlatformTabType, label: 'Kesehatan Sistem', icon: Server },
+        { id: 'backups' as PlatformTabType, label: 'Backup & Keamanan', icon: DatabaseBackup },
+        { id: 'audit' as PlatformTabType, label: 'Audit Trail Platform', icon: ShieldCheck },
+        { id: 'notes' as PlatformTabType, label: 'Catatan', icon: StickyNote },
+      ],
+    },
+  ];
+
+  const currentPlatformRole = (() => {
+    try {
+      const raw = localStorage.getItem(getUserStorageKey());
+      const parsed = raw ? JSON.parse(raw) : null;
+      return normalizeUserRole(parsed?.role, parsed?.email);
+    } catch {
+      return 'super_admin' as const;
+    }
+  })();
+
+  const visibleNavGroups = navGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((item) => canAccessPlatformTab(currentPlatformRole, item.id)),
+    }))
+    .filter((g) => g.items.length > 0);
+
+  const handleSelectTab = (tabId: PlatformTabType) => {
+    if (tabId === 'tenants') {
+      triggerTenantsReset();
+    }
+    setActivePlatformTab(tabId);
+    setHashRoute('platform', tabId);
+  };
+
+  const handleSwitchToTenant = async () => {
+    const eco = getEcosystemInfo();
+    if (!eco.is_multi_host) {
+      setAppContext('tenant');
+      setHashRoute('tenant', 'dashboard');
+      return;
+    }
+
+    if (isOpeningApp) return;
+    setIsOpeningApp(true);
+    try {
+      const res: any = await apiClient.post('/auth/impersonate-ticket', {});
+      const ticket = res.data?.ticket;
+      if (ticket) {
+        window.open(`${getAppUrl()}/#/?impersonate_ticket=${encodeURIComponent(ticket)}`, '_blank');
+      } else {
+        window.open(getAppUrl(), '_blank');
+      }
+    } catch {
+      window.open(getAppUrl(), '_blank');
+    } finally {
+      setIsOpeningApp(false);
+    }
+  };
+
+  return (
+    <div className="h-screen flex flex-col bg-slate-100/80 font-sans antialiased text-slate-800 overflow-hidden">
+      {/* Platform Floating Full-Width Header */}
+      <div className="px-2.5 sm:px-3 pt-2.5 shrink-0 z-40">
+        <header className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#115E59] text-white rounded-2xl shadow-lg shadow-teal-950/15 border border-teal-400/20 select-none animate-fade-in transition-all duration-300">
+          <div className="w-full px-3 sm:px-5">
+            <div className="flex items-center justify-between h-14 sm:h-16">
+              {/* Logo & Brand Identity */}
+              <div className="flex items-center space-x-3 group">
+                <div className="w-9 h-9 rounded-xl bg-teal-300 text-[#115E59] flex items-center justify-center font-black text-lg shadow-md transition-transform duration-200 group-hover:scale-105">
+                  S
+                </div>
+                <div className="flex items-center space-x-2">
+                  <span className="text-base sm:text-lg font-black tracking-tight text-white">SalamPOS</span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/10 text-teal-100 border border-white/15">
+                    Platform Console
+                  </span>
+                </div>
+              </div>
+
+              {/* Right Status Actions */}
+              <div className="flex items-center space-x-2 sm:space-x-3">
+                {/* Server Health Status Pill */}
+                <div className="hidden md:flex items-center space-x-2 bg-teal-950/35 border border-teal-400/20 px-3 py-1.5 rounded-full text-xs text-teal-100 font-medium">
+                  <Activity className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
+                  <span>Cluster Jakarta: 99.98% Uptime</span>
+                </div>
+
+                {/* Notification Bell Dropdown */}
+                <div ref={bellRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setIsBellOpen((v) => !v)}
+                    title="Notifikasi Platform"
+                    className="relative p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 transition-all cursor-pointer"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {isBellOpen && (
+                    <div className="absolute right-0 mt-2 w-80 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
+                      <div className="p-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+                        <span className="text-xs font-black text-slate-800">Notifikasi Platform</span>
+                        <span className="text-[10px] font-bold text-teal-700">{unreadCount} belum dibaca</span>
+                      </div>
+                      <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                        {recentNotifs.length === 0 ? (
+                          <p className="p-4 text-center text-xs text-slate-400">Tidak ada notifikasi baru.</p>
+                        ) : (
+                          recentNotifs.map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => {
+                                setIsBellOpen(false);
+                                handleSelectTab('notifications');
+                              }}
+                              className={`w-full text-left p-3 hover:bg-slate-50 transition-colors cursor-pointer ${
+                                !n.is_read ? 'bg-teal-50/40' : ''
+                              }`}
+                            >
+                              <p className="text-xs font-bold text-slate-800 line-clamp-1">{n.title}</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5">{n.tenant_name}</p>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsBellOpen(false);
+                          handleSelectTab('notifications');
+                        }}
+                        className="w-full py-2.5 bg-slate-50 hover:bg-teal-50 text-teal-800 text-xs font-bold border-t border-slate-100 cursor-pointer"
+                      >
+                        Lihat Semua &amp; Tindak Lanjuti →
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Switch to Business Tenant App Button */}
+                <button
+                  type="button"
+                  onClick={handleSwitchToTenant}
+                  className="px-3.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 active:scale-95 flex items-center space-x-1.5 border border-white/15 cursor-pointer"
+                  title="Buka Antarmuka Toko Tenant (Business App)"
+                >
+                  <Store className="w-3.5 h-3.5 text-teal-200" />
+                  <span className="hidden sm:inline">Buka Aplikasi Toko</span>
+                </button>
+
+                {/* Super Admin Avatar & Logout */}
+                <div className="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-teal-500/30">
+                  <div className="text-right hidden sm:block">
+                    <p className="text-xs font-bold text-white leading-none">Super Administrator</p>
+                    <p className="text-[10px] text-teal-200">SalamPOS Host</p>
+                  </div>
+                  <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs shadow-xs">
+                    SA
+                  </div>
+                  {onLogout && (
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      title="Keluar / Logout"
+                      className="p-1.5 bg-white/10 hover:bg-rose-500/30 text-teal-100 hover:text-white rounded-xl border border-white/15 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </header>
+      </div>
+
+      {/* Main Body (Floating Sidebar + Content) */}
+      <div className="flex-1 flex w-full overflow-hidden min-h-0">
+        {/* Platform Left Floating Sidebar */}
+        <aside className="w-64 bg-white border border-slate-200/90 md:my-2.5 md:ml-3 md:rounded-2xl shadow-xs p-4 shrink-0 hidden md:flex flex-col justify-between overflow-y-auto">
+          <div className="space-y-6">
+            {visibleNavGroups.map((group) => (
+              <div key={group.title}>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-1.5">
+                  {group.title}
+                </p>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activePlatformTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectTab(item.id)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                          isActive
+                            ? 'bg-teal-50 text-[#0F766E] font-bold shadow-2xs border border-teal-200'
+                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-center space-x-2.5">
+                          <Icon
+                            className={`w-4 h-4 ${
+                              isActive ? 'text-[#0D9488]' : 'text-slate-400'
+                            }`}
+                          />
+                          <span>{item.label}</span>
+                        </div>
+                        {isActive && <ChevronRight className="w-3.5 h-3.5 text-[#0D9488]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Sidebar Footer Info */}
+          <div className="pt-4 border-t border-slate-100 text-xs text-slate-500 text-center">
+            SalamPOS Platform Console
+          </div>
+        </aside>
+
+        {/* Content Area */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,1018 @@
+<?php
+
+namespace App\Modules\SaaS\Http\Controllers;
+
+use App\Core\Api\ApiResponse;
+use App\Models\User;
+use App\Modules\SaaS\Application\Services\TenantAuditLogger;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\Response;
+
+class StoreSettingsController
+{
+    protected function isAdminRole(Request $request): bool
+    {
+        $role = strtolower((string) ($request->user()?->role ?? 'cashier'));
+        return in_array($role, ['owner', 'admin', 'super_admin', 'manager', 'supervisor'], true);
+    }
+
+    protected function forbidNonAdmin(): JsonResponse
+    {
+        return ApiResponse::error(
+            title: 'Akses Ditolak',
+            message: 'Hanya Owner / Admin Toko yang berhak mengubah Pengaturan Toko.',
+            statusCode: Response::HTTP_FORBIDDEN,
+            errorCode: 'ERR_ADMIN_ONLY_SETTINGS'
+        );
+    }
+
+    protected function getJsonSetting(int $tenantId, string $key, array $default): array
+    {
+        $row = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $key)
+            ->first();
+
+        if (!$row || empty($row->setting_value)) {
+            return $default;
+        }
+
+        $decoded = json_decode((string) $row->setting_value, true);
+        return is_array($decoded) ? array_merge($default, $decoded) : $default;
+    }
+
+    protected function putJsonSetting(int $tenantId, string $key, array $value): void
+    {
+        DB::table('tenant_settings')->updateOrInsert(
+            ['tenant_id' => $tenantId, 'setting_key' => $key],
+            [
+                'setting_value' => json_encode($value, JSON_UNESCAPED_UNICODE),
+                'setting_type' => 'json',
+                'is_encrypted' => false,
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
+    }
+
+    /**
+     * Sub-query daftar user_id yang menjadi anggota aktif pada tenant tertentu.
+     * Tabel users tidak memiliki kolom tenant_id; keanggotaan toko disimpan di tenant_users.
+     */
+    protected function tenantMemberIds(int $tenantId): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('tenant_users')
+            ->select('user_id')
+            ->where('tenant_id', $tenantId)
+            ->where('membership_status', 'active');
+    }
+
+    public function index(Request $request): JsonResponse
+    {
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+
+        $tenant = DB::table('tenants')->where('id', $tenantId)->first();
+        if (!$tenant) {
+            return ApiResponse::error(
+                title: 'Toko Tidak Ditemukan',
+                message: 'Data toko tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND
+            );
+        }
+
+        $profileMeta = $this->getJsonSetting($tenantId, 'store_operational_settings', [
+            'slogan' => 'Belanja Mudah, Cepat & Amanah',
+            'receipt_footer' => 'Terima kasih atas kunjungan Anda! Barang yang sudah dibeli tidak dapat ditukar.',
+        ]);
+
+        $branchMeta = $this->getJsonSetting($tenantId, 'branch_managers_meta', []);
+
+        $branches = DB::table('branches')
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('is_main_branch')
+            ->orderBy('id')
+            ->get()
+            ->map(function ($b) use ($branchMeta) {
+                $meta = $branchMeta[(string) $b->id] ?? [];
+                return [
+                    'id' => $b->id,
+                    'branch_code' => $b->branch_code,
+                    'name' => $b->name,
+                    'branch_type' => $b->branch_type,
+                    'phone' => $b->phone,
+                    'email' => $b->email,
+                    'address' => $b->address,
+                    'is_main_branch' => (bool) $b->is_main_branch,
+                    'status' => $b->status,
+                    'manager_name' => $meta['manager_name'] ?? '',
+                    'manager_phone' => $meta['manager_phone'] ?? '',
+                ];
+            });
+
+        $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+        $employees = User::query()
+            ->select(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at'])
+            ->where('role', '!=', 'super_admin')
+            ->whereIn('id', $this->tenantMemberIds($tenantId))
+            ->orderBy('id')
+            ->get()
+            ->map(function ($u) use ($employeeBranchMap) {
+                return [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'email' => $u->email,
+                    'phone' => $u->phone,
+                    'role' => $u->role,
+                    'status' => $u->status ?? 'active',
+                    'branch_id' => $employeeBranchMap[(string) $u->id] ?? null,
+                    'last_login_at' => $u->last_login_at,
+                ];
+            });
+
+        $shiftSettings = $this->getJsonSetting($tenantId, 'store_shift_settings', [
+            'require_open_shift' => true,
+            'default_opening_cash' => 200000,
+            'variance_tolerance' => 5000,
+            'blind_close' => false,
+            'require_variance_note' => true,
+            'shifts' => [
+                ['name' => 'Shift Pagi', 'start_time' => '07:00', 'end_time' => '15:00'],
+                ['name' => 'Shift Siang / Malam', 'start_time' => '15:00', 'end_time' => '23:00'],
+            ],
+        ]);
+
+        $taxSettings = $this->getJsonSetting($tenantId, 'store_tax_settings', [
+            'tax_enabled' => true,
+            'tax_name' => 'PPN',
+            'tax_rate' => 11,
+            'tax_inclusive' => false,
+            'rounding_mode' => 0,
+            'rounding_label' => 'Pembulatan Kasir',
+            'rounding_direction' => 'nearest',
+        ]);
+
+        $posSettings = $this->getJsonSetting($tenantId, 'store_pos_settings', [
+            'enable_fnb_mode' => false,
+            'enable_multi_unit' => false,
+            'recipient_mode' => 'optional',
+        ]);
+
+        return ApiResponse::success([
+            'profile' => [
+                'id' => $tenant->id,
+                'name' => $tenant->name,
+                'legal_name' => $tenant->legal_name,
+                'slug' => $tenant->slug,
+                'business_code' => $tenant->business_code,
+                'tax_number' => $tenant->tax_number,
+                'email' => $tenant->email,
+                'phone' => $tenant->phone,
+                'address' => $tenant->address,
+                'logo' => $tenant->logo
+                    ? (str_starts_with($tenant->logo, 'http')
+                        ? $tenant->logo
+                        : $request->getBaseUrl() . "/api/v2/saas/store-logo/{$tenant->id}?v=" . substr(md5((string) $tenant->logo), 0, 8))
+                    : null,
+                'slogan' => $profileMeta['slogan'] ?? '',
+                'receipt_footer' => $profileMeta['receipt_footer'] ?? '',
+            ],
+            'branches' => $branches,
+            'employees' => $employees,
+            'shift_settings' => $shiftSettings,
+            'tax_settings' => $taxSettings,
+            'pos_settings' => $posSettings,
+        ], 'Pengaturan toko berhasil diambil.');
+    }
+
+    public function updateProfile(Request $request): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'legal_name' => ['nullable', 'string', 'max:200'],
+            'tax_number' => ['nullable', 'string', 'max:50'],
+            'email' => ['required', 'email', 'max:100'],
+            'phone' => ['required', 'string', 'max:30'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'slogan' => ['nullable', 'string', 'max:200'],
+            'receipt_footer' => ['nullable', 'string', 'max:500'],
+            'logo' => ['nullable', 'image', 'max:2048'],
+        ]);
+
+        $oldTenant = DB::table('tenants')->where('id', $tenantId)->first();
+
+        $updateData = [
+            'name' => trim($validated['name']),
+            'legal_name' => $validated['legal_name'] ?? null,
+            'tax_number' => $validated['tax_number'] ?? null,
+            'email' => trim($validated['email']),
+            'phone' => trim($validated['phone']),
+            'address' => $validated['address'] ?? null,
+            'updated_at' => now(),
+        ];
+
+        if ($request->hasFile('logo')) {
+            $path = $request->file('logo')->store("tenants/{$tenantId}/branding", 'public');
+            $updateData['logo'] = $path;
+        }
+
+        DB::table('tenants')->where('id', $tenantId)->update($updateData);
+
+        $this->putJsonSetting($tenantId, 'store_operational_settings', [
+            'slogan' => $validated['slogan'] ?? '',
+            'receipt_footer' => $validated['receipt_footer'] ?? '',
+        ]);
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'STORE_PROFILE_UPDATED',
+            "Memperbarui profil & identitas toko \"{$updateData['name']}\".",
+            'important',
+            'Tenant',
+            $tenantId,
+            $oldTenant ? [
+                'name' => $oldTenant->name,
+                'phone' => $oldTenant->phone,
+                'email' => $oldTenant->email,
+                'address' => $oldTenant->address,
+            ] : [],
+            [
+                'name' => $updateData['name'],
+                'phone' => $updateData['phone'],
+                'email' => $updateData['email'],
+                'address' => $updateData['address'],
+            ]
+        );
+
+        return $this->index($request);
+    }
+
+    public function entitlements(Request $request, TenantEntitlementService $entitlementService): JsonResponse
+    {
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        return ApiResponse::success(
+            $entitlementService->getEffectiveEntitlements($tenantId),
+            'Informasi paket langganan, kuota, dan modul aktif.'
+        );
+    }
+
+    public function subscriptionPlans(TenantEntitlementService $entitlementService): JsonResponse
+    {
+        $entitlementService->ensureCanonicalModules();
+        $allModules = DB::table('modules')->where('is_active', true)->orderBy('id')->get()->keyBy('id');
+
+        $plans = DB::table('subscription_plans')
+            ->where('is_active', true)
+            ->orderBy('price_monthly')
+            ->get()
+            ->map(function ($plan) use ($allModules) {
+                $ents = DB::table('plan_entitlements')
+                    ->where('subscription_plan_id', $plan->id)
+                    ->pluck('entitlement_value', 'entitlement_key');
+
+                $priceMonthly = (float) $plan->price_monthly;
+                $priceYearly = (float) $plan->price_yearly;
+                $rawTiers = isset($ents['billing_tiers']) ? json_decode($ents['billing_tiers'], true) : null;
+
+                $tiers = $this->buildActiveBillingTiers($priceMonthly, $priceYearly, is_array($rawTiers) ? $rawTiers : null);
+
+                $moduleIds = DB::table('plan_modules')
+                    ->where('subscription_plan_id', $plan->id)
+                    ->pluck('module_id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
+
+                if (empty($moduleIds)) {
+                    $moduleIds = $allModules->keys()->map(fn ($id) => (int) $id)->all();
+                }
+
+                return [
+                    'id' => (int) $plan->id,
+                    'code' => $plan->code,
+                    'name' => $plan->name,
+                    'description' => $plan->description ?: '',
+                    'price_monthly' => $priceMonthly,
+                    'max_branches' => (int) ($ents['max_branches'] ?? 1),
+                    'max_cashiers' => (int) ($ents['max_cashiers'] ?? 2),
+                    'max_products' => (int) ($ents['max_products'] ?? 0),
+                    'grace_period_days' => (int) ($ents['grace_period_days'] ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS),
+                    'billing_tiers' => $tiers,
+                    'module_names' => collect($moduleIds)->map(fn ($id) => $allModules[$id]->name ?? null)->filter()->values()->all(),
+                ];
+            });
+
+        return ApiResponse::success($plans, 'Daftar paket langganan tersedia.');
+    }
+
+    public function requestSubscriptionChange(Request $request): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $validated = $request->validate([
+            'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
+            'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $plan = DB::table('subscription_plans')->where('id', $validated['subscription_plan_id'])->first();
+        $tenant = DB::table('tenants')->where('id', $tenantId)->first();
+
+        $id = DB::table('system_notifications')->insertGetId([
+            'tenant_id' => $tenantId,
+            'user_id' => $request->user()?->id,
+            'template_id' => null,
+            'title' => "Permintaan Paket {$plan->name} ({$validated['duration_months']} Bulan)",
+            'body' => "Toko \"{$tenant?->name}\" mengajukan perpanjangan/upgrade ke paket {$plan->name} selama {$validated['duration_months']} bulan." . (!empty($validated['notes']) ? " Catatan: {$validated['notes']}" : ''),
+            'category' => 'system',
+            'channel' => 'in_app',
+            'action_url' => 'high',
+            'source_type' => 'support_ticket',
+            'source_id' => $validated['subscription_plan_id'],
+            'is_read' => false,
+            'delivery_status' => 'pending',
+            'sent_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('activity_logs')->insert([
+            'tenant_id' => $tenantId,
+            'branch_id' => null,
+            'user_id' => $request->user()?->id,
+            'module' => 'saas',
+            'action' => 'SUBSCRIPTION_RENEWAL_REQUESTED',
+            'description' => "Toko \"{$tenant?->name}\" mengajukan paket {$plan->name} ({$validated['duration_months']} bulan).",
+            'subject_type' => 'SubscriptionPlan',
+            'subject_id' => $plan->id,
+            'ip_address' => $request->ip(),
+            'created_at' => now(),
+        ]);
+
+        return ApiResponse::success([
+            'request_id' => $id,
+            'ticket_code' => 'TKT-' . str_pad((string) $id, 4, '0', STR_PAD_LEFT),
+        ], 'Permintaan perpanjangan/upgrade paket berhasil dikirim ke Tim Platform SalamPOS.', Response::HTTP_CREATED);
+    }
+
+    private function buildActiveBillingTiers(float $priceMonthly, float $priceYearly, ?array $rawTiers): array
+    {
+        $labels = [1 => '1 Bulan', 3 => '3 Bulan', 6 => '6 Bulan', 12 => '1 Tahun', 24 => '2 Tahun', 36 => '3 Tahun'];
+        $defaults = [
+            1 => ['p', 0, true],
+            3 => ['p', 5, true],
+            6 => ['p', 10, true],
+            12 => [($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? 'f' : 'p', ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? round($priceYearly) : 20, true],
+            24 => ['p', 25, true],
+            36 => ['p', 30, true],
+        ];
+
+        $byMonths = [];
+        if ($rawTiers) {
+            foreach ($rawTiers as $t) {
+                if (is_array($t) && array_is_list($t) && count($t) >= 3) {
+                    $m = (int) $t[0];
+                    $byMonths[$m] = [$t[1] === 'f' ? 'f' : 'p', max(0, (float) $t[2]), isset($t[3]) ? (bool) $t[3] : true];
+                } elseif (is_array($t)) {
+                    $m = (int) ($t['months'] ?? 0);
+                    $byMonths[$m] = [($t['discount_type'] ?? '') === 'fixed_price' ? 'f' : 'p', max(0, (float) ($t['discount_value'] ?? 0)), array_key_exists('is_active', $t) ? (bool) $t['is_active'] : true];
+                }
+            }
+        }
+
+        $out = [];
+        foreach ([1, 3, 6, 12, 24, 36] as $m) {
+            [$type, $val, $active] = $byMonths[$m] ?? $defaults[$m];
+            if ($m > 1 && !$active) {
+                continue;
+            }
+            $normal = round($priceMonthly * $m);
+            if ($m === 1) {
+                $final = $normal;
+            } elseif ($type === 'f') {
+                $final = $normal > 0 ? min($normal, round($val)) : round($val);
+            } else {
+                $final = round($normal * (1 - min(100, max(0, $val)) / 100));
+            }
+            $savings = max(0, $normal - $final);
+            $out[] = [
+                'months' => $m,
+                'label' => $labels[$m],
+                'normal_price' => $normal,
+                'final_price' => $final,
+                'savings_amount' => $savings,
+                'savings_percent' => $normal > 0 ? round(($savings / $normal) * 100, 1) : 0,
+            ];
+        }
+
+        return $out;
+    }
+
+    public function storeBranch(Request $request, TenantEntitlementService $entitlementService): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        if ($quotaErr = $entitlementService->checkQuota($tenantId, 'branches')) {
+            return ApiResponse::error(
+                title: $quotaErr['title'],
+                message: $quotaErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $quotaErr['code']
+            );
+        }
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'branch_code' => ['nullable', 'string', 'max:50'],
+            'branch_type' => ['nullable', 'in:store,outlet,office,kiosk'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'email' => ['nullable', 'email', 'max:100'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'is_main_branch' => ['nullable', 'boolean'],
+            'status' => ['nullable', 'in:active,inactive'],
+            'manager_name' => ['nullable', 'string', 'max:120'],
+            'manager_phone' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        $code = !empty($validated['branch_code'])
+            ? strtoupper(trim($validated['branch_code']))
+            : 'BR-' . strtoupper(Str::random(5));
+
+        $id = DB::table('branches')->insertGetId([
+            'tenant_id' => $tenantId,
+            'branch_code' => $code,
+            'name' => trim($validated['name']),
+            'branch_type' => $validated['branch_type'] ?? 'store',
+            'phone' => $validated['phone'] ?? null,
+            'email' => $validated['email'] ?? null,
+            'address' => $validated['address'] ?? null,
+            'timezone' => 'Asia/Jakarta',
+            'is_main_branch' => (bool) ($validated['is_main_branch'] ?? false),
+            'status' => $validated['status'] ?? 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Otomatis buatkan gudang default untuk cabang baru agar siap untuk stok & POS
+        DB::table('warehouses')->insert([
+            'tenant_id' => $tenantId,
+            'branch_id' => $id,
+            'warehouse_code' => 'WH-' . $code,
+            'name' => 'Gudang ' . trim($validated['name']),
+            'warehouse_type' => 'sales',
+            'address' => $validated['address'] ?? null,
+            'is_default' => false,
+            'status' => ($validated['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $branchMeta = $this->getJsonSetting($tenantId, 'branch_managers_meta', []);
+        $branchMeta[(string) $id] = [
+            'manager_name' => $validated['manager_name'] ?? '',
+            'manager_phone' => $validated['manager_phone'] ?? '',
+        ];
+        $this->putJsonSetting($tenantId, 'branch_managers_meta', $branchMeta);
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'BRANCH_CREATED',
+            "Menambahkan cabang baru \"{$validated['name']}\" ({$code}).",
+            'important',
+            'Branch',
+            (int) $id,
+            [],
+            [
+                'name' => trim($validated['name']),
+                'branch_type' => $validated['branch_type'] ?? 'store',
+                'status' => $validated['status'] ?? 'active',
+            ],
+            (int) $id
+        );
+
+        return ApiResponse::success(['id' => $id], 'Cabang baru berhasil ditambahkan.', Response::HTTP_CREATED);
+    }
+
+    public function updateBranch(Request $request, int $id): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $branch = DB::table('branches')->where('tenant_id', $tenantId)->where('id', $id)->first();
+        if (!$branch) {
+            return ApiResponse::error(title: 'Cabang Tidak Ditemukan', message: 'Data cabang tidak ditemukan.', statusCode: Response::HTTP_NOT_FOUND);
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'branch_type' => ['nullable', 'in:store,outlet,office,kiosk'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'email' => ['nullable', 'email', 'max:100'],
+            'address' => ['nullable', 'string', 'max:500'],
+            'is_main_branch' => ['nullable', 'boolean'],
+            'status' => ['nullable', 'in:active,inactive'],
+            'manager_name' => ['nullable', 'string', 'max:120'],
+            'manager_phone' => ['nullable', 'string', 'max:30'],
+        ]);
+
+        DB::table('branches')->where('tenant_id', $tenantId)->where('id', $id)->update([
+            'name' => trim($validated['name']),
+            'branch_type' => $validated['branch_type'] ?? $branch->branch_type,
+            'phone' => $validated['phone'] ?? null,
+            'email' => $validated['email'] ?? null,
+            'address' => $validated['address'] ?? null,
+            'is_main_branch' => array_key_exists('is_main_branch', $validated) ? (bool) $validated['is_main_branch'] : $branch->is_main_branch,
+            'status' => $validated['status'] ?? $branch->status,
+            'updated_at' => now(),
+        ]);
+
+        $branchMeta = $this->getJsonSetting($tenantId, 'branch_managers_meta', []);
+        $branchMeta[(string) $id] = [
+            'manager_name' => $validated['manager_name'] ?? '',
+            'manager_phone' => $validated['manager_phone'] ?? '',
+        ];
+        $this->putJsonSetting($tenantId, 'branch_managers_meta', $branchMeta);
+
+        $newBranchStatus = $validated['status'] ?? $branch->status;
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'BRANCH_UPDATED',
+            "Memperbarui data cabang \"{$validated['name']}\" (Status: {$newBranchStatus}).",
+            'important',
+            'Branch',
+            $id,
+            [
+                'name' => $branch->name,
+                'branch_type' => $branch->branch_type,
+                'status' => $branch->status,
+            ],
+            [
+                'name' => trim($validated['name']),
+                'branch_type' => $validated['branch_type'] ?? $branch->branch_type,
+                'status' => $newBranchStatus,
+            ],
+            $id
+        );
+
+        return ApiResponse::success(['id' => $id], 'Data cabang berhasil diperbarui.');
+    }
+
+    public function storeEmployee(Request $request, TenantEntitlementService $entitlementService): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        if ($quotaErr = $entitlementService->checkQuota($tenantId, 'cashiers')) {
+            return ApiResponse::error(
+                title: $quotaErr['title'],
+                message: $quotaErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $quotaErr['code']
+            );
+        }
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:150', 'unique:users,email'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'role' => ['required', 'in:cashier,supervisor,admin,owner'],
+            'password' => ['required', 'string', 'min:6'],
+            'branch_id' => ['nullable', 'integer'],
+        ]);
+
+        $user = DB::transaction(function () use ($validated, $tenantId) {
+            $user = User::create([
+                'name' => trim($validated['name']),
+                'email' => strtolower(trim($validated['email'])),
+                'phone' => $validated['phone'] ?? null,
+                'role' => $validated['role'],
+                'status' => 'active',
+                'password' => Hash::make($validated['password']),
+            ]);
+
+            // Ikat karyawan ke tenant aktif agar tidak muncul/tidak bisa diakses toko lain
+            DB::table('tenant_users')->insert([
+                'tenant_id' => $tenantId,
+                'user_id' => $user->id,
+                'membership_status' => 'active',
+                'joined_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            if (!empty($validated['branch_id'])) {
+                $map = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+                $map[(string) $user->id] = (int) $validated['branch_id'];
+                $this->putJsonSetting($tenantId, 'employee_branches_meta', $map);
+            }
+
+            $targetBranchId = !empty($validated['branch_id'])
+                ? (int) $validated['branch_id']
+                : (int) DB::table('branches')
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->orderByDesc('is_main_branch')
+                    ->orderBy('id')
+                    ->value('id');
+
+            if ($targetBranchId > 0) {
+                DB::table('user_branch_access')->insert([
+                    'tenant_id' => $tenantId,
+                    'user_id' => $user->id,
+                    'branch_id' => $targetBranchId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            return $user;
+        });
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'STAFF_CREATED',
+            "Menambahkan akun staf \"{$user->name}\" ({$user->email}) dengan peran {$user->role}.",
+            'important',
+            'User',
+            (int) $user->id,
+            [],
+            [
+                'name' => $user->name,
+                'role' => $user->role,
+                'status' => $user->status,
+            ],
+            !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null
+        );
+
+        return ApiResponse::success($user, 'Akun karyawan berhasil dibuat.', Response::HTTP_CREATED);
+    }
+
+    public function updateEmployee(Request $request, int $id): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        // Hanya boleh mengubah karyawan yang benar-benar anggota aktif tenant ini
+        $user = User::query()
+            ->where('id', $id)
+            ->where('role', '!=', 'super_admin')
+            ->whereIn('id', $this->tenantMemberIds($tenantId))
+            ->first();
+        if (!$user) {
+            return ApiResponse::error(title: 'Karyawan Tidak Ditemukan', message: 'Akun karyawan tidak ditemukan.', statusCode: Response::HTTP_NOT_FOUND);
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'role' => ['required', 'in:cashier,supervisor,admin,owner'],
+            'status' => ['required', 'in:active,inactive'],
+            'password' => ['nullable', 'string', 'min:6'],
+            'branch_id' => ['nullable', 'integer'],
+        ]);
+
+        $oldStaffValues = [
+            'name' => $user->name,
+            'role' => $user->role,
+            'status' => $user->status,
+        ];
+
+        $update = [
+            'name' => trim($validated['name']),
+            'phone' => $validated['phone'] ?? null,
+            'role' => $validated['role'],
+            'status' => $validated['status'],
+        ];
+        if (!empty($validated['password'])) {
+            $update['password'] = Hash::make($validated['password']);
+        }
+        $user->update($update);
+
+        if (!empty($validated['password']) || $validated['status'] === 'inactive') {
+            $user->tokens()->delete();
+        }
+
+        $map = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+        $map[(string) $user->id] = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+        $this->putJsonSetting($tenantId, 'employee_branches_meta', $map);
+
+        if (!empty($validated['branch_id'])) {
+            $targetBranchId = (int) $validated['branch_id'];
+            DB::table('user_branch_access')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->delete();
+            DB::table('user_branch_access')->insert([
+                'tenant_id' => $tenantId,
+                'user_id' => $user->id,
+                'branch_id' => $targetBranchId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $isCriticalStaff = ($oldStaffValues['role'] !== $validated['role'])
+            || ($oldStaffValues['status'] !== $validated['status'] && $validated['status'] === 'inactive');
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'STAFF_UPDATED',
+            "Memperbarui akun staf \"{$update['name']}\" (Peran: {$update['role']}, Status: {$update['status']}).",
+            $isCriticalStaff ? 'critical' : 'important',
+            'User',
+            (int) $user->id,
+            $oldStaffValues,
+            [
+                'name' => $update['name'],
+                'role' => $update['role'],
+                'status' => $update['status'],
+            ],
+            !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null
+        );
+
+        return ApiResponse::success($user->fresh(), 'Data karyawan berhasil diperbarui.');
+    }
+
+    /**
+     * Reset password akun karyawan secara langsung oleh Owner/Admin Toko + cabut sesi login lama
+     * POST /api/v2/saas/store-settings/employees/{id}/reset-password
+     */
+    public function resetEmployeePassword(Request $request, int $id): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $user = User::query()
+            ->where('id', $id)
+            ->where('role', '!=', 'super_admin')
+            ->whereIn('id', $this->tenantMemberIds($tenantId))
+            ->first();
+
+        if (!$user) {
+            return ApiResponse::error(
+                title: 'Karyawan Tidak Ditemukan',
+                message: 'Akun karyawan tidak ditemukan pada toko ini.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_EMPLOYEE_NOT_FOUND'
+            );
+        }
+
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+        ]);
+
+        $user->update([
+            'password' => Hash::make($validated['password']),
+        ]);
+
+        // Cabut seluruh token sesi aktif karyawan agar wajib login ulang dengan kata sandi baru
+        $revokedTokensCount = $user->tokens()->delete();
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'STAFF_PASSWORD_RESET',
+            "Mereset kata sandi karyawan \"{$user->name}\" ({$user->email}) dan mencabut {$revokedTokensCount} sesi aktif.",
+            'critical',
+            'User',
+            (int) $user->id,
+            [],
+            ['revoked_tokens_count' => $revokedTokensCount]
+        );
+
+        return ApiResponse::success([
+            'id' => $user->id,
+            'name' => $user->name,
+            'revoked_tokens_count' => $revokedTokensCount,
+        ], "Kata sandi \"{$user->name}\" berhasil direset dan sesi login lamanya telah dicabut.");
+    }
+
+    public function updateShiftSettings(Request $request): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $validated = $request->validate([
+            'require_open_shift' => ['required', 'boolean'],
+            'default_opening_cash' => ['required', 'integer', 'min:0'],
+            'variance_tolerance' => ['required', 'integer', 'min:0'],
+            'blind_close' => ['required', 'boolean'],
+            'require_variance_note' => ['required', 'boolean'],
+            'shifts' => ['required', 'array', 'min:1'],
+            'shifts.*.name' => ['required', 'string', 'max:80'],
+            'shifts.*.start_time' => ['required', 'string', 'max:10'],
+            'shifts.*.end_time' => ['required', 'string', 'max:10'],
+        ]);
+
+        $oldShift = $this->getJsonSetting($tenantId, 'store_shift_settings', [
+            'require_open_shift' => true,
+            'default_opening_cash' => 200000,
+            'variance_tolerance' => 5000,
+            'blind_close' => false,
+        ]);
+
+        $this->putJsonSetting($tenantId, 'store_shift_settings', $validated);
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'SHIFT_POLICY_UPDATED',
+            'Memperbarui aturan kebijakan shift kasir & batas toleransi selisih kas.',
+            'important',
+            'StoreShiftSetting',
+            $tenantId,
+            [
+                'require_open_shift' => (bool) ($oldShift['require_open_shift'] ?? true),
+                'default_opening_cash' => (int) ($oldShift['default_opening_cash'] ?? 200000),
+                'variance_tolerance' => (int) ($oldShift['variance_tolerance'] ?? 5000),
+                'blind_close' => (bool) ($oldShift['blind_close'] ?? false),
+            ],
+            [
+                'require_open_shift' => (bool) $validated['require_open_shift'],
+                'default_opening_cash' => (int) $validated['default_opening_cash'],
+                'variance_tolerance' => (int) $validated['variance_tolerance'],
+                'blind_close' => (bool) $validated['blind_close'],
+            ]
+        );
+
+        return ApiResponse::success($validated, 'Pengaturan shift kasir berhasil disimpan.');
+    }
+
+    public function updatePosSettings(Request $request): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $validated = $request->validate([
+            'enable_fnb_mode' => ['required', 'boolean'],
+            'enable_multi_unit' => ['required', 'boolean'],
+            'recipient_mode' => ['required', 'string', 'in:off,optional,required'],
+        ]);
+
+        $oldPos = $this->getJsonSetting($tenantId, 'store_pos_settings', [
+            'enable_fnb_mode' => false,
+            'enable_multi_unit' => false,
+            'recipient_mode' => 'optional',
+        ]);
+
+        $this->putJsonSetting($tenantId, 'store_pos_settings', $validated);
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'POS_POLICY_UPDATED',
+            'Memperbarui pengaturan operasional kasir (mode bisnis, multi-satuan, penerima barang).',
+            'important',
+            'StorePosSetting',
+            $tenantId,
+            [
+                'enable_fnb_mode' => (bool) ($oldPos['enable_fnb_mode'] ?? false),
+                'enable_multi_unit' => (bool) ($oldPos['enable_multi_unit'] ?? false),
+                'recipient_mode' => (string) ($oldPos['recipient_mode'] ?? 'optional'),
+            ],
+            [
+                'enable_fnb_mode' => (bool) $validated['enable_fnb_mode'],
+                'enable_multi_unit' => (bool) $validated['enable_multi_unit'],
+                'recipient_mode' => (string) $validated['recipient_mode'],
+            ]
+        );
+
+        return ApiResponse::success($validated, 'Pengaturan operasional kasir berhasil disimpan.');
+    }
+
+    public function updateTaxSettings(Request $request): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $validated = $request->validate([
+            'tax_enabled' => ['required', 'boolean'],
+            'tax_name' => ['required', 'string', 'max:50'],
+            'tax_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'tax_inclusive' => ['required', 'boolean'],
+            'rounding_mode' => ['required', 'integer', 'in:0,100,500,1000'],
+            'rounding_label' => ['nullable', 'string', 'max:60'],
+            'rounding_direction' => ['nullable', 'in:nearest,ceil'],
+        ]);
+
+        $validated['rounding_label'] = !empty($validated['rounding_label'])
+            ? trim($validated['rounding_label'])
+            : 'Pembulatan Kasir';
+        $validated['rounding_direction'] = $validated['rounding_direction'] ?? 'nearest';
+
+        $oldTax = $this->getJsonSetting($tenantId, 'store_tax_settings', [
+            'tax_enabled' => true,
+            'tax_name' => 'PPN',
+            'tax_rate' => 11,
+            'tax_inclusive' => false,
+            'rounding_mode' => 0,
+        ]);
+
+        $this->putJsonSetting($tenantId, 'store_tax_settings', $validated);
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'tax',
+            'TAX_POLICY_UPDATED',
+            "Memperbarui konfigurasi {$validated['tax_name']} ({$validated['tax_rate']}%) dan pembulatan kasir.",
+            'critical',
+            'StoreTaxSetting',
+            $tenantId,
+            [
+                'tax_enabled' => (bool) ($oldTax['tax_enabled'] ?? true),
+                'tax_name' => $oldTax['tax_name'] ?? 'PPN',
+                'tax_rate' => (float) ($oldTax['tax_rate'] ?? 11),
+                'tax_inclusive' => (bool) ($oldTax['tax_inclusive'] ?? false),
+                'rounding_mode' => (int) ($oldTax['rounding_mode'] ?? 0),
+            ],
+            [
+                'tax_enabled' => (bool) $validated['tax_enabled'],
+                'tax_name' => $validated['tax_name'],
+                'tax_rate' => (float) $validated['tax_rate'],
+                'tax_inclusive' => (bool) $validated['tax_inclusive'],
+                'rounding_mode' => (int) $validated['rounding_mode'],
+            ]
+        );
+
+        if (Schema::hasTable('tax_rates')) {
+            DB::table('tax_rates')
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->update([
+                    'name' => trim($validated['tax_name']),
+                    'rate' => $validated['tax_enabled'] ? (float) $validated['tax_rate'] : 0,
+                    'updated_at' => now(),
+                ]);
+        }
+
+        if (Schema::hasTable('tax_rules')) {
+            DB::table('tax_rules')
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->update([
+                    'is_inclusive' => (bool) $validated['tax_inclusive'],
+                    'updated_at' => now(),
+                ]);
+        }
+
+        return ApiResponse::success($validated, 'Pengaturan pajak & pembulatan berhasil disimpan.');
+    }
+
+    public function showLogo(int $tenantId)
+    {
+        $tenant = DB::table('tenants')->where('id', $tenantId)->first(['logo']);
+        if (!$tenant || empty($tenant->logo)) {
+            abort(404, 'Logo toko tidak ditemukan.');
+        }
+
+        if (!Storage::disk('public')->exists($tenant->logo)) {
+            abort(404, 'File logo tidak ditemukan.');
+        }
+
+        return response()->file(Storage::disk('public')->path($tenant->logo), [
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
+    }
+}

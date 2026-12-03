@@ -1,0 +1,272 @@
+<?php
+
+namespace App\Modules\Tax\Application\Services;
+
+use App\Modules\Tax\Domain\Models\CalculationRoundingRule;
+use App\Modules\Tax\Domain\Models\TaxRule;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+class TransactionCalculationPipeline
+{
+    /**
+     * Hitung total transaksi secara matematis dan presisi sesuai standar SalamPOS 2.0
+     *
+     * @param int $tenantId
+     * @param array $items [ ['product_variant_id' => int, 'quantity' => float, 'unit_price' => float, 'discount_amount' => float, 'discount_percent' => float] ]
+     * @param float $transactionDiscountPercent
+     * @param float $transactionDiscountAmount
+     * @param array $additionalCharges [ ['charge_type_id' => int, 'name' => string, 'amount' => float, 'is_taxable' => bool] ]
+     * @param int|null $branchId
+     * @param string $paymentMethod 'cash', 'card', 'qris', 'transfer'
+     * @return array
+     */
+    public function calculate(
+        int $tenantId,
+        array $items,
+        float $transactionDiscountPercent = 0.0,
+        float $transactionDiscountAmount = 0.0,
+        array $additionalCharges = [],
+        ?int $branchId = null,
+        string $paymentMethod = 'cash',
+        bool $disableRounding = false
+    ): array {
+        // 0. Pastikan seluruh produk varian yang dihitung memang milik tenant ini
+        $this->assertVariantsBelongToTenant($tenantId, $items);
+
+        // 1. Ambil Tax Rules aktif tenant/branch
+        $taxRule = TaxRule::withoutGlobalScopes()
+            ->with('taxRate')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->where(function ($q) use ($branchId) {
+                $q->whereNull('branch_id');
+                if ($branchId) {
+                    $q->orWhere('branch_id', $branchId);
+                }
+            })
+            ->orderByDesc('priority')
+            ->first();
+
+        $taxRatePercent = $taxRule && $taxRule->taxRate ? (float) $taxRule->taxRate->rate : 0.0;
+        $isInclusive = $taxRule ? (bool) $taxRule->is_inclusive : false;
+
+        // Sinkronisasi dengan Pengaturan Pajak pada Pengaturan Toko (store_tax_settings)
+        $storeTaxRow = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'store_tax_settings')
+            ->first();
+        $storeTax = ($storeTaxRow && !empty($storeTaxRow->setting_value))
+            ? json_decode((string) $storeTaxRow->setting_value, true)
+            : null;
+        if (is_array($storeTax)) {
+            $taxRatePercent = !empty($storeTax['tax_enabled'])
+                ? max(0.0, (float) ($storeTax['tax_rate'] ?? 0))
+                : 0.0;
+            $isInclusive = !empty($storeTax['tax_inclusive']);
+        }
+
+        // 2. Evaluasi Baris Produk (Items)
+        $calculatedItems = [];
+        $rawSubtotal = 0.0;
+        $totalItemDiscounts = 0.0;
+
+        foreach ($items as $idx => $item) {
+            $qty = (float) ($item['quantity'] ?? 1.0);
+            $unitPrice = (float) ($item['unit_price'] ?? 0.0);
+            $lineSubtotal = round($qty * $unitPrice, 4);
+
+            // Diskon baris
+            $discountPercent = (float) ($item['discount_percent'] ?? 0.0);
+            $lineDiscount = (float) ($item['discount_amount'] ?? 0.0);
+            if ($discountPercent > 0) {
+                $lineDiscount += round(($lineSubtotal * $discountPercent) / 100, 4);
+            }
+            $lineDiscount = min($lineSubtotal, $lineDiscount);
+
+            $lineNet = $lineSubtotal - $lineDiscount;
+
+            $rawSubtotal += $lineSubtotal;
+            $totalItemDiscounts += $lineDiscount;
+
+            $calculatedItems[] = [
+                'index' => $idx,
+                'product_variant_id' => $item['product_variant_id'] ?? null,
+                'quantity' => $qty,
+                'unit_price' => $unitPrice,
+                'subtotal' => $lineSubtotal,
+                'discount_amount' => $lineDiscount,
+                'net_amount' => $lineNet,
+                'dpp_amount' => 0.0,
+                'tax_amount' => 0.0,
+                'total' => $lineNet,
+            ];
+        }
+
+        // 3. Evaluasi Diskon Transaksi Global
+        $afterItemDiscountTotal = max(0.0, $rawSubtotal - $totalItemDiscounts);
+        $globalDiscount = $transactionDiscountAmount;
+        if ($transactionDiscountPercent > 0) {
+            $globalDiscount += round(($afterItemDiscountTotal * $transactionDiscountPercent) / 100, 4);
+        }
+        $globalDiscount = min($afterItemDiscountTotal, $globalDiscount);
+        $totalDiscounts = $totalItemDiscounts + $globalDiscount;
+
+        // 4. Biaya Tambahan (Additional Charges)
+        $totalAdditionalCharges = 0.0;
+        $taxableAdditionalCharges = 0.0;
+        foreach ($additionalCharges as $charge) {
+            $amount = (float) ($charge['amount'] ?? 0.0);
+            $totalAdditionalCharges += $amount;
+            if (!empty($charge['is_taxable'])) {
+                $taxableAdditionalCharges += $amount;
+            }
+        }
+
+        // 5. Perhitungan Pajak (DPP & Tax Amount)
+        // Alokasikan diskon global proporsional ke tiap item
+        $taxRateDecimal = $taxRatePercent / 100;
+        $totalDpp = 0.0;
+        $totalTax = 0.0;
+
+        foreach ($calculatedItems as &$calcItem) {
+            $itemNet = $calcItem['net_amount'];
+            $itemShareOfGlobalDiscount = $afterItemDiscountTotal > 0
+                ? ($itemNet / $afterItemDiscountTotal) * $globalDiscount
+                : 0.0;
+
+            $finalItemNet = max(0.0, $itemNet - $itemShareOfGlobalDiscount);
+
+            if ($isInclusive && $taxRateDecimal > 0) {
+                $itemDpp = round($finalItemNet / (1 + $taxRateDecimal), 4);
+                $itemTax = round($finalItemNet - $itemDpp, 4);
+            } else {
+                $itemDpp = $finalItemNet;
+                $itemTax = round($itemDpp * $taxRateDecimal, 4);
+            }
+
+            $calcItem['dpp_amount'] = $itemDpp;
+            $calcItem['tax_amount'] = $itemTax;
+            $calcItem['total'] = $isInclusive ? $finalItemNet : ($itemDpp + $itemTax);
+
+            $totalDpp += $itemDpp;
+            $totalTax += $itemTax;
+        }
+        unset($calcItem);
+
+        // Tambahkan pajak atas biaya tambahan jika ada
+        if ($taxableAdditionalCharges > 0 && $taxRateDecimal > 0) {
+            if ($isInclusive) {
+                $chargeDpp = round($taxableAdditionalCharges / (1 + $taxRateDecimal), 4);
+                $chargeTax = round($taxableAdditionalCharges - $chargeDpp, 4);
+            } else {
+                $chargeDpp = $taxableAdditionalCharges;
+                $chargeTax = round($chargeDpp * $taxRateDecimal, 4);
+            }
+            $totalDpp += $chargeDpp;
+            $totalTax += $chargeTax;
+        }
+
+        // 6. Grand Total sebelum pembulatan
+        if ($isInclusive) {
+            $unroundedGrandTotal = $afterItemDiscountTotal - $globalDiscount + $totalAdditionalCharges;
+        } else {
+            $unroundedGrandTotal = $afterItemDiscountTotal - $globalDiscount + $totalTax + $totalAdditionalCharges;
+        }
+
+        // 7. Aturan Pembulatan (Rounding Rule)
+        $roundingRule = CalculationRoundingRule::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->where(function ($q) use ($branchId) {
+                $q->whereNull('branch_id');
+                if ($branchId) {
+                    $q->orWhere('branch_id', $branchId);
+                }
+            })
+            ->first();
+
+        $roundingAmount = 0.0;
+        $finalGrandTotal = $unroundedGrandTotal;
+
+        if (!$disableRounding) {
+            if (is_array($storeTax) && isset($storeTax['rounding_mode']) && (int) $storeTax['rounding_mode'] > 0) {
+                $unit = (float) $storeTax['rounding_mode'];
+                $direction = $storeTax['rounding_direction'] ?? 'nearest';
+                $finalGrandTotal = $direction === 'ceil'
+                    ? ceil($unroundedGrandTotal / $unit) * $unit
+                    : round($unroundedGrandTotal / $unit) * $unit;
+                $roundingAmount = round($finalGrandTotal - $unroundedGrandTotal, 4);
+            } elseif ($roundingRule) {
+                $isCash = strtolower($paymentMethod) === 'cash';
+                $shouldApplyRounding = !$roundingRule->apply_to_cash_only || $isCash;
+
+                if ($shouldApplyRounding && (float) $roundingRule->rounding_unit > 0) {
+                    $unit = (float) $roundingRule->rounding_unit;
+                    $method = $roundingRule->rounding_method ?? 'nearest';
+
+                    switch ($method) {
+                        case 'floor':
+                            $finalGrandTotal = floor($unroundedGrandTotal / $unit) * $unit;
+                            break;
+                        case 'ceil':
+                            $finalGrandTotal = ceil($unroundedGrandTotal / $unit) * $unit;
+                            break;
+                        case 'nearest':
+                        default:
+                            $finalGrandTotal = round($unroundedGrandTotal / $unit) * $unit;
+                            break;
+                    }
+
+                    $roundingAmount = round($finalGrandTotal - $unroundedGrandTotal, 4);
+                }
+            }
+        }
+
+        return [
+            'subtotal' => round($rawSubtotal, 2),
+            'discount_total' => round($totalDiscounts, 2),
+            'item_discounts' => round($totalItemDiscounts, 2),
+            'transaction_discount' => round($globalDiscount, 2),
+            'additional_charges_total' => round($totalAdditionalCharges, 2),
+            'dpp_total' => round($totalDpp, 2),
+            'tax_total' => round($totalTax, 2),
+            'tax_rate_percent' => $taxRatePercent,
+            'is_tax_inclusive' => $isInclusive,
+            'rounding_amount' => round($roundingAmount, 2),
+            'grand_total' => round($finalGrandTotal, 2),
+            'items' => $calculatedItems,
+        ];
+    }
+
+    /**
+     * Tolak perhitungan bila ada product_variant_id milik tenant lain.
+     * Mencegah harga/pajak transaksi dihitung dari produk toko lain.
+     */
+    protected function assertVariantsBelongToTenant(int $tenantId, array $items): void
+    {
+        $variantIds = [];
+        foreach ($items as $item) {
+            if (!empty($item['product_variant_id'])) {
+                $variantIds[] = (int) $item['product_variant_id'];
+            }
+        }
+
+        if (empty($variantIds)) {
+            return;
+        }
+
+        $variantIds = array_values(array_unique($variantIds));
+
+        $ownedCount = DB::table('product_variants')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', $variantIds)
+            ->count();
+
+        if ($ownedCount !== count($variantIds)) {
+            throw ValidationException::withMessages([
+                'items' => 'Terdapat produk varian yang bukan milik toko ini.',
+            ]);
+        }
+    }
+}

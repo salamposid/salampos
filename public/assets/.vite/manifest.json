@@ -1,0 +1,58 @@
+{
+  "_OfflineBanner-DxIansA9.js": {
+    "file": "assets/OfflineBanner-DxIansA9.js",
+    "name": "OfflineBanner",
+    "imports": [
+      "_apiClient-UO-6B4Se.js"
+    ]
+  },
+  "_PublicStorefrontPage-BIL76iaN.js": {
+    "file": "assets/PublicStorefrontPage-BIL76iaN.js",
+    "name": "PublicStorefrontPage",
+    "imports": [
+      "_apiClient-UO-6B4Se.js"
+    ]
+  },
+  "_apiClient-!~{004}~.js": {
+    "file": "assets/apiClient-kuKZ4ErS.css",
+    "src": "_apiClient-!~{004}~.js"
+  },
+  "_apiClient-UO-6B4Se.js": {
+    "file": "assets/apiClient-UO-6B4Se.js",
+    "name": "apiClient",
+    "css": [
+      "assets/apiClient-kuKZ4ErS.css"
+    ]
+  },
+  "console.html": {
+    "file": "assets/console-BOCxwiPO.js",
+    "name": "console",
+    "src": "console.html",
+    "isEntry": true,
+    "imports": [
+      "_apiClient-UO-6B4Se.js",
+      "_OfflineBanner-DxIansA9.js"
+    ]
+  },
+  "index.html": {
+    "file": "assets/main-C17h_xbp.js",
+    "name": "main",
+    "src": "index.html",
+    "isEntry": true,
+    "imports": [
+      "_apiClient-UO-6B4Se.js",
+      "_OfflineBanner-DxIansA9.js",
+      "_PublicStorefrontPage-BIL76iaN.js"
+    ]
+  },
+  "storefront.html": {
+    "file": "assets/storefront-ATLM5ENR.js",
+    "name": "storefront",
+    "src": "storefront.html",
+    "isEntry": true,
+    "imports": [
+      "_apiClient-UO-6B4Se.js",
+      "_PublicStorefrontPage-BIL76iaN.js"
+    ]
+  }
+}

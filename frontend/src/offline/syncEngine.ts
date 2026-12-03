@@ -1,0 +1,140 @@
+import axios from 'axios';
+import { localDb, OfflineSaleTransaction } from './db';
+
+export interface SyncConfig {
+  baseUrl: string;
+  tenantId: string | number;
+  branchId: string | number;
+  deviceId: string;
+  authToken: string;
+}
+
+export class SyncEngine {
+  private isSyncing = false;
+  private intervalId: number | null = null;
+  private config: SyncConfig | null = null;
+
+  public setConfig(config: SyncConfig): void {
+    this.config = config;
+  }
+
+  /**
+   * Jalankan satu siklus sinkronisasi batch penjualan offline
+   */
+  public async processOfflineSyncQueue(): Promise<{ syncedCount: number; errors: any[] }> {
+    if (this.isSyncing) {
+      return { syncedCount: 0, errors: ['Sync already in progress'] };
+    }
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { syncedCount: 0, errors: ['Device is offline'] };
+    }
+
+    if (!this.config || !this.config.authToken) {
+      return { syncedCount: 0, errors: ['Authentication credentials missing'] };
+    }
+
+    this.isSyncing = true;
+    const errors: any[] = [];
+    let syncedCount = 0;
+
+    try {
+      const pendingSales = await localDb.offlineSales
+        .where('sync_status')
+        .equals('pending')
+        .limit(50)
+        .toArray();
+
+      if (pendingSales.length === 0) {
+        return { syncedCount: 0, errors: [] };
+      }
+
+      // Tandai transaksi sedang disinkronkan
+      const uuids = pendingSales.map((s) => s.offline_sale_uuid);
+      await localDb.offlineSales.where('offline_sale_uuid').anyOf(uuids).modify({ sync_status: 'syncing' });
+
+      const payload = {
+        batch_id: 'batch_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9),
+        device_id: this.config.deviceId,
+        transactions: pendingSales.map((t) => t.payload),
+      };
+
+      const apiClient = axios.create({
+        baseURL: this.config.baseUrl,
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${this.config.authToken}`,
+          'X-Tenant-ID': String(this.config.tenantId),
+          'X-Branch-ID': String(this.config.branchId),
+          'X-Device-ID': this.config.deviceId,
+        },
+        timeout: 15000,
+      });
+
+      const response = await apiClient.post('/api/v2/pos/sync/batch', payload);
+
+      if (response.data && (response.data.status === 'success' || response.data.success)) {
+        // Hapus transaksi lokal yang sukses disinkronkan untuk efisiensi IndexedDB
+        await localDb.offlineSales.bulkDelete(uuids);
+        syncedCount = uuids.length;
+      } else {
+        // Kembalikan ke pending dengan increment retry_count
+        await localDb.offlineSales.where('offline_sale_uuid').anyOf(uuids).modify((item) => {
+          item.sync_status = 'pending';
+          item.retry_count = (item.retry_count || 0) + 1;
+        });
+      }
+    } catch (error: any) {
+      errors.push(error.message || 'Network error during batch sync');
+      // Kembalikan ke status pending agar dapat dicoba lagi
+      try {
+        const pendingSales = await localDb.offlineSales
+          .where('sync_status')
+          .equals('syncing')
+          .toArray();
+        const syncingUuids = pendingSales.map((s) => s.offline_sale_uuid);
+        await localDb.offlineSales.where('offline_sale_uuid').anyOf(syncingUuids).modify((item) => {
+          item.sync_status = 'pending';
+          item.retry_count = (item.retry_count || 0) + 1;
+          item.error_message = error.message;
+        });
+      } catch (dbErr) {
+        errors.push(dbErr);
+      }
+    } finally {
+      this.isSyncing = false;
+    }
+
+    return { syncedCount, errors };
+  }
+
+  /**
+   * Mulai daemon sinkronisasi otomatis di latar belakang
+   */
+  public startAutoSync(intervalMs = 10000): void {
+    if (this.intervalId !== null) return;
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => {
+        this.processOfflineSyncQueue();
+      });
+    }
+
+    this.intervalId = window.setInterval(() => {
+      this.processOfflineSyncQueue();
+    }, intervalMs);
+  }
+
+  /**
+   * Hentikan daemon sinkronisasi
+   */
+  public stopAutoSync(): void {
+    if (this.intervalId !== null) {
+      clearInterval(this.intervalId);
+      this.intervalId = null;
+    }
+  }
+}
+
+export const syncEngine = new SyncEngine();

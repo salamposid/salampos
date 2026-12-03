@@ -1,0 +1,201 @@
+<?php
+
+namespace App\Modules\Procurement\Application\Services;
+
+use App\Core\Events\EventEnvelope;
+use App\Core\Outbox\OutboxService;
+use App\Modules\Inventory\Application\Services\InventoryService;
+use App\Modules\Procurement\Domain\Models\GoodsReceipt;
+use App\Modules\Procurement\Domain\Models\GoodsReceiptItem;
+use App\Modules\Procurement\Domain\Models\PurchaseLandedCost;
+use App\Modules\Procurement\Domain\Models\PurchaseLandedCostAllocation;
+use App\Modules\Procurement\Domain\Models\PurchaseOrder;
+use App\Modules\Procurement\Domain\Models\PurchaseOrderItem;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class GoodsReceiptService
+{
+    public function __construct(
+        protected InventoryService $inventoryService,
+        protected OutboxService $outboxService
+    ) {}
+
+    /**
+     * Proses Penerimaan Barang Fisik (Goods Receipt) dari PO
+     * Menerapkan 3-Way Matching & memicu penambahan stok fisik di Modul 4
+     */
+    public function receiveFromPurchaseOrder(
+        int $tenantId,
+        int $purchaseOrderId,
+        int $warehouseId,
+        array $receivedItems, // [ ['purchase_order_item_id' => int, 'received_qty' => float, 'rejected_qty' => float, 'unit_cost' => float] ]
+        ?string $deliveryOrderNumber = null,
+        ?int $userId = null,
+        ?string $notes = null,
+        float $landedCost = 0.0 // Ongkos kirim / biaya tambahan yang dialokasikan
+    ): GoodsReceipt {
+        return DB::transaction(function () use (
+            $tenantId,
+            $purchaseOrderId,
+            $warehouseId,
+            $receivedItems,
+            $deliveryOrderNumber,
+            $userId,
+            $notes,
+            $landedCost
+        ) {
+            $po = PurchaseOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $purchaseOrderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $receiptNumber = 'GR-' . date('Ymd') . '-' . strtoupper(Str::random(6));
+
+            $goodsReceipt = GoodsReceipt::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $po->branch_id,
+                'warehouse_id' => $warehouseId,
+                'supplier_id' => $po->supplier_id,
+                'purchase_order_id' => $po->id,
+                'receipt_number' => $receiptNumber,
+                'receipt_date' => now(),
+                'delivery_order_number' => $deliveryOrderNumber,
+                'status' => 'received',
+                'notes' => $notes,
+                'received_by_user_id' => $userId,
+            ]);
+
+            // Hitung total penerimaan untuk alokasi landed cost proporsional (by value)
+            $totalInboundValue = 0.0;
+            foreach ($receivedItems as $itemInput) {
+                $accepted = (float) $itemInput['received_qty'] - (float) ($itemInput['rejected_qty'] ?? 0);
+                $unitCost = (float) ($itemInput['unit_cost'] ?? 0);
+                $totalInboundValue += max(0, $accepted * $unitCost);
+            }
+
+            $landedCostRecord = null;
+            if ($landedCost > 0) {
+                $landedCostRecord = PurchaseLandedCost::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'goods_receipt_id' => $goodsReceipt->id,
+                    'cost_type' => 'freight',
+                    'cost_name' => 'Biaya Logistik & Pengiriman Pengadaan',
+                    'amount' => $landedCost,
+                    'allocation_method' => 'value',
+                ]);
+            }
+
+            foreach ($receivedItems as $itemInput) {
+                $poItemId = (int) $itemInput['purchase_order_item_id'];
+                $poItem = PurchaseOrderItem::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $poItemId)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $receivedQty = (float) $itemInput['received_qty'];
+                $rejectedQty = (float) ($itemInput['rejected_qty'] ?? 0.0);
+                $acceptedQty = max(0.0, $receivedQty - $rejectedQty);
+                $baseUnitCost = (float) ($itemInput['unit_cost'] ?? $poItem->unit_price);
+
+                // Alokasi Landed Cost proporsional jika ada ongkos kirim
+                $allocatedLandedCostPerUnit = 0.0;
+                if ($landedCost > 0 && $totalInboundValue > 0 && $acceptedQty > 0) {
+                    $itemTotal = $acceptedQty * $baseUnitCost;
+                    $portion = $itemTotal / $totalInboundValue;
+                    $allocatedLandedCostPerUnit = ($landedCost * $portion) / $acceptedQty;
+                }
+
+                $finalUnitCost = $baseUnitCost + $allocatedLandedCostPerUnit;
+                $lineTotalCost = round($acceptedQty * $finalUnitCost, 4);
+
+                // 1. Simpan Goods Receipt Item
+                $grItem = GoodsReceiptItem::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'goods_receipt_id' => $goodsReceipt->id,
+                    'purchase_order_item_id' => $poItem->id,
+                    'product_variant_id' => $poItem->product_variant_id,
+                    'received_qty' => $receivedQty,
+                    'accepted_qty' => $acceptedQty,
+                    'rejected_qty' => $rejectedQty,
+                    'unit_cost' => $finalUnitCost,
+                    'total_cost' => $lineTotalCost,
+                ]);
+
+                if ($landedCostRecord && $allocatedLandedCostPerUnit > 0) {
+                    PurchaseLandedCostAllocation::withoutGlobalScopes()->create([
+                        'tenant_id' => $tenantId,
+                        'purchase_landed_cost_id' => $landedCostRecord->id,
+                        'goods_receipt_item_id' => $grItem->id,
+                        'allocated_amount' => round($allocatedLandedCostPerUnit * $acceptedQty, 4),
+                    ]);
+                }
+
+                // 2. Update status kuantitas pada PO Item
+                $newReceivedTotal = (float) $poItem->received_qty + $acceptedQty;
+                $poItem->update([
+                    'received_qty' => $newReceivedTotal,
+                ]);
+
+                // 3. Masukkan stok fisik ke Modul 4 (Inventory) & Update HPP MAC
+                if ($acceptedQty > 0) {
+                    $this->inventoryService->recordStockIn(
+                        tenantId: $tenantId,
+                        warehouseId: $warehouseId,
+                        productVariantId: $poItem->product_variant_id,
+                        quantity: $acceptedQty,
+                        unitCost: $finalUnitCost,
+                        transactionType: 'purchase_receipt',
+                        referenceType: 'GoodsReceipt',
+                        referenceId: $goodsReceipt->id,
+                        userId: $userId,
+                        notes: "Penerimaan BPB {$receiptNumber} dari PO {$po->po_number}"
+                    );
+                }
+            }
+
+            // 4. Update status PO (3-Way Matching Check)
+            $allPoItems = PurchaseOrderItem::withoutGlobalScopes()
+                ->where('purchase_order_id', $po->id)
+                ->get();
+
+            $isFullyReceived = true;
+            $hasAnyReceived = false;
+
+            foreach ($allPoItems as $pi) {
+                if ((float) $pi->received_qty < (float) $pi->ordered_qty) {
+                    $isFullyReceived = false;
+                }
+                if ((float) $pi->received_qty > 0) {
+                    $hasAnyReceived = true;
+                }
+            }
+
+            $newPoStatus = $isFullyReceived ? 'fully_received' : ($hasAnyReceived ? 'partially_received' : 'approved');
+            $po->update(['status' => $newPoStatus]);
+
+            // 5. Tulis Domain Event ke Transactional Outbox
+            $envelope = EventEnvelope::create(
+                eventType: 'procurement.goods_receipt.posted',
+                aggregateType: 'GoodsReceipt',
+                aggregateId: $goodsReceipt->id,
+                tenantId: $tenantId,
+                branchId: $po->branch_id,
+                data: [
+                    'goods_receipt_id' => $goodsReceipt->id,
+                    'receipt_number' => $receiptNumber,
+                    'purchase_order_id' => $po->id,
+                    'po_number' => $po->po_number,
+                    'po_status' => $newPoStatus,
+                    'warehouse_id' => $warehouseId,
+                    'received_at' => now()->toIso8601String(),
+                ]
+            );
+            $this->outboxService->record($envelope);
+
+            return $goodsReceipt->load('items');
+        });
+    }
+}

@@ -1,0 +1,158 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import ReactDOM from 'react-dom/client';
+import '../index.css';
+import { ToastProvider } from '../components/ui';
+import { LoginModal } from '../features/auth/LoginModal';
+import { PlatformAdminLayout } from '../features/platform/PlatformAdminLayout';
+import { PlatformDashboardScreen } from '../features/platform/PlatformDashboardScreen';
+import { TenantDirectoryScreen } from '../features/platform/TenantDirectoryScreen';
+import { SubscriptionPlansScreen } from '../features/platform/SubscriptionPlansScreen';
+import { PlatformBillingScreen } from '../features/platform/PlatformBillingScreen';
+import { PlatformFinanceScreen } from '../features/platform/PlatformFinanceScreen';
+import { PlatformAnnouncementsScreen } from '../features/platform/PlatformAnnouncementsScreen';
+import { PlatformNotificationsScreen } from '../features/platform/PlatformNotificationsScreen';
+import { PlatformAuditTrailScreen } from '../features/platform/PlatformAuditTrailScreen';
+import { PlatformRetentionScreen } from '../features/platform/PlatformRetentionScreen';
+import { PlatformTicketsScreen } from '../features/platform/PlatformTicketsScreen';
+import { PlatformTeamScreen } from '../features/platform/PlatformTeamScreen';
+import { PlatformHealthScreen } from '../features/platform/PlatformHealthScreen';
+import { PlatformNotesScreen } from '../features/platform/PlatformNotesScreen';
+import { OfflineBanner } from '../components/feedback/OfflineBanner';
+import { usePlatformStore, type PlatformTabType } from '../stores/usePlatformStore';
+import {
+  canAccessPlatformTab,
+  isPlatformRole,
+  normalizeUserRole,
+  parseHashRoute,
+  setHashRoute,
+} from '../utils/navigation';
+import { getTokenStorageKey, getUserStorageKey, getEcosystemInfo } from '../utils/ecosystem';
+
+const ConsoleApp: React.FC = () => {
+  const { activePlatformTab, setActivePlatformTab, setAppContext } = usePlatformStore();
+  const [currentUser, setCurrentUser] = useState<any>(null);
+  const [isAuthChecked, setIsAuthChecked] = useState(false);
+
+  const tokenKey = getTokenStorageKey();
+  const userKey = getUserStorageKey();
+
+  useEffect(() => {
+    setAppContext('platform');
+    const token = localStorage.getItem(tokenKey);
+    const storedUser = localStorage.getItem(userKey);
+
+    if (token && storedUser) {
+      try {
+        const parsed = JSON.parse(storedUser);
+        const role = normalizeUserRole(parsed?.role, parsed?.email);
+        if (isPlatformRole(role)) {
+          setCurrentUser(parsed);
+        } else {
+          localStorage.removeItem(tokenKey);
+          localStorage.removeItem(userKey);
+          setCurrentUser(null);
+        }
+      } catch {
+        localStorage.removeItem(tokenKey);
+        localStorage.removeItem(userKey);
+        setCurrentUser(null);
+      }
+    } else {
+      setCurrentUser(null);
+    }
+    setIsAuthChecked(true);
+  }, [setAppContext, tokenKey, userKey]);
+
+  useEffect(() => {
+    if (!isAuthChecked) return;
+
+    const syncHash = () => {
+      const parsed = parseHashRoute();
+      if (parsed.context === 'platform' && parsed.platformTab) {
+        setActivePlatformTab(parsed.platformTab);
+      } else {
+        setActivePlatformTab('dashboard');
+        setHashRoute('platform', 'dashboard');
+      }
+    };
+
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, [isAuthChecked, setActivePlatformTab]);
+
+  const handleLoginSuccess = useCallback(
+    (user: any) => {
+      const role = normalizeUserRole(user?.role, user?.email);
+      if (!isPlatformRole(role)) {
+        localStorage.removeItem(tokenKey);
+        localStorage.removeItem(userKey);
+        setCurrentUser(null);
+        return;
+      }
+      setCurrentUser(user);
+      setAppContext('platform');
+      const parsed = parseHashRoute();
+      const requestedTab: PlatformTabType =
+        parsed.context === 'platform' && parsed.platformTab ? parsed.platformTab : 'dashboard';
+      const targetTab: PlatformTabType = canAccessPlatformTab(role, requestedTab) ? requestedTab : 'dashboard';
+      setActivePlatformTab(targetTab);
+      setHashRoute('platform', targetTab);
+    },
+    [setActivePlatformTab, setAppContext, tokenKey, userKey]
+  );
+
+  const handleLogout = useCallback(() => {
+    localStorage.removeItem(tokenKey);
+    localStorage.removeItem(userKey);
+    setCurrentUser(null);
+    const eco = getEcosystemInfo();
+    if (!eco.is_multi_host && window.location.pathname.startsWith('/platform')) {
+      setHashRoute('platform', 'dashboard');
+    }
+  }, [tokenKey, userKey]);
+
+  if (!isAuthChecked) {
+    return null;
+  }
+
+  if (!currentUser) {
+    return (
+      <ToastProvider>
+        <LoginModal
+          isOpen={true}
+          fullPage={true}
+          consoleOnly={true}
+          onSuccess={handleLoginSuccess}
+        />
+      </ToastProvider>
+    );
+  }
+
+  return (
+    <ToastProvider>
+      <PlatformAdminLayout onLogout={handleLogout}>
+        <OfflineBanner />
+        {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
+        {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
+        {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
+        {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
+        {activePlatformTab === 'plans' && <SubscriptionPlansScreen />}
+        {activePlatformTab === 'billing' && <PlatformBillingScreen />}
+        {activePlatformTab === 'finance' && <PlatformFinanceScreen />}
+        {activePlatformTab === 'announcements' && <PlatformAnnouncementsScreen />}
+        {activePlatformTab === 'notifications' && <PlatformNotificationsScreen />}
+        {activePlatformTab === 'team' && <PlatformTeamScreen />}
+        {activePlatformTab === 'health' && <PlatformHealthScreen />}
+        {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}
+        {activePlatformTab === 'notes' && <PlatformNotesScreen />}
+      </PlatformAdminLayout>
+    </ToastProvider>
+  );
+};
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <ConsoleApp />
+  </React.StrictMode>
+);

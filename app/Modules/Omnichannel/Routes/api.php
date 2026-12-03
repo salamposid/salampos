@@ -1,0 +1,46 @@
+<?php
+
+use App\Modules\Omnichannel\Http\Controllers\OmnichannelOrderController;
+use App\Modules\Omnichannel\Http\Controllers\PublicStorefrontController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/ping', function () {
+    return response()->json(['module' => 'Omnichannel', 'status' => 'active']);
+});
+
+// Rute Publik Storefront Toko Online (tanpa login POS)
+Route::get('/public/store/{slug}', [PublicStorefrontController::class, 'show']);
+Route::post('/public/store/{slug}/checkout', [PublicStorefrontController::class, 'checkout']);
+
+// Webhook Marketplace (Shopee, Tokopedia, TikTok Shop, WhatsApp)
+Route::post('/webhooks/{channelCode}', [OmnichannelOrderController::class, 'handleWebhook']);
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/orders', [OmnichannelOrderController::class, 'orders']);
+    Route::get('/cashier-queue', [OmnichannelOrderController::class, 'cashierQueue']);
+    Route::post('/orders', [OmnichannelOrderController::class, 'createOrder']);
+    Route::post('/orders/{id}/confirm', [OmnichannelOrderController::class, 'confirmOrder']);
+    Route::post('/orders/{id}/cancel', [OmnichannelOrderController::class, 'cancelOrder']);
+    Route::post('/orders/{id}/status', [OmnichannelOrderController::class, 'updateOrderStatus']);
+    Route::post('/simulate-marketplace-order', [OmnichannelOrderController::class, 'simulateMarketplaceOrder']);
+    Route::get('/channels', [OmnichannelOrderController::class, 'channels']);
+    Route::post('/channels', [OmnichannelOrderController::class, 'createChannel']);
+    Route::post('/channels/{id}/toggle', [OmnichannelOrderController::class, 'toggleChannel']);
+    Route::post('/channels/{id}/rules', [OmnichannelOrderController::class, 'updateChannelRules']);
+    Route::get('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'getChannelSkuMappings']);
+    Route::post('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'saveChannelSkuMapping']);
+    Route::delete('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'deleteChannelSkuMapping']);
+    Route::delete('/channels/{id}', [OmnichannelOrderController::class, 'deleteChannel']);
+    Route::get('/accounts', [OmnichannelOrderController::class, 'accounts']);
+    Route::post('/accounts', [OmnichannelOrderController::class, 'saveAccount']);
+    Route::post('/accounts/{id}/toggle', [OmnichannelOrderController::class, 'toggleAccount']);
+    Route::delete('/accounts/{id}', [OmnichannelOrderController::class, 'deleteAccount']);
+    Route::get('/sync-logs', [OmnichannelOrderController::class, 'syncLogs']);
+    Route::post('/sync', [OmnichannelOrderController::class, 'syncChannels']);
+    Route::get('/store', [OmnichannelOrderController::class, 'getStore']);
+    Route::post('/store', [OmnichannelOrderController::class, 'updateStore']);
+    Route::get('/webstore-catalog', [OmnichannelOrderController::class, 'getWebstoreCatalog']);
+    Route::post('/webstore-catalog', [OmnichannelOrderController::class, 'saveWebstoreCatalog']);
+    Route::get('/settings', [OmnichannelOrderController::class, 'getSettings']);
+    Route::post('/settings', [OmnichannelOrderController::class, 'updateSettings']);
+});

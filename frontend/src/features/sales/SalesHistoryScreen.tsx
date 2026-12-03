@@ -1,0 +1,1223 @@
+import React, { useState, useEffect } from 'react';
+import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import {
+  Receipt,
+  Search,
+  Filter,
+  Calendar,
+  CreditCard,
+  Printer,
+  Share2,
+  RotateCcw,
+  Eye,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  ChevronRight,
+  TrendingUp,
+  X,
+  FileSpreadsheet,
+  Download,
+  AlertCircle,
+  Copy,
+  Check,
+  Undo2,
+  ArrowRight,
+  FileText,
+} from 'lucide-react';
+import { apiClient } from '../../services/api/apiClient';
+import { posService } from '../../services/api/posService';
+import { getEffectiveStoreInfo, getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
+import { getEffectiveRecipientMode } from '../../utils/crmSettings';
+import {
+  generateReceiptImageBlob,
+  formatWhatsAppReceiptText,
+  extractCleanOrderNote,
+  type ReceiptImagePayload,
+} from '../../utils/receiptImageGenerator';
+import { openDownloadableInvoiceA4 } from '../../utils/invoiceGenerator';
+import { ExportReportModal } from '../reporting/ExportReportModal';
+
+interface SaleHistoryItem {
+  id: number;
+  invoice_number: string;
+  created_at: string;
+  sale_date_iso?: string;
+  customer_name: string;
+  recipient_name?: string;
+  recipient_phone?: string;
+  recipient_notes?: string;
+  order_note?: string;
+  order_type?: string;
+  cashier_name: string;
+  payment_method: string;
+  payment_status: 'paid' | 'unpaid' | 'partially_paid' | 'refunded' | 'cancelled' | 'pending';
+  subtotal: number;
+  discount_amount: number;
+  tax_amount: number;
+  rounding_amount?: number;
+  grand_total: number;
+  paid_amount: number;
+  change_amount: number;
+  receivable?: {
+    receivable_number?: string;
+    issue_date?: string;
+    due_date?: string;
+    remaining_amount?: number;
+    status?: string;
+  } | null;
+  items: {
+    id: number;
+    product_name: string;
+    variant_name?: string;
+    quantity: number;
+    unit_price: number;
+    subtotal: number;
+  }[];
+}
+
+export const SalesHistoryScreen: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<'sales' | 'returns'>('sales');
+  const [sales, setSales] = useState<SaleHistoryItem[]>([]);
+  const [returnsList, setReturnsList] = useState<any[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [selectedSale, setSelectedSale] = useState<SaleHistoryItem | null>(null);
+  const [isDetailOpen, setIsDetailOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [copiedInvoice, setCopiedInvoice] = useState<string | null>(null);
+  const [notification, setNotification] = useState<string | null>(null);
+
+  // Return Modal State
+  const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [returnLookupData, setReturnLookupData] = useState<any | null>(null);
+  const [returnQuantities, setReturnQuantities] = useState<{ [saleItemId: number]: number }>({});
+  const [returnReasons, setReturnReasons] = useState<{ [saleItemId: number]: string }>({});
+  const [refundMethod, setRefundMethod] = useState<'cash' | 'bank_transfer' | 'store_credit'>('cash');
+  const [generalReason, setGeneralReason] = useState<string>('Barang cacat / komplain pelanggan');
+  const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
+
+  const loadSales = async (searchTerm?: string) => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      // 1. Ambil riwayat penjualan dari API backend
+      const params: Record<string, string> = {};
+      if (searchTerm && searchTerm.trim() !== '') {
+        params.search = searchTerm.trim();
+      }
+      const res: any = await apiClient.get('/pos/history', { params });
+      const rawList = Array.isArray(res?.data?.data)
+        ? res.data.data
+        : Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+        ? res
+        : [];
+
+      const mapped: SaleHistoryItem[] = rawList.map((s: any) => ({
+        id: s.id,
+        invoice_number: s.invoice_number || `INV-${s.id}`,
+        created_at: s.created_at
+          ? new Date(s.created_at).toLocaleString('id-ID')
+          : new Date().toLocaleString('id-ID'),
+        sale_date_iso: s.sale_date || s.created_at || new Date().toISOString(),
+        customer_name: s.customer?.name || 'Pelanggan Umum',
+        recipient_name: s.recipient_name || undefined,
+        recipient_phone: s.recipient?.phone || undefined,
+        recipient_notes: s.recipient?.notes || undefined,
+        order_note: extractCleanOrderNote(s.notes) || undefined,
+        order_type: s.order_type || undefined,
+        cashier_name: s.cashier_name || s.user?.name || 'Kasir Utama',
+        payment_method:
+          s.payment_method_label ||
+          (s.receivable
+            ? 'Tempo / Piutang'
+            : s.order_type === 'pos'
+            ? 'Tunai'
+            : s.order_type?.toUpperCase() || 'Tunai'),
+        payment_status: (s.payment_status as any) || 'paid',
+        subtotal: Number(s.subtotal ?? 0),
+        discount_amount: Number(s.discount_amount ?? 0),
+        tax_amount: Number(s.tax_amount ?? 0),
+        rounding_amount: Number(s.rounding_amount ?? 0),
+        grand_total: Number(s.grand_total ?? 0),
+        paid_amount: Number(s.paid_amount ?? 0),
+        change_amount: Number(s.change_amount ?? 0),
+        receivable: s.receivable || null,
+        items: (s.items || []).map((i: any) => ({
+          id: i.id,
+          product_name: i.product_name || `Produk #${i.product_variant_id}`,
+          quantity: Number(i.quantity || 1),
+          unit_price: Number(i.unit_price || 0),
+          subtotal: Number(i.subtotal || 0),
+        })),
+      }));
+      setSales(mapped);
+
+      // 2. Ambil riwayat retur penjualan
+      const rets = await posService.getSalesReturns();
+      setReturnsList(Array.isArray(rets) ? rets : []);
+    } catch (err: any) {
+      setLoadError(err?.response?.data?.message || 'Gagal memuat riwayat transaksi dari server.');
+      setSales([]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      loadSales(search);
+    }, search.trim() === '' ? 0 : 350);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const handleOpenReturnModal = async (sale: SaleHistoryItem) => {
+    setIsLoading(true);
+    try {
+      const data = await posService.lookupSaleForReturn(sale.invoice_number);
+      if (data) {
+        setReturnLookupData(data);
+        // Inisialisasi kuantitas retur = 0 untuk tiap item
+        const initialQtys: { [key: number]: number } = {};
+        const initialReasons: { [key: number]: string } = {};
+        data.items.forEach((item: any) => {
+          initialQtys[item.sale_item_id] = 0;
+          initialReasons[item.sale_item_id] = 'Barang rusak / salah kemasan';
+        });
+        setReturnQuantities(initialQtys);
+        setReturnReasons(initialReasons);
+        setIsReturnModalOpen(true);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Gagal memuat data faktur untuk retur');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const calculateTotalRefund = () => {
+    if (!returnLookupData) return 0;
+    let total = 0;
+    returnLookupData.items.forEach((item: any) => {
+      const qty = returnQuantities[item.sale_item_id] || 0;
+      total += qty * item.unit_price;
+    });
+    return total;
+  };
+
+  const handleProcessReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!returnLookupData) return;
+
+    const itemsToSubmit: Array<{ sale_item_id: number; quantity: number; return_reason?: string }> = [];
+    returnLookupData.items.forEach((item: any) => {
+      const qty = returnQuantities[item.sale_item_id] || 0;
+      if (qty > 0) {
+        itemsToSubmit.push({
+          sale_item_id: item.sale_item_id,
+          quantity: qty,
+          return_reason: returnReasons[item.sale_item_id] || generalReason,
+        });
+      }
+    });
+
+    if (itemsToSubmit.length === 0) {
+      alert('Pilih minimal satu barang dengan kuantitas lebih dari 0 untuk diretur.');
+      return;
+    }
+
+    setIsSubmittingReturn(true);
+    try {
+      const result = await posService.processReturn({
+        sale_id: returnLookupData.sale_id,
+        refund_method: refundMethod,
+        reason: generalReason,
+        items: itemsToSubmit,
+      });
+
+      setNotification(`Retur berhasil diproses! Dokumen: ${result.return_number}. Stok barang telah dikembalikan ke inventori.`);
+      setIsReturnModalOpen(false);
+      setIsDetailOpen(false);
+      await loadSales();
+      setTimeout(() => setNotification(null), 5000);
+    } catch (err: any) {
+      alert(err.message || 'Gagal memproses transaksi retur.');
+    } finally {
+      setIsSubmittingReturn(false);
+    }
+  };
+
+  const filteredSales = sales.filter((s) => {
+    const q = search.trim().toLowerCase();
+    const matchesSearch =
+      q === '' ||
+      s.invoice_number.toLowerCase().includes(q) ||
+      s.customer_name.toLowerCase().includes(q) ||
+      (s.recipient_name || '').toLowerCase().includes(q) ||
+      (s.recipient_phone || '').toLowerCase().includes(q) ||
+      (s.recipient_notes || '').toLowerCase().includes(q) ||
+      (s.order_note || '').toLowerCase().includes(q) ||
+      (s.cashier_name || '').toLowerCase().includes(q) ||
+      (s.payment_method || '').toLowerCase().includes(q) ||
+      String(Math.round(s.grand_total)).includes(q) ||
+      s.items.some((item) => (item.product_name || '').toLowerCase().includes(q));
+
+    const matchesPayment =
+      paymentFilter === 'all' ||
+      s.payment_method.toLowerCase().includes(paymentFilter.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || s.payment_status === statusFilter;
+
+    return matchesSearch && matchesPayment && matchesStatus;
+  });
+
+  const totalOmset = filteredSales.reduce((acc, s) => acc + s.grand_total, 0);
+  const totalCount = filteredSales.length;
+
+  const buildReceiptPayloadFromHistory = (sale: SaleHistoryItem, isReprint = true): ReceiptImagePayload => {
+    const storeInfo = getEffectiveStoreInfo();
+    const taxCfg = getEffectiveTaxConfig();
+    const isTempo =
+      Boolean(sale.receivable) ||
+      sale.payment_status === 'unpaid' ||
+      sale.payment_status === 'partially_paid';
+
+    return {
+      storeName: storeInfo.storeName,
+      branchName: storeInfo.branchName,
+      slogan: storeInfo.slogan,
+      storeAddress: storeInfo.storeAddress,
+      storePhone: storeInfo.storePhone,
+      receiptFooter: storeInfo.receiptFooter,
+      isReprint,
+      invoice_number: sale.invoice_number,
+      sale_date: sale.sale_date_iso || sale.created_at || new Date().toISOString(),
+      cashier_name: sale.cashier_name,
+      customer_name: sale.customer_name,
+      recipient_name: getEffectiveRecipientMode() !== 'off' ? sale.recipient_name : undefined,
+      recipient_phone: getEffectiveRecipientMode() !== 'off' ? sale.recipient_phone : undefined,
+      recipient_notes: getEffectiveRecipientMode() !== 'off' ? sale.recipient_notes : undefined,
+      order_note: sale.order_note,
+      order_type: sale.order_type,
+      payment_method: sale.payment_method,
+      items: sale.items.map((i) => ({
+        product_name: i.product_name,
+        quantity: i.quantity,
+        unit_price: i.unit_price,
+        subtotal: i.subtotal,
+      })),
+      subtotal: sale.subtotal,
+      discount: sale.discount_amount,
+      tax: sale.tax_amount,
+      tax_enabled: taxCfg.taxEnabled || Number(sale.tax_amount || 0) > 0,
+      tax_label: taxCfg.taxLabel,
+      rounding: sale.rounding_amount || 0,
+      rounding_label: taxCfg.roundingLabel,
+      grand_total: sale.grand_total,
+      paid_amount: sale.paid_amount,
+      change_amount: sale.change_amount,
+      is_tempo: isTempo,
+      tempo_debt_amount: Math.max(0, sale.grand_total - sale.paid_amount),
+      receivable: sale.receivable || null,
+    };
+  };
+
+  const handlePrintReceipt = (sale: SaleHistoryItem) => {
+    const payload = buildReceiptPayloadFromHistory(sale, true);
+    const recipientDisplay = [
+      payload.recipient_name,
+      payload.recipient_phone ? `(${payload.recipient_phone})` : '',
+      payload.recipient_notes ? `- ${payload.recipient_notes}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const isTempo = Boolean(payload.is_tempo || payload.receivable);
+    const remainingDebt = Number(
+      payload.receivable?.remaining_amount ??
+        payload.tempo_debt_amount ??
+        Math.max(0, payload.grand_total - payload.paid_amount)
+    );
+    const printWindow = window.open('', '_blank', 'width=350,height=650');
+    if (printWindow) {
+      printWindow.document.write(`
+        <html>
+          <head>
+            <title>Struk Cetak Ulang - ${payload.invoice_number}</title>
+            <style>
+              body { font-family: monospace; font-size: 11px; margin: 0; padding: 12px; width: 280px; color: #1e293b; }
+              .center { text-align: center; }
+              .divider { border-top: 1px dashed #cbd5e1; margin: 8px 0; }
+              .row { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+              .bold { font-weight: bold; }
+              .muted { color: #64748b; font-size: 10px; }
+              .tempo-box { border: 1px solid #94a3b8; border-radius: 6px; padding: 6px; text-align: center; background: #fffbeb; margin-bottom: 8px; }
+              .sig-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; text-align: center; font-size: 9px; color: #475569; }
+              .sig-line { border-bottom: 1px solid #94a3b8; height: 28px; margin-bottom: 4px; }
+            </style>
+          </head>
+          <body>
+            <div class="center bold" style="font-size: 14px;">${payload.storeName.toUpperCase()}</div>
+            <div class="center muted">${payload.branchName}</div>
+            ${payload.slogan ? `<div class="center muted" style="font-style: italic;">${payload.slogan}</div>` : ''}
+            ${payload.storeAddress ? `<div class="center muted" style="font-size: 9px;">${payload.storeAddress}</div>` : ''}
+            ${payload.storePhone ? `<div class="center muted" style="font-size: 9px;">Telp/WA: ${payload.storePhone}</div>` : ''}
+            <div class="center muted" style="font-weight: bold; margin-top: 2px;">CETAK ULANG NOTA (REPRINT)</div>
+            <div class="divider"></div>
+            <div class="row"><span>No. Faktur:</span><span class="bold">${payload.invoice_number}</span></div>
+            <div class="row"><span>Waktu:</span><span>${new Date(payload.sale_date).toLocaleString('id-ID')}</span></div>
+            <div class="row"><span>Kasir:</span><span>${payload.cashier_name}</span></div>
+            <div class="row"><span>Metode:</span><span class="bold">${payload.payment_method}</span></div>
+            ${payload.customer_name && payload.customer_name !== 'Pelanggan Umum' ? `<div class="row"><span>Pelanggan:</span><span class="bold">${payload.customer_name}</span></div>` : ''}
+            ${recipientDisplay ? `<div class="row" style="color:#115e59;"><span>Penerima:</span><span class="bold" style="text-align:right;">${recipientDisplay}</span></div>` : ''}
+            ${payload.order_note ? `<div class="row muted"><span>Catatan:</span><span style="text-align:right;">${payload.order_note}</span></div>` : ''}
+            <div class="divider"></div>
+            ${payload.items
+              .map(
+                (item) => `
+              <div class="bold">${item.product_name}</div>
+              <div class="row muted">
+                <span>${item.quantity} ${item.unit_name || 'Pcs'} x Rp ${item.unit_price.toLocaleString('id-ID')}</span>
+                <span>Rp ${item.subtotal.toLocaleString('id-ID')}</span>
+              </div>
+            `
+              )
+              .join('')}
+            <div class="divider"></div>
+            <div class="row"><span>Subtotal:</span><span>Rp ${payload.subtotal.toLocaleString('id-ID')}</span></div>
+            ${payload.discount && payload.discount > 0 ? `<div class="row" style="color:#dc2626;"><span>Diskon:</span><span>-Rp ${payload.discount.toLocaleString('id-ID')}</span></div>` : ''}
+            ${
+              payload.tax_enabled || Number(payload.tax || 0) > 0
+                ? `<div class="row"><span>${payload.tax_label || 'PPN'}:</span><span>Rp ${payload.tax.toLocaleString('id-ID')}</span></div>`
+                : ''
+            }
+            ${
+              payload.rounding && payload.rounding !== 0
+                ? `<div class="row"><span>${payload.rounding_label || 'Pembulatan'}:</span><span>${payload.rounding < 0 ? '-' : ''}Rp ${Math.abs(payload.rounding).toLocaleString('id-ID')}</span></div>`
+                : ''
+            }
+            <div class="row bold" style="font-size: 13px; border-top: 1px solid #cbd5e1; padding-top: 4px; margin-top: 4px;"><span>GRAND TOTAL:</span><span>Rp ${payload.grand_total.toLocaleString('id-ID')}</span></div>
+            <div class="row"><span>Bayar:</span><span>Rp ${payload.paid_amount.toLocaleString('id-ID')}</span></div>
+            <div class="row"><span>Kembali:</span><span>Rp ${payload.change_amount.toLocaleString('id-ID')}</span></div>
+            ${
+              isTempo
+                ? `
+            <div class="divider"></div>
+            <div class="tempo-box">
+              <div class="bold">SURAT PENGAKUAN HUTANG (TEMPO)</div>
+              <div class="bold" style="color:#92400e;">STATUS: ${payload.paid_amount > 0 ? 'BAYAR SEBAGIAN (DP)' : 'BELUM LUNAS'}</div>
+            </div>
+            <div class="row"><span>No. Surat Hutang:</span><span class="bold">${payload.receivable?.receivable_number || '-'}</span></div>
+            <div class="row"><span>Reseller / Debitur:</span><span class="bold">${payload.customer_name || '-'}</span></div>
+            <div class="row"><span>Jatuh Tempo:</span><span class="bold" style="color:#be123c;">${
+              payload.receivable?.due_date
+                ? new Date(payload.receivable.due_date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
+                : '-'
+            }</span></div>
+            ${payload.paid_amount > 0 ? `<div class="row"><span>Uang Muka (DP):</span><span>Rp ${payload.paid_amount.toLocaleString('id-ID')}</span></div>` : ''}
+            <div class="row bold" style="border-top:1px dashed #cbd5e1;padding-top:4px;margin-top:4px;"><span>SISA HUTANG:</span><span>Rp ${remainingDebt.toLocaleString('id-ID')}</span></div>
+            <p style="font-size:9px;color:#475569;font-style:italic;margin:6px 0;">Barang diterima dalam kondisi baik. Penerima mengakui hutang dagang sebesar sisa tagihan di atas dan wajib melunasi paling lambat pada tanggal jatuh tempo.</p>
+            <div class="sig-grid">
+              <div><div class="sig-line"></div><span>Penerima / Reseller</span></div>
+              <div><div class="sig-line"></div><span>Kasir / Penjual</span></div>
+            </div>
+            `
+                : ''
+            }
+            <div class="divider"></div>
+            <div class="center muted">${payload.receiptFooter || 'Terima kasih telah berbelanja!'}</div>
+            <div class="center" style="font-size: 9px; color: #94a3b8; margin-top: 4px;">Powered by SalamPOS</div>
+          </body>
+        </html>
+      `);
+      printWindow.document.close();
+      printWindow.focus();
+      printWindow.print();
+      printWindow.close();
+    }
+  };
+
+  const handleShareWhatsApp = (sale: SaleHistoryItem) => {
+    const text = formatWhatsAppReceiptText(buildReceiptPayloadFromHistory(sale, true));
+    const encoded = encodeURIComponent(text);
+    window.open(`https://wa.me/?text=${encoded}`, '_blank');
+  };
+
+  const handleDownloadReceipt = async (sale: SaleHistoryItem) => {
+    try {
+      const blob = await generateReceiptImageBlob(buildReceiptPayloadFromHistory(sale, true));
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `struk-${sale.invoice_number}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setNotification(`Struk ${sale.invoice_number}.png berhasil diunduh.`);
+      setTimeout(() => setNotification(null), 3500);
+    } catch (err: any) {
+      alert(err?.message || 'Gagal mengunduh gambar struk.');
+    }
+  };
+
+  const handleDownloadInvoiceA4 = (sale: SaleHistoryItem) => {
+    const { storeName, branchName, storeAddress, storePhone } = getEffectiveStoreInfo();
+
+    openDownloadableInvoiceA4({
+      storeName,
+      branchName,
+      storeAddress,
+      storePhone,
+      invoice_number: sale.invoice_number,
+      sale_date: sale.sale_date_iso || new Date().toISOString(),
+      cashier_name: sale.cashier_name,
+      customer_name: sale.customer_name,
+      recipient_name: getEffectiveRecipientMode() !== 'off' ? sale.recipient_name : undefined,
+      recipient_phone: getEffectiveRecipientMode() !== 'off' ? sale.recipient_phone : undefined,
+      recipient_notes: getEffectiveRecipientMode() !== 'off' ? sale.recipient_notes : undefined,
+      order_note: sale.order_note,
+      payment_method: sale.payment_method,
+      payment_status: sale.payment_status,
+      items: sale.items.map((i) => ({
+        product_name: i.product_name,
+        quantity: i.quantity,
+        unit_price: i.unit_price,
+        subtotal: i.subtotal,
+      })),
+      subtotal: sale.subtotal,
+      discount: sale.discount_amount,
+      tax: sale.tax_amount,
+      tax_enabled: getEffectiveTaxConfig().taxEnabled || Number(sale.tax_amount || 0) > 0,
+      tax_label: getEffectiveTaxConfig().taxLabel,
+      rounding: sale.rounding_amount || 0,
+      rounding_label: getEffectiveTaxConfig().roundingLabel,
+      grand_total: sale.grand_total,
+      paid_amount: sale.paid_amount,
+      change_amount: sale.change_amount,
+      is_tempo:
+        Boolean(sale.receivable) ||
+        sale.payment_status === 'unpaid' ||
+        sale.payment_status === 'partially_paid',
+      receivable: sale.receivable || null,
+    });
+  };
+
+  const handleCopyInvoice = (inv: string) => {
+    navigator.clipboard.writeText(inv);
+    setCopiedInvoice(inv);
+    setTimeout(() => setCopiedInvoice(null), 2000);
+  };
+
+  return (
+    <div className="flex-1 flex flex-col h-full bg-slate-50 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+      <div className="max-w-7xl mx-auto w-full space-y-6">
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-200 gap-4">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center space-x-2">
+              <Receipt className="w-6 h-6 text-[#0D9488]" />
+              <span>Penjualan, Riwayat Faktur & Retur Barang</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+              Daftar seluruh nota penjualan kasir, retur barang otomatis dengan pengembalian stok, dan audit refund.
+            </p>
+          </div>
+
+          <div className="flex items-center space-x-2">
+            <button
+              onClick={() => setIsExportModalOpen(true)}
+              className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-all cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-white" />
+              <span>Ekspor Excel/CSV</span>
+            </button>
+
+            <button
+              onClick={() => loadSales(search)}
+              className="px-4 py-2 bg-white border border-slate-200 hover:border-teal-400 rounded-xl text-xs font-bold text-slate-700 flex items-center space-x-1.5 shadow-xs transition-all cursor-pointer"
+            >
+              <Clock className={`w-3.5 h-3.5 text-teal-700 ${isLoading ? 'animate-spin' : ''}`} />
+              <span>Segarkan Data</span>
+            </button>
+          </div>
+        </div>
+
+        {notification && (
+          <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs font-semibold text-teal-800 flex items-center space-x-2 animate-fade-in">
+            <CheckCircle2 className="w-4 h-4 text-teal-600" />
+            <span>{notification}</span>
+          </div>
+        )}
+
+        {loadError && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-800 flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>{loadError}</span>
+          </div>
+        )}
+
+        {/* 3 KPI Summary Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center space-x-4">
+            <div className="w-12 h-12 rounded-xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center font-bold">
+              <TrendingUp className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Omset</span>
+              <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">
+                Rp {totalOmset.toLocaleString('id-ID')}
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center space-x-4">
+            <div className="w-12 h-12 rounded-xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center font-bold">
+              <Receipt className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Transaksi</span>
+              <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">
+                {totalCount} Nota
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center space-x-4">
+            <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center font-bold">
+              <RotateCcw className="w-6 h-6" />
+            </div>
+            <div>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Dokumen Retur</span>
+              <span className="text-lg sm:text-xl font-black text-rose-700 mt-0.5 block tabular-nums">
+                {returnsList.length} Berkas
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Tab Switcher & Filter Toolbar */}
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <button
+              onClick={() => setActiveTab('sales')}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
+                activeTab === 'sales'
+                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5 text-teal-600" />
+              <span>Seluruh Faktur Penjualan</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('returns')}
+              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
+                activeTab === 'returns'
+                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+              <span>Riwayat Retur & Refund</span>
+              {returnsList.length > 0 && (
+                <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[9px] font-bold">
+                  {returnsList.length}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {activeTab === 'sales' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-60 sm:w-80">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari nota, pelanggan, penerima, catatan, kasir, produk..."
+                  className="w-full pl-8 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#0D9488] focus:bg-white outline-none"
+                />
+                {search !== '' && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch('')}
+                    aria-label="Hapus pencarian"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={paymentFilter}
+                onChange={(e) => setPaymentFilter(e.target.value)}
+                className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
+              >
+                <option value="all">Semua Metode</option>
+                <option value="tunai">Tunai</option>
+                <option value="qris">QRIS</option>
+                <option value="transfer">Transfer</option>
+                <option value="tempo">Tempo / Piutang</option>
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
+              >
+                <option value="all">Semua Status</option>
+                <option value="paid">Lunas (Paid)</option>
+                <option value="unpaid">Tempo (Belum Lunas)</option>
+                <option value="partially_paid">Bayar Sebagian (DP)</option>
+                <option value="refunded">Diretur (Refunded)</option>
+              </select>
+            </div>
+          )}
+        </div>
+
+        {/* Tab 1: Sales Invoices Table */}
+        {activeTab === 'sales' ? (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
+                  <tr>
+                    <th className="py-3.5 px-4">Nomor Nota</th>
+                    <th className="py-3.5 px-4">Tanggal & Jam</th>
+                    <th className="py-3.5 px-4">Pelanggan</th>
+                    <th className="py-3.5 px-4">Metode Bayar</th>
+                    <th className="py-3.5 px-4 text-right">Total Transaksi</th>
+                    <th className="py-3.5 px-4 text-center">Status</th>
+                    <th className="py-3.5 px-4 text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredSales.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        Belum ada transaksi penjualan yang sesuai filter.
+                      </td>
+                    </tr>
+                  ) : (
+                  filteredSales.map((sale) => (
+                    <tr key={sale.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3.5 px-4 font-mono font-bold text-slate-900 flex items-center space-x-1.5">
+                        <span>{sale.invoice_number}</span>
+                        <button
+                          onClick={() => handleCopyInvoice(sale.invoice_number)}
+                          className="text-slate-400 hover:text-teal-600 p-0.5 cursor-pointer"
+                          title="Salin No Nota"
+                        >
+                          {copiedInvoice === sale.invoice_number ? (
+                            <Check className="w-3.5 h-3.5 text-teal-600" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 font-medium">{sale.created_at}</td>
+                      <td className="py-3.5 px-4 font-bold text-slate-800">{sale.customer_name}</td>
+                      <td className="py-3.5 px-4">
+                        <span className="px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-slate-100 text-slate-700">
+                          {sale.payment_method}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-black text-[#0D9488] tabular-nums">
+                        Rp {sale.grand_total.toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        {sale.payment_status === 'paid' ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            Lunas
+                          </span>
+                        ) : sale.payment_status === 'unpaid' ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
+                            Tempo
+                          </span>
+                        ) : sale.payment_status === 'partially_paid' ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-sky-50 text-sky-800 border border-sky-200">
+                            DP / Sebagian
+                          </span>
+                        ) : sale.payment_status === 'cancelled' ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-600 border border-slate-200">
+                            Dibatalkan
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-800 border border-rose-200">
+                            Diretur
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <div className="flex items-center justify-center space-x-1.5">
+                          <button
+                            onClick={() => {
+                              setSelectedSale(sale);
+                              setIsDetailOpen(true);
+                            }}
+                            className="p-1.5 hover:bg-teal-50 rounded-lg text-slate-500 hover:text-[#0D9488] transition-colors cursor-pointer"
+                            title="Lihat Rincian Nota"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handlePrintReceipt(sale)}
+                            className="p-1.5 hover:bg-teal-50 rounded-lg text-slate-500 hover:text-teal-700 transition-colors cursor-pointer"
+                            title="Cetak Ulang Struk (Reprint)"
+                          >
+                            <Printer className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDownloadReceipt(sale)}
+                            className="p-1.5 hover:bg-sky-50 rounded-lg text-slate-500 hover:text-sky-700 transition-colors cursor-pointer"
+                            title="Unduh Struk (.PNG)"
+                          >
+                            <Download className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDownloadInvoiceA4(sale)}
+                            className="p-1.5 hover:bg-indigo-50 rounded-lg text-slate-500 hover:text-indigo-700 transition-colors cursor-pointer"
+                            title="Unduh / Cetak Faktur A4 (PDF)"
+                          >
+                            <FileText className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleShareWhatsApp(sale)}
+                            className="p-1.5 hover:bg-emerald-50 rounded-lg text-slate-500 hover:text-emerald-700 transition-colors cursor-pointer"
+                            title="Kirim Struk ke WhatsApp"
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleOpenReturnModal(sale)}
+                            className="p-1.5 hover:bg-rose-50 rounded-lg text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
+                            title="Retur Transaksi Ini"
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          /* Tab 2: Sales Returns History Table */
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
+                  <tr>
+                    <th className="py-3.5 px-4">No. Dokumen Retur</th>
+                    <th className="py-3.5 px-4">No. Nota Asal</th>
+                    <th className="py-3.5 px-4">Tanggal Retur</th>
+                    <th className="py-3.5 px-4">Item Diretur</th>
+                    <th className="py-3.5 px-4 text-right">Total Pengembalian Dana</th>
+                    <th className="py-3.5 px-4">Alasan Retur</th>
+                    <th className="py-3.5 px-4 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {returnsList.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-400">
+                        Belum ada transaksi retur barang.
+                      </td>
+                    </tr>
+                  ) : (
+                    returnsList.map((ret: any) => (
+                      <tr key={ret.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3.5 px-4 font-mono font-bold text-rose-700">
+                          {ret.return_number}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-slate-700 font-bold">
+                          {ret.sale?.invoice_number || '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-500 font-medium">
+                          {ret.return_date ? new Date(ret.return_date).toLocaleString('id-ID') : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-800">
+                          {ret.items && ret.items.length > 0
+                            ? ret.items.map((i: any, idx: number) => (
+                                <div key={idx} className="tabular-nums">
+                                  {i.variant?.product?.name || `Item #${i.sale_item_id}`}:{' '}
+                                  <span className="font-bold text-rose-600">{Number(i.quantity)} Unit</span>
+                                </div>
+                              ))
+                            : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-black text-rose-600 tabular-nums">
+                          Rp {Number(ret.total_refund_amount || 0).toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600 font-medium max-w-xs truncate">
+                          {ret.reason || '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-center">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            {ret.status?.toUpperCase() || 'COMPLETED'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Modal 1: Invoice Detail Modal */}
+      {isDetailOpen && selectedSale && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">Rincian Faktur Penjualan</h3>
+                <span className="font-mono text-xs font-bold text-teal-800">{selectedSale.invoice_number}</span>
+              </div>
+              <button
+                onClick={() => setIsDetailOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-2xl border border-slate-100 text-slate-600">
+                <div>Waktu: <span className="font-bold text-slate-800">{selectedSale.created_at}</span></div>
+                <div>Kasir: <span className="font-bold text-slate-800">{selectedSale.cashier_name}</span></div>
+                <div>Pelanggan: <span className="font-bold text-slate-800">{selectedSale.customer_name}</span></div>
+                <div>Metode: <span className="font-bold text-slate-800">{selectedSale.payment_method}</span></div>
+                {getEffectiveRecipientMode() !== 'off' && selectedSale.recipient_name && (
+                  <div className="col-span-2">
+                    Penerima:{' '}
+                    <span className="font-bold text-[#0F766E]">
+                      {selectedSale.recipient_name}
+                      {selectedSale.recipient_phone ? ` (${selectedSale.recipient_phone})` : ''}
+                      {selectedSale.recipient_notes ? ` - ${selectedSale.recipient_notes}` : ''}
+                    </span>
+                  </div>
+                )}
+                {selectedSale.order_note && (
+                  <div className="col-span-2">
+                    Catatan: <span className="font-medium text-slate-800">{selectedSale.order_note}</span>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="font-bold text-slate-700 mb-2">Item Belanja:</div>
+                <div className="divide-y divide-slate-100 border border-slate-100 rounded-xl overflow-hidden">
+                  {selectedSale.items.map((item, idx) => (
+                    <div key={idx} className="p-2.5 flex justify-between items-center bg-white">
+                      <div>
+                        <div className="font-bold text-slate-900">{item.product_name}</div>
+                        <div className="text-[11px] text-slate-500 tabular-nums">
+                          {item.quantity} x Rp {item.unit_price.toLocaleString('id-ID')}
+                        </div>
+                      </div>
+                      <div className="font-black text-slate-800 tabular-nums">
+                        Rp {item.subtotal.toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1.5 tabular-nums">
+                <div className="flex justify-between text-slate-600">
+                  <span>Subtotal:</span>
+                  <span>Rp {selectedSale.subtotal.toLocaleString('id-ID')}</span>
+                </div>
+                {selectedSale.discount_amount > 0 && (
+                  <div className="flex justify-between text-rose-600 font-medium">
+                    <span>Diskon:</span>
+                    <span>-Rp {selectedSale.discount_amount.toLocaleString('id-ID')}</span>
+                  </div>
+                )}
+                {(getEffectiveTaxConfig().taxEnabled || Number(selectedSale.tax_amount || 0) > 0) && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>{getEffectiveTaxConfig().taxLabel}:</span>
+                    <span>Rp {selectedSale.tax_amount.toLocaleString('id-ID')}</span>
+                  </div>
+                )}
+                {Number(selectedSale.rounding_amount || 0) !== 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>{getEffectiveTaxConfig().roundingLabel}:</span>
+                    <span>
+                      {Number(selectedSale.rounding_amount) < 0 ? '-' : ''}Rp{' '}
+                      {Math.abs(Number(selectedSale.rounding_amount)).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                )}
+                <div className="pt-2 border-t border-slate-200 flex justify-between font-black text-sm text-slate-900">
+                  <span>TOTAL:</span>
+                  <span className="text-[#0D9488]">Rp {selectedSale.grand_total.toLocaleString('id-ID')}</span>
+                </div>
+                <div className="flex justify-between text-slate-600 pt-1">
+                  <span>Dibayar:</span>
+                  <span className="font-bold">Rp {selectedSale.paid_amount.toLocaleString('id-ID')}</span>
+                </div>
+                {selectedSale.change_amount > 0 && (
+                  <div className="flex justify-between text-slate-600">
+                    <span>Kembali:</span>
+                    <span>Rp {selectedSale.change_amount.toLocaleString('id-ID')}</span>
+                  </div>
+                )}
+              </div>
+
+              {(selectedSale.receivable ||
+                selectedSale.payment_status === 'unpaid' ||
+                selectedSale.payment_status === 'partially_paid') && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl space-y-1 text-amber-950 tabular-nums">
+                  <div className="font-black text-[11px] uppercase tracking-wider text-amber-800">
+                    Surat Pengakuan Hutang (Tempo)
+                  </div>
+                  <div className="flex justify-between">
+                    <span>No. Surat:</span>
+                    <span className="font-bold font-mono">
+                      {selectedSale.receivable?.receivable_number || '-'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Jatuh Tempo:</span>
+                    <span className="font-bold text-rose-700">
+                      {selectedSale.receivable?.due_date
+                        ? new Date(selectedSale.receivable.due_date).toLocaleDateString('id-ID')
+                        : '-'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-black pt-1 border-t border-amber-200">
+                    <span>Sisa Hutang:</span>
+                    <span>
+                      Rp{' '}
+                      {Number(
+                        selectedSale.receivable?.remaining_amount ??
+                          Math.max(0, selectedSale.grand_total - selectedSale.paid_amount)
+                      ).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
+              <button
+                onClick={() => handleOpenReturnModal(selectedSale)}
+                className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retur</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadReceipt(selectedSale)}
+                  title="Unduh Struk (.PNG)"
+                  aria-label="Unduh Struk (.PNG)"
+                  className="p-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadInvoiceA4(selectedSale)}
+                  title="Unduh / Cetak Faktur A4 (PDF)"
+                  aria-label="Unduh / Cetak Faktur A4 (PDF)"
+                  className="p-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <FileText className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleShareWhatsApp(selectedSale)}
+                  title="Kirim Struk via WhatsApp"
+                  aria-label="Kirim Struk via WhatsApp"
+                  className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePrintReceipt(selectedSale)}
+                  className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>Cetak Struk</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Interactive Sales Return Modal */}
+      {isReturnModalOpen && returnLookupData && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh] border border-slate-100">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-rose-50/50">
+              <div className="flex items-center space-x-2">
+                <RotateCcw className="w-5 h-5 text-rose-600" />
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">Proses Retur & Refund Penjualan</h3>
+                  <span className="font-mono text-xs font-bold text-rose-700">{returnLookupData.invoice_number}</span>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsReturnModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleProcessReturn} className="p-6 overflow-y-auto space-y-4 text-xs">
+              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Pelanggan:</span>
+                  <span className="font-bold text-slate-800">{returnLookupData.customer_name}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Nilai Transaksi Asal:</span>
+                  <span className="font-bold text-slate-800 tabular-nums">Rp {returnLookupData.grand_total.toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-2">Pilih Item & Jumlah Kuantitas Retur</label>
+                <div className="space-y-2.5">
+                  {returnLookupData.items.map((item: any) => {
+                    const currentQty = returnQuantities[item.sale_item_id] || 0;
+                    return (
+                      <div
+                        key={item.sale_item_id}
+                        className={`p-3 rounded-2xl border transition-all ${
+                          currentQty > 0 ? 'border-rose-300 bg-rose-50/20' : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <div className="font-bold text-slate-900">{item.product_name}</div>
+                            <div className="text-[10px] text-slate-400 font-mono">
+                              Beli: {item.purchased_qty} {item.unit_name} • Sudah diretur: {item.already_returned_qty}
+                            </div>
+                            <div className="text-xs font-bold text-[#0D9488] mt-0.5 tabular-nums">
+                              Rp {item.unit_price.toLocaleString('id-ID')} / {item.unit_name}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center space-x-1">
+                            <span className="text-[10px] text-slate-500 mr-1">Retur:</span>
+                            <FormattedNumberInput
+                              min={0}
+                              max={item.max_returnable_qty}
+                              value={currentQty}
+                              onChange={(val) => {
+                                const clamped = Math.min(item.max_returnable_qty, Math.max(0, val));
+                                setReturnQuantities({
+                                  ...returnQuantities,
+                                  [item.sale_item_id]: clamped,
+                                });
+                              }}
+                              className="w-16 px-2 py-1 border border-slate-300 rounded-lg text-center font-bold text-xs focus:ring-2 focus:ring-rose-500 outline-none tabular-nums"
+                            />
+                            <span className="text-[10px] font-bold text-slate-500">{item.unit_name}</span>
+                          </div>
+                        </div>
+
+                        {currentQty > 0 && (
+                          <div className="mt-2 pt-2 border-t border-dashed border-rose-200 flex justify-between items-center text-[11px]">
+                            <span className="text-slate-500">Nilai Pengembalian:</span>
+                            <span className="font-black text-rose-600 tabular-nums">
+                              Rp {(currentQty * item.unit_price).toLocaleString('id-ID')}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Refund Method & Reason */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Metode Pengembalian Dana</label>
+                  <select
+                    value={refundMethod}
+                    onChange={(e: any) => setRefundMethod(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-rose-500 bg-white outline-none cursor-pointer"
+                  >
+                    <option value="cash">Uang Tunai (Cash Refund)</option>
+                    <option value="bank_transfer">Transfer Bank (BCA / Mandiri)</option>
+                    <option value="store_credit">Kredit Toko (Store Credit / Saldo)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Alasan Retur Barang</label>
+                  <input
+                    type="text"
+                    required
+                    value={generalReason}
+                    onChange={(e) => setGeneralReason(e.target.value)}
+                    placeholder="Contoh: Barang cacat pabrik"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-medium focus:ring-2 focus:ring-rose-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Total Refund Summary */}
+              <div className="p-4 bg-rose-50 rounded-2xl border border-rose-200 flex justify-between items-center tabular-nums">
+                <div>
+                  <span className="text-xs font-bold text-slate-700 block">Total Pengembalian Dana (Refund):</span>
+                  <span className="text-[10px] text-slate-500">Stok fisik barang otomatis direstorasi ke kartu stok.</span>
+                </div>
+                <span className="text-lg font-black text-rose-700">
+                  Rp {calculateTotalRefund().toLocaleString('id-ID')}
+                </span>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsReturnModalOpen(false)}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingReturn || calculateTotalRefund() === 0}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-bold shadow-md shadow-rose-900/20 cursor-pointer flex items-center space-x-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{isSubmittingReturn ? 'Memproses Retur...' : 'Konfirmasi Retur & Restorasi Stok'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Ekspor Laporan Excel / CSV */}
+      <ExportReportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        defaultType="sales"
+      />
+    </div>
+  );
+};

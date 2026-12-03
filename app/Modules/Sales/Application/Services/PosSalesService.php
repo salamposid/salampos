@@ -1,0 +1,479 @@
+<?php
+
+namespace App\Modules\Sales\Application\Services;
+
+use App\Core\Events\EventEnvelope;
+use App\Core\Outbox\OutboxService;
+use App\Modules\Catalog\Domain\Models\ProductVariant;
+use App\Modules\CRM\Application\Services\CreditCheckService;
+use App\Modules\CRM\Application\Services\CrmSettingsService;
+use App\Modules\CRM\Application\Services\LoyaltyPointService;
+use App\Modules\CRM\Domain\Models\CustomerCreditProfile;
+use App\Modules\CRM\Domain\Models\CustomerRecipient;
+use App\Modules\Finance\Application\Services\AccountsReceivableService;
+use App\Modules\Inventory\Application\Services\InventoryService;
+use App\Modules\Sales\Domain\Models\CashierShift;
+use App\Modules\Sales\Domain\Models\CashierShiftPayment;
+use App\Modules\Sales\Domain\Models\Payment;
+use App\Modules\Sales\Domain\Models\PaymentAllocation;
+use App\Modules\Sales\Domain\Models\PaymentMethod;
+use App\Modules\Sales\Domain\Models\Sale;
+use App\Modules\Sales\Domain\Models\SaleItem;
+use App\Modules\Tax\Application\Services\TransactionCalculationPipeline;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+
+class PosSalesService
+{
+    public function __construct(
+        protected TransactionCalculationPipeline $calculationPipeline,
+        protected InventoryService $inventoryService,
+        protected OutboxService $outboxService,
+        protected LoyaltyPointService $loyaltyService,
+        protected CreditCheckService $creditCheckService,
+        protected AccountsReceivableService $accountsReceivableService,
+        protected CrmSettingsService $crmSettingsService
+    ) {}
+
+    /**
+     * Proses Transaksi Penjualan Kasir POS (Checkout)
+     *
+     * @param array $payload
+     * @return Sale
+     */
+    public function checkout(array $payload): Sale
+    {
+        $tenantId = (int) $payload['tenant_id'];
+        $branchId = (int) $payload['branch_id'];
+        $warehouseId = (int) $payload['warehouse_id'];
+        $userId = (int) $payload['user_id'];
+        $posTerminalId = !empty($payload['pos_terminal_id']) ? (int) $payload['pos_terminal_id'] : null;
+        $cashierShiftId = !empty($payload['cashier_shift_id']) ? (int) $payload['cashier_shift_id'] : null;
+        $customerId = !empty($payload['customer_id']) ? (int) $payload['customer_id'] : null;
+        $orderType = $payload['order_type'] ?? 'pos';
+        $offlineSaleUuid = $payload['offline_sale_uuid'] ?? null;
+        $itemsInput = $payload['items'] ?? [];
+        $paymentsInput = $payload['payments'] ?? [];
+        $notes = $payload['notes'] ?? null;
+
+        // Validasi pengaturan penerima barang (off / optional / required) & konsistensi customer_id
+        $crmSettings = $this->crmSettingsService->getSettings($tenantId);
+        $recipientMode = $crmSettings['recipientMode'] ?? 'optional';
+        $recipientId = !empty($payload['recipient_id']) ? (int) $payload['recipient_id'] : null;
+        $recipientName = !empty($payload['recipient_name']) ? trim((string) $payload['recipient_name']) : null;
+
+        if ($recipientMode === 'off') {
+            $recipientId = null;
+            $recipientName = null;
+        } else {
+            if ($recipientId !== null) {
+                $recipientRecord = CustomerRecipient::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->find($recipientId);
+
+                if (!$recipientRecord) {
+                    throw ValidationException::withMessages([
+                        'recipient_id' => 'Penerima barang tidak ditemukan.',
+                    ]);
+                }
+
+                if ($recipientRecord->customer_id !== null && (int) $recipientRecord->customer_id !== (int) $customerId) {
+                    throw ValidationException::withMessages([
+                        'recipient_id' => 'Penerima yang dipilih tidak terhubung dengan pelanggan pada transaksi ini.',
+                    ]);
+                }
+
+                if (!$recipientName) {
+                    $recipientName = trim((string) $recipientRecord->name);
+                }
+            }
+
+            if ($recipientMode === 'required' && empty($recipientName)) {
+                throw ValidationException::withMessages([
+                    'recipient_name' => 'Penerima barang wajib dipilih atau diisi sebelum menyelesaikan transaksi.',
+                ]);
+            }
+        }
+
+        // 1. Idempotency Check untuk transaksi offline PWA
+        if (!empty($offlineSaleUuid)) {
+            $existing = Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('offline_sale_uuid', $offlineSaleUuid)
+                ->first();
+            if ($existing) {
+                return $existing->load(['items', 'cashierShift']);
+            }
+        }
+
+        if (empty($itemsInput)) {
+            throw new RuntimeException("Keranjang belanja kosong.");
+        }
+
+        // Tentukan metode pembayaran utama untuk kalkulasi rounding (cash vs cashless)
+        $firstPaymentMethodId = $paymentsInput[0]['payment_method_id'] ?? null;
+        $isCashPayment = true;
+        if ($firstPaymentMethodId) {
+            $pm = $this->resolveTenantPaymentMethod($tenantId, (int) $firstPaymentMethodId);
+            if ($pm && !$pm->is_cash) {
+                $isCashPayment = false;
+            }
+        }
+
+        // Hitung Diskon dari Penukaran Poin Loyalty Member jika ada
+        $redeemPoints = !empty($payload['redeem_points']) && $customerId ? (float) $payload['redeem_points'] : 0.0;
+        $pointDiscountAmount = 0.0;
+        if ($redeemPoints > 0) {
+            $program = $this->loyaltyService->getActiveProgram($tenantId);
+            $pointDiscountAmount = round($redeemPoints * (float) $program->redemption_value, 2);
+        }
+
+        $totalTransactionDiscountAmount = (float) ($payload['transaction_discount_amount'] ?? 0.0) + $pointDiscountAmount;
+
+        // 2. Kalkulasi Presisi Pajak & Diskon via Pipeline Modul 9
+        $calcResult = $this->calculationPipeline->calculate(
+            tenantId: $tenantId,
+            items: $itemsInput,
+            transactionDiscountPercent: (float) ($payload['transaction_discount_percent'] ?? 0.0),
+            transactionDiscountAmount: $totalTransactionDiscountAmount,
+            additionalCharges: $payload['additional_charges'] ?? [],
+            branchId: $branchId,
+            paymentMethod: $isCashPayment ? 'cash' : 'card',
+            disableRounding: !empty($payload['disable_rounding'])
+        );
+
+        return DB::transaction(function () use (
+            $tenantId,
+            $branchId,
+            $warehouseId,
+            $posTerminalId,
+            $cashierShiftId,
+            $customerId,
+            $userId,
+            $orderType,
+            $offlineSaleUuid,
+            $itemsInput,
+            $paymentsInput,
+            $notes,
+            $calcResult,
+            $redeemPoints,
+            $recipientId,
+            $recipientName,
+            $payload
+        ) {
+            // Validasi shift kasir jika cashier_shift_id diberikan
+            $shift = null;
+            if ($cashierShiftId) {
+                $shift = CashierShift::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $cashierShiftId)
+                    ->lockForUpdate()
+                    ->first();
+                if (!$shift || $shift->status !== 'open') {
+                    throw new RuntimeException("Shift kasir tidak aktif atau tidak ditemukan.");
+                }
+            }
+
+            // 3. Generate Nomor Invoice Resmi
+            $dateStr = Carbon::now()->format('Ymd');
+            $countToday = Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereDate('created_at', Carbon::today())
+                ->count() + 1;
+            $invoiceNumber = sprintf('INV-%s-%02d-%05d', $dateStr, $branchId, $countToday);
+
+            // 4. Hitung Pembayaran & Evaluasi Kredit Tempo
+            $totalTender = 0.0;
+            $tempoTender = 0.0;
+            $hasTempoPayment = false;
+            $nonTempoPayments = [];
+
+            foreach ($paymentsInput as $p) {
+                $tenderVal = (float) ($p['tender_amount'] ?? 0.0);
+                $pmId = (int) ($p['payment_method_id'] ?? 0);
+                $pm = $pmId > 0 ? $this->resolveTenantPaymentMethod($tenantId, $pmId) : null;
+                $isTempo = !empty($p['is_tempo']) || ($pm && $pm->type === 'credit_tempo');
+
+                if ($isTempo) {
+                    $hasTempoPayment = true;
+                    $tempoTender += $tenderVal;
+                } else {
+                    if ($pm) {
+                        $p['payment_method_id'] = $pm->id;
+                    }
+                    $totalTender += $tenderVal;
+                    $nonTempoPayments[] = $p;
+                }
+            }
+
+            $grandTotal = (float) $calcResult['grand_total'];
+            $changeAmount = max(0.0, $totalTender - $grandTotal);
+            $paidAmount = min($totalTender, $grandTotal);
+            $unpaidAmount = max(0.0, $grandTotal - $paidAmount);
+
+            $paymentStatus = 'unpaid';
+            if ($paidAmount >= $grandTotal && $grandTotal > 0) {
+                $paymentStatus = 'paid';
+            } elseif ($paidAmount > 0) {
+                $paymentStatus = 'partially_paid';
+            }
+
+            if ($hasTempoPayment && $unpaidAmount > 0) {
+                $creditEval = $this->creditCheckService->evaluateCredit(
+                    tenantId: $tenantId,
+                    customerId: $customerId,
+                    transactionAmount: $unpaidAmount
+                );
+                if (!($creditEval['allowed'] ?? false)) {
+                    throw ValidationException::withMessages([
+                        'credit' => $creditEval['reason'] ?? 'Transaksi tempo ditolak karena batas kredit tidak mencukupi.',
+                    ]);
+                }
+            }
+
+            // 5. Simpan Header Penjualan (Sale)
+            $sale = Sale::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'warehouse_id' => $warehouseId,
+                'pos_terminal_id' => $posTerminalId,
+                'cashier_shift_id' => $cashierShiftId,
+                'customer_id' => $customerId,
+                'recipient_id' => $recipientId,
+                'recipient_name' => $recipientName,
+                'user_id' => $userId,
+                'sales_order_id' => $payload['sales_order_id'] ?? null,
+                'invoice_number' => $invoiceNumber,
+                'offline_sale_uuid' => $offlineSaleUuid,
+                'sale_date' => Carbon::now(),
+                'order_type' => $orderType,
+                'subtotal' => $calcResult['subtotal'],
+                'discount_amount' => $calcResult['discount_total'],
+                'tax_amount' => $calcResult['tax_total'],
+                'additional_charges_amount' => $calcResult['additional_charges_total'],
+                'rounding_amount' => $calcResult['rounding_amount'],
+                'grand_total' => $grandTotal,
+                'paid_amount' => $paidAmount,
+                'change_amount' => $changeAmount,
+                'payment_status' => $paymentStatus,
+                'status' => 'completed',
+                'notes' => $notes,
+            ]);
+
+            // 6. Simpan Detail Item (SaleItem) & Potong Stok Fisik via Modul 4
+            foreach ($calcResult['items'] as $calcItem) {
+                $variantId = (int) $calcItem['product_variant_id'];
+                $variant = ProductVariant::withoutGlobalScopes()
+                    ->with(['product', 'baseUnit'])
+                    ->where('id', $variantId)
+                    ->firstOrFail();
+
+                $qty = (float) $calcItem['quantity'];
+
+                // Potong stok fisik gudang melalui InventoryService (Modul 4)
+                // Jika dari sales_order omnichannel yang telah direservasi, parameter bisa disesuaikan
+                $stockOutResult = $this->inventoryService->recordStockOut(
+                    tenantId: $tenantId,
+                    warehouseId: $warehouseId,
+                    productVariantId: $variantId,
+                    quantity: $qty,
+                    transactionType: 'pos_sale',
+                    referenceType: 'Sale',
+                    referenceId: $sale->id,
+                    userId: $userId,
+                    notes: "Penjualan Kasir POS {$invoiceNumber}"
+                );
+
+                $unitCost = $stockOutResult['unit_cost'] ?? 0.0;
+
+                $productName = $variant->product ? $variant->product->product_name : 'Produk';
+
+                SaleItem::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'sale_id' => $sale->id,
+                    'product_variant_id' => $variantId,
+                    'unit_id' => $variant->base_unit_id,
+                    'product_name' => $productName,
+                    'variant_name' => $variant->variant_name,
+                    'sku' => $variant->sku,
+                    'quantity' => $qty,
+                    'unit_price' => $calcItem['unit_price'],
+                    'unit_cost' => $unitCost,
+                    'discount_percent' => 0.0,
+                    'discount_amount' => $calcItem['discount_amount'],
+                    'tax_amount' => $calcItem['tax_amount'],
+                    'subtotal' => $calcItem['subtotal'],
+                    'total' => $calcItem['total'],
+                    'notes' => null,
+                ]);
+            }
+
+            // 7. Simpan Pembayaran & Alokasi (non-tempo)
+            $remainingToAllocate = $grandTotal;
+            foreach ($nonTempoPayments as $idx => $pInput) {
+                $pmId = (int) $pInput['payment_method_id'];
+                $tender = (float) ($pInput['tender_amount'] ?? 0.0);
+                if ($tender <= 0) {
+                    continue;
+                }
+
+                $paymentMethod = $this->resolveTenantPaymentMethod($tenantId, $pmId);
+                if (!$paymentMethod) {
+                    throw new RuntimeException("Metode pembayaran #{$pmId} tidak ditemukan untuk toko ini.");
+                }
+                $pmId = (int) $paymentMethod->id;
+
+                // Hitung net amount alokasi ke penjualan
+                $allocAmount = min($tender, $remainingToAllocate);
+                $remainingToAllocate -= $allocAmount;
+
+                $paymentChange = 0.0;
+                if ($paymentMethod->is_cash && $tender > $allocAmount) {
+                    $paymentChange = $tender - $allocAmount;
+                }
+
+                $payNumber = sprintf('PAY-%s-%03d-%04d', $dateStr, $sale->id, $idx + 1);
+
+                $payment = Payment::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'payment_number' => $payNumber,
+                    'payment_method_id' => $pmId,
+                    'payment_date' => Carbon::now(),
+                    'tender_amount' => $tender,
+                    'change_amount' => $paymentChange,
+                    'net_amount' => $allocAmount,
+                    'payment_type' => 'sale',
+                    'reference_number' => $pInput['reference_number'] ?? null,
+                    'status' => 'completed',
+                    'idempotency_key' => (string) Str::uuid(),
+                    'user_id' => $userId,
+                ]);
+
+                PaymentAllocation::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'payment_id' => $payment->id,
+                    'allocatable_type' => 'sale',
+                    'allocatable_id' => $sale->id,
+                    'amount' => $allocAmount,
+                ]);
+
+                // Update shift payment tracking jika dalam sesi shift
+                if ($shift) {
+                    $shiftPayment = CashierShiftPayment::withoutGlobalScopes()
+                        ->firstOrNew([
+                            'tenant_id' => $tenantId,
+                            'cashier_shift_id' => $shift->id,
+                            'payment_method_id' => $pmId,
+                        ]);
+
+                    $shiftPayment->expected_amount = (float) $shiftPayment->expected_amount + $allocAmount;
+                    $shiftPayment->transaction_count = (int) $shiftPayment->transaction_count + 1;
+                    $shiftPayment->save();
+
+                    // Jika metode cash, tambahkan ke total_sales_amount shift
+                    if ($paymentMethod->is_cash) {
+                        $shift->total_sales_amount = (float) $shift->total_sales_amount + $allocAmount;
+                        $shift->expected_cash = (float) $shift->expected_cash + $allocAmount;
+                        $shift->save();
+                    }
+                }
+            }
+
+            // 8. Proses Piutang Usaha (Accounts Receivable) jika ada pembayaran Tempo
+            $createdReceivable = null;
+            if ($hasTempoPayment && $unpaidAmount > 0 && $customerId) {
+                $creditProfile = CustomerCreditProfile::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('customer_id', $customerId)
+                    ->first();
+
+                $termDays = $creditProfile && (int) $creditProfile->payment_term_days > 0
+                    ? (int) $creditProfile->payment_term_days
+                    : (int) ($this->crmSettingsService->getSettings($tenantId)['defaultPaymentTerms'] ?? 14);
+
+                $dueDate = Carbon::now()->addDays($termDays)->toDateString();
+                $createdReceivable = $this->accountsReceivableService->createFromSale($sale, $dueDate);
+            }
+
+            // 9. Proses CRM Loyalty: Penukaran Poin & Perolehan Poin Baru
+            if ($customerId) {
+                // Potong saldo poin bila kasir melakukan redeem poin
+                if ($redeemPoints > 0) {
+                    $this->loyaltyService->redeemPoints($tenantId, $customerId, $redeemPoints, $sale->id);
+                }
+
+                // Tambahkan poin reward pembelanjaan baru
+                if ($grandTotal > 0) {
+                    $this->loyaltyService->earnPoints($tenantId, $customerId, $grandTotal, $sale->id);
+                }
+            }
+
+            // 9. Tulis Domain Event ke Transactional Outbox
+            $envelope = EventEnvelope::create(
+                eventType: 'pos.sale.posted',
+                aggregateType: 'Sale',
+                aggregateId: $sale->id,
+                tenantId: $tenantId,
+                branchId: $branchId,
+                data: [
+                    'sale_id' => $sale->id,
+                    'invoice_number' => $invoiceNumber,
+                    'branch_id' => $branchId,
+                    'warehouse_id' => $warehouseId,
+                    'customer_id' => $customerId,
+                    'cashier_shift_id' => $cashierShiftId,
+                    'user_id' => $userId,
+                    'grand_total' => $grandTotal,
+                    'payment_status' => $paymentStatus,
+                    'status' => 'completed',
+                    'redeemed_points' => $redeemPoints,
+                    'items_count' => count($calcResult['items']),
+                    'posted_at' => Carbon::now()->toIso8601String(),
+                ]
+            );
+            $this->outboxService->record($envelope);
+
+            $loadedSale = $sale->load(['items', 'customer.loyaltyAccount']);
+            if ($createdReceivable) {
+                $loadedSale->setAttribute('receivable', $createdReceivable);
+            }
+
+            return $loadedSale;
+        });
+    }
+
+    protected function resolveTenantPaymentMethod(int $tenantId, int $requestedId): ?PaymentMethod
+    {
+        $own = PaymentMethod::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $requestedId)
+            ->first();
+        if ($own) {
+            return $own;
+        }
+
+        $codeMap = [
+            1 => 'CASH',
+            2 => 'TRANSFER',
+            3 => 'QRIS',
+            4 => 'TEMPO',
+        ];
+        if (isset($codeMap[$requestedId])) {
+            $mapped = PaymentMethod::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('code', $codeMap[$requestedId])
+                ->first();
+            if ($mapped) {
+                return $mapped;
+            }
+        }
+
+        return PaymentMethod::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->orderBy('sort_order')
+            ->first();
+    }
+}

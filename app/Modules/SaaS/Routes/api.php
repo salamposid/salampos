@@ -1,0 +1,36 @@
+<?php
+
+use App\Modules\Platform\Http\Controllers\PlatformBillingController;
+use App\Modules\SaaS\Http\Controllers\StoreSettingsController;
+use App\Modules\SaaS\Http\Controllers\TenantAuditController;
+use App\Modules\SaaS\Http\Controllers\TenantSupportTicketController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/ping', function () {
+    return response()->json(['module' => 'SaaS', 'status' => 'active']);
+});
+
+Route::get('/store-logo/{tenantId}', [StoreSettingsController::class, 'showLogo']);
+Route::get('/qris-image', [PlatformBillingController::class, 'showQrisImage']);
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/entitlements', [StoreSettingsController::class, 'entitlements']);
+    Route::get('/audit-trail', [TenantAuditController::class, 'index']);
+    Route::get('/support-tickets', [TenantSupportTicketController::class, 'index']);
+    Route::post('/support-tickets', [TenantSupportTicketController::class, 'store']);
+    Route::get('/subscription-plans', [StoreSettingsController::class, 'subscriptionPlans']);
+    Route::post('/subscription-requests', [StoreSettingsController::class, 'requestSubscriptionChange']);
+    Route::get('/invoices', [PlatformBillingController::class, 'tenantInvoices']);
+    Route::post('/invoices', [PlatformBillingController::class, 'tenantCreateInvoice']);
+    Route::post('/invoices/{id}/upload-proof', [PlatformBillingController::class, 'tenantUploadProof']);
+    Route::get('/store-settings', [StoreSettingsController::class, 'index']);
+    Route::post('/store-settings/profile', [StoreSettingsController::class, 'updateProfile']);
+    Route::post('/store-settings/branches', [StoreSettingsController::class, 'storeBranch']);
+    Route::put('/store-settings/branches/{id}', [StoreSettingsController::class, 'updateBranch']);
+    Route::post('/store-settings/employees', [StoreSettingsController::class, 'storeEmployee']);
+    Route::put('/store-settings/employees/{id}', [StoreSettingsController::class, 'updateEmployee']);
+    Route::post('/store-settings/employees/{id}/reset-password', [StoreSettingsController::class, 'resetEmployeePassword']);
+    Route::put('/store-settings/shift', [StoreSettingsController::class, 'updateShiftSettings']);
+    Route::put('/store-settings/pos', [StoreSettingsController::class, 'updatePosSettings']);
+    Route::put('/store-settings/tax', [StoreSettingsController::class, 'updateTaxSettings']);
+});
