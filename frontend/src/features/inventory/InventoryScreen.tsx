@@ -2,7 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { inventoryService, StockCountRecord } from '../../services/api/inventoryService';
 import { catalogService } from '../../services/api/catalogService';
 import { usePosStore } from '../../stores/usePosStore';
-import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { useExperience } from '../../hooks/useExperience';
+import {
+  FormattedNumberInput,
+  OptionalFormattedNumberInput,
+} from '../../components/common/FormattedNumberInput';
+import { QuickAddStockModal } from './QuickAddStockModal';
 import {
   Boxes,
   ArrowDownUp,
@@ -12,6 +17,7 @@ import {
   CheckCircle2,
   Search,
   Package,
+  PackagePlus,
   Building2,
   X,
   Truck,
@@ -30,11 +36,14 @@ import {
 
 export const InventoryScreen: React.FC = () => {
   const { activeBranchId } = usePosStore();
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
+
   const [tab, setTab] = useState<'balances' | 'transfers' | 'alerts' | 'mutations' | 'stockCounts' | 'warehouses'>('balances');
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | 'all'>('all');
   const [balances, setBalances] = useState<any[]>([]);
-  const [catalogVariants, setCatalogVariants] = useState<Array<{ product_variant_id: number; product_name: string; sku: string }>>([]);
+  const [catalogVariants, setCatalogVariants] = useState<Array<{ product_variant_id: number; product_name: string; sku: string; stock_available?: number; unit_symbol?: string }>>([]);
   const [transfers, setTransfers] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any[]>([]);
   const [mutations, setMutations] = useState<any[]>([]);
@@ -52,6 +61,8 @@ export const InventoryScreen: React.FC = () => {
   };
 
   // Modal State
+  const [isQuickStockOpen, setIsQuickStockOpen] = useState(false);
+  const [quickStockVariantId, setQuickStockVariantId] = useState<number | null>(null);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
@@ -72,7 +83,7 @@ export const InventoryScreen: React.FC = () => {
   const [isSubmittingCount, setIsSubmittingCount] = useState(false);
 
   // Form Stock Count Baru
-  const [newCountWhId, setNewCountWhId] = useState<number>(1);
+  const [newCountWhId, setNewCountWhId] = useState<number>(0);
   const [newCountType, setNewCountType] = useState<'full' | 'partial' | 'cyclic'>('full');
   const [newCountNotes, setNewCountNotes] = useState('Sesi Opname Fisik Akhir Bulan');
   const [newCountBlind, setNewCountBlind] = useState(false);
@@ -87,17 +98,18 @@ export const InventoryScreen: React.FC = () => {
   const [countSheetNotes, setCountSheetNotes] = useState<Record<number, string>>({});
 
   // Form Adjust
-  const [adjustWarehouseId, setAdjustWarehouseId] = useState<number>(1);
-  const [selectedVariantId, setSelectedVariantId] = useState<number>(1);
+  const [adjustWarehouseId, setAdjustWarehouseId] = useState<number>(0);
+  const [selectedVariantId, setSelectedVariantId] = useState<number>(0);
   const [adjustedQty, setAdjustedQty] = useState<number>(10);
+  const [adjustUnitCost, setAdjustUnitCost] = useState<number | null>(null);
   const [adjustType, setAdjustType] = useState<'increase' | 'decrease' | 'set'>('increase');
-  const [reason, setReason] = useState('Koreksi Stok Opname Berkala');
+  const [reason, setReason] = useState('Koreksi Stok Fisik');
   const [adjustProductSearch, setAdjustProductSearch] = useState('');
   const [adjustWarehouseBalances, setAdjustWarehouseBalances] = useState<any[]>([]);
 
   // Form Transfer (Multi-Item & terhubung langsung ke stok Gudang Asal)
-  const [sourceWhId, setSourceWhId] = useState<number>(1);
-  const [destWhId, setDestWhId] = useState<number>(2);
+  const [sourceWhId, setSourceWhId] = useState<number>(0);
+  const [destWhId, setDestWhId] = useState<number>(0);
   const [transferNotes, setTransferNotes] = useState('Transfer pasokan rutin antar cabang');
   const [transferSourceBalances, setTransferSourceBalances] = useState<any[]>([]);
   const [isLoadingTransferSource, setIsLoadingTransferSource] = useState(false);
@@ -170,13 +182,15 @@ export const InventoryScreen: React.FC = () => {
       setStockCounts(Array.isArray(sc) ? sc : []);
 
       // 7. Produk Varian Katalog untuk dropdown Adjust & Transfer
-      const catItems = await catalogService.syncPosProducts(activeBranchId || 1).catch(() => []);
+      const catItems = await catalogService.syncPosProducts(activeBranchId > 0 ? activeBranchId : undefined).catch(() => []);
       if (Array.isArray(catItems)) {
         setCatalogVariants(
           catItems.map((p) => ({
             product_variant_id: p.product_variant_id,
             product_name: p.product_name,
             sku: p.sku,
+            stock_available: p.stock_available,
+            unit_symbol: p.unit_symbol,
           }))
         );
         if (catItems.length > 0) {
@@ -191,6 +205,12 @@ export const InventoryScreen: React.FC = () => {
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (isSimpleMode && (tab === 'transfers' || tab === 'stockCounts' || tab === 'warehouses')) {
+      setTab('balances');
+    }
+  }, [isSimpleMode, tab]);
 
   useEffect(() => {
     loadData();
@@ -402,16 +422,19 @@ export const InventoryScreen: React.FC = () => {
     e.preventDefault();
     try {
       await inventoryService.adjustStock({
-        warehouse_id: adjustWarehouseId,
+        warehouse_id: adjustWarehouseId > 0 ? adjustWarehouseId : undefined,
+        branch_id: activeBranchId > 0 ? activeBranchId : undefined,
         product_variant_id: selectedVariantId,
         adjusted_qty: adjustedQty,
         adjustment_type: adjustType,
+        unit_cost: adjustType !== 'decrease' && adjustUnitCost !== null && adjustUnitCost > 0 ? adjustUnitCost : undefined,
         reason,
       });
 
       showAppNotice('Penyesuaian stok fisik berhasil disimpan dan dicatat ke kartu stok.');
       setIsAdjustModalOpen(false);
       setAdjustProductSearch('');
+      setAdjustUnitCost(null);
       await loadData();
     } catch (err: any) {
       showAppNotice(
@@ -472,8 +495,12 @@ export const InventoryScreen: React.FC = () => {
     if (!reorderTargetItem) return;
 
     try {
+      const targetWhId =
+        reorderTargetItem.warehouse_id ||
+        warehouses.find((w) => w.is_default)?.id ||
+        warehouses[0]?.id;
       await inventoryService.setReorderPoint({
-        warehouse_id: reorderTargetItem.warehouse_id || 1,
+        warehouse_id: targetWhId,
         product_variant_id: reorderTargetItem.product_variant_id,
         min_stock_qty: minStockInput,
         reorder_point_qty: reorderPointInput,
@@ -642,10 +669,12 @@ export const InventoryScreen: React.FC = () => {
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center space-x-2">
               <Boxes className="w-6 h-6 text-[#0D9488]" />
-              <span>Inventori, Multi-Gudang & Auto-Reorder</span>
+              <span>{isSimpleMode ? 'Stok Barang' : 'Inventori, Multi-Gudang & Auto-Reorder'}</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Multi-Warehouse management, transfer stok antar gudang, kartu stok FIFO, dan peringatan batas reorder otomatis.
+              {isSimpleMode
+                ? 'Pantau sisa stok barang dan tambah stok langsung ketika kulakan.'
+                : 'Multi-Warehouse management, transfer stok antar gudang, kartu stok FIFO, dan peringatan batas reorder otomatis.'}
             </p>
           </div>
 
@@ -658,29 +687,52 @@ export const InventoryScreen: React.FC = () => {
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
             </button>
 
-            <button
-              onClick={() => setIsTransferModalOpen(true)}
-              className="px-3.5 py-2.5 bg-white border border-teal-600/30 hover:border-[#0D9488] text-[#0D9488] hover:bg-teal-50 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
-            >
-              <Truck className="w-4 h-4" />
-              <span>Transfer Gudang</span>
-            </button>
+            {!isSimpleMode && (
+              <>
+                <button
+                  onClick={() => setIsTransferModalOpen(true)}
+                  className="px-3.5 py-2.5 bg-white border border-teal-600/30 hover:border-[#0D9488] text-[#0D9488] hover:bg-teal-50 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
+                >
+                  <Truck className="w-4 h-4" />
+                  <span>Transfer Gudang</span>
+                </button>
+
+                <button
+                  onClick={() => setIsCreateCountModalOpen(true)}
+                  className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
+                >
+                  <ClipboardList className="w-4 h-4 text-teal-600" />
+                  <span>+ Buka Sesi Opname</span>
+                </button>
+              </>
+            )}
 
             <button
-              onClick={() => setIsCreateCountModalOpen(true)}
-              className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
-            >
-              <ClipboardList className="w-4 h-4 text-teal-600" />
-              <span>+ Buka Sesi Opname</span>
-            </button>
-
-            <button
+              type="button"
               onClick={() => setIsAdjustModalOpen(true)}
-              className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 flex items-center space-x-1.5 transition-all"
+              className={`px-3.5 py-2.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer ${
+                isSimpleMode
+                  ? 'bg-white border border-slate-200 hover:border-teal-400 text-slate-700 shadow-xs'
+                  : 'bg-[#0D9488] hover:bg-[#0F766E] text-white shadow-md shadow-teal-900/20 px-4'
+              }`}
             >
               <ArrowDownUp className="w-4 h-4" />
-              <span>Koreksi Cepat</span>
+              <span>{isSimpleMode ? 'Koreksi Stok' : 'Koreksi Cepat'}</span>
             </button>
+
+            {isSimpleMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickStockVariantId(catalogVariants[0]?.product_variant_id ?? null);
+                  setIsQuickStockOpen(true);
+                }}
+                className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 flex items-center space-x-1.5 transition-all cursor-pointer"
+              >
+                <PackagePlus className="w-4 h-4" />
+                <span>Tambah Stok</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -710,25 +762,31 @@ export const InventoryScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 4 KPI Summary Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-xs flex items-center space-x-3.5">
-            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center font-bold">
-              <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
+        {/* KPI Summary Cards */}
+        <div className={`grid grid-cols-2 ${isSimpleMode ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3 sm:gap-4`}>
+          {!isSimpleMode && (
+            <div className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-xs flex items-center space-x-3.5">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center font-bold">
+                <Building2 className="w-5 h-5 sm:w-6 sm:h-6" />
+              </div>
+              <div>
+                <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">Gudang Aktif</span>
+                <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">{warehouses.length} Lokasi</span>
+              </div>
             </div>
-            <div>
-              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">Gudang Aktif</span>
-              <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">{warehouses.length} Lokasi</span>
-            </div>
-          </div>
+          )}
 
           <div className="bg-white p-4 sm:p-5 rounded-2xl sm:rounded-3xl border border-slate-200 shadow-xs flex items-center space-x-3.5">
             <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-blue-500/10 text-blue-600 flex items-center justify-center font-bold">
               <Package className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div>
-              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">Total Jenis SKU</span>
-              <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">{balances.length} Produk</span>
+              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">
+                {isSimpleMode ? 'Jumlah Barang' : 'Total Jenis SKU'}
+              </span>
+              <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">
+                {balances.length.toLocaleString('id-ID')} {isSimpleMode ? 'Barang' : 'Produk'}
+              </span>
             </div>
           </div>
 
@@ -737,7 +795,9 @@ export const InventoryScreen: React.FC = () => {
               <Boxes className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div>
-              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">Total Fisik Stok</span>
+              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">
+                {isSimpleMode ? 'Total Stok Tersedia' : 'Total Fisik Stok'}
+              </span>
               <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">{totalOnHand.toLocaleString('id-ID')} Unit</span>
             </div>
           </div>
@@ -747,15 +807,18 @@ export const InventoryScreen: React.FC = () => {
               <AlertTriangle className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div>
-              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">Perlu Reorder</span>
-              <span className="text-lg sm:text-xl font-black text-rose-700 mt-0.5 block tabular-nums">{criticalCount} SKU</span>
+              <span className="text-[10px] sm:text-[11px] font-black text-slate-400 uppercase tracking-wider block">
+                {isSimpleMode ? 'Stok Menipis' : 'Perlu Reorder'}
+              </span>
+              <span className="text-lg sm:text-xl font-black text-rose-700 mt-0.5 block tabular-nums">
+                {criticalCount.toLocaleString('id-ID')} {isSimpleMode ? 'Barang' : 'SKU'}
+              </span>
             </div>
           </div>
         </div>
 
-        {/* Filter Toolbar & Tabs Switcher (2 Baris Terstruktur) */}
+        {/* Filter Toolbar & Tabs Switcher */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
-          {/* Baris 1: 5 Tab Navigasi */}
           <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200/80">
             <button
               type="button"
@@ -767,20 +830,22 @@ export const InventoryScreen: React.FC = () => {
               }`}
             >
               <Boxes className="w-3.5 h-3.5 text-teal-600" />
-              <span>Saldo per Gudang</span>
+              <span>{isSimpleMode ? 'Daftar Stok' : 'Saldo per Gudang'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setTab('transfers')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
-                tab === 'transfers'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ArrowRightLeft className="w-3.5 h-3.5 text-teal-600" />
-              <span>Transfer Gudang</span>
-            </button>
+            {!isSimpleMode && (
+              <button
+                type="button"
+                onClick={() => setTab('transfers')}
+                className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
+                  tab === 'transfers'
+                    ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5 text-teal-600" />
+                <span>Transfer Gudang</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTab('alerts')}
@@ -791,7 +856,7 @@ export const InventoryScreen: React.FC = () => {
               }`}
             >
               <BellRing className="w-3.5 h-3.5 text-amber-600" />
-              <span>Auto-Reorder</span>
+              <span>{isSimpleMode ? 'Stok Hampir Habis' : 'Auto-Reorder'}</span>
               {criticalCount > 0 && (
                 <span className="ml-1 px-1.5 py-0.5 bg-rose-500 text-white text-[10px] font-bold rounded-full tabular-nums">
                   {criticalCount}
@@ -808,37 +873,41 @@ export const InventoryScreen: React.FC = () => {
               }`}
             >
               <Package className="w-3.5 h-3.5 text-slate-500" />
-              <span>Buku Besar Mutasi</span>
+              <span>{isSimpleMode ? 'Riwayat Stok' : 'Buku Besar Mutasi'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setTab('stockCounts')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
-                tab === 'stockCounts'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ClipboardList className="w-3.5 h-3.5 text-teal-600" />
-              <span>Stok Opname</span>
-              {stockCounts.filter((sc) => sc.status === 'in_progress').length > 0 && (
-                <span className="ml-1 px-1.5 py-0.5 bg-teal-600 text-white text-[10px] font-bold rounded-full tabular-nums">
-                  {stockCounts.filter((sc) => sc.status === 'in_progress').length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab('warehouses')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
-                tab === 'warehouses'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5 text-teal-600" />
-              <span>Master Gudang</span>
-            </button>
+            {!isSimpleMode && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTab('stockCounts')}
+                  className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
+                    tab === 'stockCounts'
+                      ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Stok Opname</span>
+                  {stockCounts.filter((sc) => sc.status === 'in_progress').length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.5 bg-teal-600 text-white text-[10px] font-bold rounded-full tabular-nums">
+                      {stockCounts.filter((sc) => sc.status === 'in_progress').length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('warehouses')}
+                  className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
+                    tab === 'warehouses'
+                      ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Master Gudang</span>
+                </button>
+              </>
+            )}
           </div>
 
           {/* Baris 2: Filter Gudang, Pencarian & Info Ringkas */}
@@ -974,13 +1043,29 @@ export const InventoryScreen: React.FC = () => {
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-center">
-                        <button
-                          onClick={() => openReorderModal(b)}
-                          className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-teal-700 transition-colors"
-                          title="Atur Batas Reorder Point"
-                        >
-                          <Sliders className="w-4 h-4" />
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuickStockVariantId(b.product_variant_id);
+                              setIsQuickStockOpen(true);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-[#0D9488] text-[#0F766E] hover:text-white border border-teal-200 text-[11px] font-extrabold transition-colors cursor-pointer"
+                            title="Tambah Stok Langsung"
+                          >
+                            + Stok
+                          </button>
+                          {!isSimpleMode && (
+                            <button
+                              type="button"
+                              onClick={() => openReorderModal(b)}
+                              className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-500 hover:text-teal-700 transition-colors cursor-pointer"
+                              title="Atur Batas Reorder Point"
+                            >
+                              <Sliders className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -2009,6 +2094,21 @@ export const InventoryScreen: React.FC = () => {
                 );
               })()}
 
+              {adjustType !== 'decrease' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Harga Modal per Unit (Opsional)
+                  </label>
+                  <OptionalFormattedNumberInput
+                    min={0}
+                    value={adjustUnitCost}
+                    onChange={(val) => setAdjustUnitCost(val)}
+                    placeholder="Kosongkan agar harga pokok tidak berubah"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:ring-2 focus:ring-[#0D9488] focus:outline-none"
+                  />
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Alasan Penyesuaian</label>
                 <input
@@ -2696,6 +2796,19 @@ export const InventoryScreen: React.FC = () => {
           </div>
         </div>
       )}
+      {/* Modal Tambah Stok Langsung */}
+      <QuickAddStockModal
+        isOpen={isQuickStockOpen}
+        onClose={() => setIsQuickStockOpen(false)}
+        products={catalogVariants}
+        initialVariantId={quickStockVariantId}
+        warehouseId={selectedWarehouseId !== 'all' ? selectedWarehouseId : adjustWarehouseId > 0 ? adjustWarehouseId : undefined}
+        branchId={activeBranchId > 0 ? activeBranchId : undefined}
+        onSuccess={async (msg) => {
+          showAppNotice(msg);
+          await loadData();
+        }}
+      />
     </div>
   );
 };

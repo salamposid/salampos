@@ -24,7 +24,7 @@ class InventoryService
         int $warehouseId,
         int $productVariantId,
         float $quantity,
-        float $unitCost = 0.0,
+        ?float $unitCost = null,
         string $transactionType = 'purchase_receipt',
         ?string $referenceType = null,
         ?int $referenceId = null,
@@ -109,12 +109,15 @@ class InventoryService
                 'notes' => $notes,
             ]);
 
+            $costKnown = (bool) ($macResult['cost_known'] ?? true);
+
             return [
                 'transaction_id' => $transaction->id,
                 'transaction_number' => $trxNumber,
                 'on_hand_qty' => $newOnHand,
                 'available_qty' => $balance->available_qty,
-                'unit_cost' => $macResult['new_cost'],
+                'unit_cost' => $costKnown ? $macResult['new_cost'] : null,
+                'cost_known' => $costKnown,
                 'total_value' => $macResult['new_total_value'],
             ];
         });

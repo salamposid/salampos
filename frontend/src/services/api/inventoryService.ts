@@ -88,11 +88,17 @@ export const inventoryService = {
   },
 
   async adjustStock(payload: {
-    warehouse_id: number;
+    warehouse_id?: number;
+    branch_id?: number;
     product_variant_id: number;
-    adjusted_qty: number;
-    adjustment_type: 'increase' | 'decrease' | 'set';
-    reason: string;
+    direction?: 'in' | 'out';
+    quantity?: number;
+    adjusted_qty?: number;
+    adjustment_type?: 'increase' | 'decrease' | 'set';
+    unit_cost?: number | null;
+    notes?: string;
+    reason?: string;
+    transaction_type?: 'adjustment' | 'direct_restock';
   }): Promise<any> {
     const res: any = await apiClient.post('/inventory/adjust', payload);
     return res.data;

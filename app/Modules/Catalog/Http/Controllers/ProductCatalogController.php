@@ -3,24 +3,32 @@
 namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Models\User;
 use App\Modules\Catalog\Application\Services\BarcodeLookupService;
 use App\Modules\Catalog\Application\Services\PricingEngineService;
 use App\Modules\Catalog\Domain\Models\Product;
 use App\Modules\Catalog\Domain\Models\ProductBarcode;
 use App\Modules\Catalog\Domain\Models\ProductVariant;
+use App\Modules\Inventory\Application\Services\InventoryService;
+use App\Modules\Inventory\Application\Services\MovingAverageCostService;
+use App\Modules\Inventory\Domain\Models\InventoryBalance;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class ProductCatalogController
 {
     public function __construct(
         protected BarcodeLookupService $barcodeLookup,
-        protected PricingEngineService $pricingEngine
+        protected PricingEngineService $pricingEngine,
+        protected InventoryService $inventoryService,
+        protected MovingAverageCostService $macService
     ) {}
 
     /**
@@ -108,21 +116,29 @@ class ProductCatalogController
 
         // Mode POS kasir: format ter-denormalisasi dengan stok dan harga real-time per cabang
         if ($request->query('mode') === 'pos' || $request->boolean('pos')) {
-            $branchId = (int) ($request->query('branch_id') ?? $request->header('X-Branch-ID') ?? 1);
-            $warehouseId = DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('is_default', true)
-                ->value('id') ?? DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->orderByDesc('is_default')
-                ->value('id') ?? 0;
+            $requestedBranch = $request->query('branch_id') ?? $request->header('X-Branch-ID');
+            $requestedBranchId = ($requestedBranch !== null && $requestedBranch !== '' && ctype_digit((string) $requestedBranch))
+                ? (int) $requestedBranch
+                : null;
 
-            $branchPriceListId = DB::table('price_list_assignments')
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->orderByDesc('priority')
-                ->value('price_list_id');
+            [$branch, $warehouse] = $this->resolveTenantBranchAndWarehouse(
+                request: $request,
+                tenantId: $tenantId,
+                branchIdInput: $requestedBranchId,
+                warehouseIdInput: null,
+                requireWarehouse: false,
+                strictExplicitScope: false
+            );
+            $branchId = (int) ($branch?->id ?? 0);
+            $warehouseId = (int) ($warehouse?->id ?? 0);
+
+            $branchPriceListId = $branchId > 0
+                ? DB::table('price_list_assignments')
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->orderByDesc('priority')
+                    ->value('price_list_id')
+                : null;
 
             $assignedBranchPriceListIds = DB::table('price_list_assignments')
                 ->where('tenant_id', $tenantId)
@@ -148,6 +164,10 @@ class ProductCatalogController
                 ->leftJoin('inventory_balances as ib', function ($join) use ($warehouseId) {
                     $join->on('ib.product_variant_id', '=', 'pv.id')
                         ->where('ib.warehouse_id', '=', $warehouseId);
+                })
+                ->leftJoin('inventory_cost_balances as icb', function ($join) use ($warehouseId) {
+                    $join->on('icb.product_variant_id', '=', 'pv.id')
+                        ->where('icb.warehouse_id', '=', $warehouseId);
                 })
                 ->leftJoin('price_list_items as pli_base', function ($join) use ($basePriceListId) {
                     $join->on('pli_base.product_variant_id', '=', 'pv.id')
@@ -192,6 +212,7 @@ class ProductCatalogController
                 DB::raw('COALESCE(pb.barcode, pv.sku) as barcode'),
                 DB::raw($priceExpr),
                 DB::raw('CAST(COALESCE(pli_base.unit_price, 0) AS UNSIGNED) as base_price'),
+                DB::raw('CASE WHEN icb.last_calculated_at IS NOT NULL OR icb.moving_average_cost > 0 THEN ROUND(icb.moving_average_cost, 2) ELSE NULL END as cost_price'),
                 DB::raw($hasBranchExpr),
                 DB::raw('CAST(COALESCE(ib.available_qty, 0) AS SIGNED) as stock_available'),
                 DB::raw("COALESCE(pc.name, 'Umum') as category"),
@@ -223,7 +244,63 @@ class ProductCatalogController
     }
 
     /**
-     * Tambah Master Produk + Varian Default + Barcode
+     * Pilihan kategori, satuan, cabang, dan gudang aktif milik tenant untuk formulir produk.
+     * GET /api/v2/catalog/form-options
+     */
+    public function formOptions(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user instanceof User && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+
+        $this->ensureTenantDefaultCategory($tenantId);
+        $this->ensureTenantDefaultUnit($tenantId);
+
+        $categories = DB::table('product_categories')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get(['id', 'name', 'slug']);
+
+        $units = DB::table('units')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->get(['id', 'unit_symbol', 'unit_name', 'unit_category']);
+
+        $branches = DB::table('branches')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->orderByDesc('is_main_branch')
+            ->orderBy('id')
+            ->get(['id', 'branch_code', 'name', 'is_main_branch'])
+            ->filter(fn ($b) => !$user instanceof User || $user->canAccessBranch((int) $b->id, $tenantId))
+            ->values();
+
+        $warehouses = DB::table('warehouses')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get(['id', 'branch_id', 'warehouse_code', 'name', 'is_default'])
+            ->filter(fn ($w) => empty($w->branch_id) || !$user instanceof User || $user->canAccessBranch((int) $w->branch_id, $tenantId))
+            ->values();
+
+        return ApiResponse::success([
+            'categories' => $categories,
+            'units' => $units,
+            'branches' => $branches,
+            'warehouses' => $warehouses,
+        ], 'Opsi formulir katalog berhasil dimuat.');
+    }
+
+    /**
+     * Tambah Master Produk + Varian Default + Barcode (+ Harga Modal & Stok Awal opsional secara atomik)
      * POST /api/v2/catalog/products
      */
     public function store(Request $request): JsonResponse
@@ -231,116 +308,150 @@ class ProductCatalogController
         $validated = $request->validate([
             'product_name' => ['required', 'string', 'max:200'],
             'product_code' => ['nullable', 'string', 'max:50'],
-            'product_category_id' => ['required', 'integer'],
+            'product_category_id' => ['nullable', 'integer'],
             'brand_id' => ['nullable', 'integer'],
-            'product_type' => ['required', 'in:goods,service,raw_material,package'],
-            'base_unit_id' => ['required', 'integer'],
+            'product_type' => ['nullable', 'in:goods,service,raw_material,package'],
+            'base_unit_id' => ['nullable', 'integer'],
             'sku' => ['nullable', 'string', 'max:100'],
             'barcode' => ['nullable', 'string', 'max:100'],
             'selling_price' => ['required', 'numeric', 'min:0'],
+            'cost_price' => ['nullable', 'numeric', 'min:0'],
+            'initial_stock' => ['nullable', 'numeric', 'min:0'],
+            'min_stock_qty' => ['nullable', 'numeric', 'min:0'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'branch_id' => ['nullable', 'integer'],
+            'warehouse_id' => ['nullable', 'integer'],
             'image' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
         ]);
 
-        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
         if ($tenantId <= 0) {
             abort(400, 'Tenant tidak teridentifikasi.');
         }
-        $user = $request->user();
-
-        $productCode = $validated['product_code'] ?? ('PRD-' . strtoupper(Str::random(6)));
-        $sku = $validated['sku'] ?? ('SKU-' . strtoupper(Str::random(8)));
-
-        // Pastikan category_id & unit_id milik tenant aktif (bukan fallback ID toko lain)
-        $categoryId = (int) $validated['product_category_id'];
-        $catExists = DB::table('product_categories')
-            ->where('tenant_id', $tenantId)
-            ->where('id', $categoryId)
-            ->exists();
-        if (!$catExists) {
-            $firstCat = DB::table('product_categories')->where('tenant_id', $tenantId)->orderBy('id')->value('id');
-            if ($firstCat) {
-                $categoryId = (int) $firstCat;
-            } else {
-                $categoryId = DB::table('product_categories')->insertGetId([
-                    'tenant_id' => $tenantId,
-                    'slug' => 'umum',
-                    'name' => 'Umum',
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
+        if ($user instanceof User && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
         }
 
-        $unitId = (int) $validated['base_unit_id'];
-        $unitExists = DB::table('units')
-            ->where('tenant_id', $tenantId)
-            ->where('id', $unitId)
-            ->exists();
-        if (!$unitExists) {
-            $firstUnit = DB::table('units')->where('tenant_id', $tenantId)->orderBy('id')->value('id');
-            if ($firstUnit) {
-                $unitId = (int) $firstUnit;
-            } else {
-                $unitId = DB::table('units')->insertGetId([
-                    'tenant_id' => $tenantId,
-                    'unit_symbol' => 'PCS',
-                    'unit_name' => 'Pieces',
-                    'unit_category' => 'quantity',
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-            }
-        }
+        $initialStock = isset($validated['initial_stock']) && $validated['initial_stock'] !== ''
+            ? (float) $validated['initial_stock']
+            : 0.0;
 
-        DB::beginTransaction();
+        $branchIdInput = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+        $warehouseIdInput = !empty($validated['warehouse_id']) ? (int) $validated['warehouse_id'] : null;
+
+        [$branch, $warehouse] = $this->resolveTenantBranchAndWarehouse(
+            request: $request,
+            tenantId: $tenantId,
+            branchIdInput: $branchIdInput,
+            warehouseIdInput: $warehouseIdInput,
+            requireWarehouse: $initialStock > 0,
+            strictExplicitScope: true
+        );
+
+        $productCode = !empty($validated['product_code']) ? trim((string) $validated['product_code']) : ('PRD-' . strtoupper(Str::random(6)));
+        $sku = !empty($validated['sku']) ? trim((string) $validated['sku']) : ('SKU-' . strtoupper(Str::random(8)));
+        $productType = !empty($validated['product_type']) ? (string) $validated['product_type'] : 'goods';
+
+        $rawCost = $request->input('cost_price');
+        $costPrice = ($rawCost !== null && $rawCost !== '' && (float) $rawCost > 0)
+            ? (float) $rawCost
+            : null;
+        $minStockQty = (isset($validated['min_stock_qty']) && $validated['min_stock_qty'] !== '' && $validated['min_stock_qty'] !== null)
+            ? (float) $validated['min_stock_qty']
+            : null;
+
+        // Pastikan category_id & unit_id valid milik tenant aktif (atau fallback ke default tenant)
+        $requestedCatId = !empty($validated['product_category_id']) ? (int) $validated['product_category_id'] : 0;
+        $catExists = $requestedCatId > 0 && DB::table('product_categories')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $requestedCatId)
+            ->exists();
+        $categoryId = $catExists ? $requestedCatId : $this->ensureTenantDefaultCategory($tenantId);
+
+        $requestedUnitId = !empty($validated['base_unit_id']) ? (int) $validated['base_unit_id'] : 0;
+        $unitExists = $requestedUnitId > 0 && DB::table('units')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $requestedUnitId)
+            ->exists();
+        $unitId = $unitExists ? $requestedUnitId : $this->ensureTenantDefaultUnit($tenantId);
+
+        $storedImagePath = null;
         try {
-            $product = Product::withoutGlobalScopes()->create([
-                'tenant_id' => $tenantId,
-                'product_category_id' => $categoryId,
-                'brand_id' => $validated['brand_id'] ?? null,
-                'product_code' => $productCode,
-                'product_name' => $validated['product_name'],
-                'slug' => Str::slug($validated['product_name']) . '-' . strtolower(Str::random(4)),
-                'product_type' => $validated['product_type'],
-                'has_variants' => false,
-                'is_active' => true,
-                'created_by' => $user?->id,
-            ]);
-
-            $variant = ProductVariant::withoutGlobalScopes()->create([
-                'tenant_id' => $tenantId,
-                'product_id' => $product->id,
-                'variant_name' => 'Default',
-                'sku' => $sku,
-                'base_unit_id' => $unitId,
-                'cost_method' => 'moving_average',
-                'is_default' => true,
-                'is_active' => true,
-            ]);
-
-            if (!empty($validated['barcode'])) {
-                ProductBarcode::withoutGlobalScopes()->create([
+            $result = DB::transaction(function () use (
+                $request,
+                $validated,
+                $tenantId,
+                $user,
+                $categoryId,
+                $unitId,
+                $productCode,
+                $productType,
+                $sku,
+                $initialStock,
+                $costPrice,
+                $minStockQty,
+                $warehouse,
+                &$storedImagePath
+            ) {
+                $product = Product::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
-                    'product_variant_id' => $variant->id,
-                    'unit_id' => $unitId,
-                    'barcode' => $validated['barcode'],
-                    'barcode_type' => 'EAN13',
-                    'is_primary' => true,
+                    'product_category_id' => $categoryId,
+                    'brand_id' => $validated['brand_id'] ?? null,
+                    'product_code' => $productCode,
+                    'product_name' => trim((string) $validated['product_name']),
+                    'slug' => Str::slug((string) $validated['product_name']) . '-' . strtolower(Str::random(4)),
+                    'product_type' => $productType,
+                    'description' => !empty($validated['description']) ? trim((string) $validated['description']) : null,
+                    'has_variants' => false,
+                    'is_active' => true,
+                    'created_by' => $user?->id,
                 ]);
-            }
 
-            // Daftarkan harga jual ke default price list jika ada
-            $priceList = DB::table('price_lists')
-                ->where('tenant_id', $tenantId)
-                ->where('is_active', true)
-                ->first();
+                $variant = ProductVariant::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'product_id' => $product->id,
+                    'variant_name' => 'Default',
+                    'sku' => $sku,
+                    'base_unit_id' => $unitId,
+                    'cost_method' => 'moving_average',
+                    'is_default' => true,
+                    'is_active' => true,
+                ]);
 
-            if ($priceList) {
+                if (!empty($validated['barcode'])) {
+                    ProductBarcode::withoutGlobalScopes()->create([
+                        'tenant_id' => $tenantId,
+                        'product_variant_id' => $variant->id,
+                        'unit_id' => $unitId,
+                        'barcode' => trim((string) $validated['barcode']),
+                        'barcode_type' => 'EAN13',
+                        'is_primary' => true,
+                    ]);
+                }
+
+                // Daftarkan harga jual ke default price list tenant (buat jika belum ada)
+                $priceListId = DB::table('price_lists')
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->orderBy('id')
+                    ->value('id');
+
+                if (!$priceListId) {
+                    $priceListId = DB::table('price_lists')->insertGetId([
+                        'tenant_id' => $tenantId,
+                        'code' => 'PL-RETAIL',
+                        'name' => 'Harga Retail Toko',
+                        'currency' => 'IDR',
+                        'is_active' => true,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+
                 DB::table('price_list_items')->insert([
                     'tenant_id' => $tenantId,
-                    'price_list_id' => $priceList->id,
+                    'price_list_id' => $priceListId,
                     'product_variant_id' => $variant->id,
                     'unit_id' => $unitId,
                     'min_quantity' => 1,
@@ -348,52 +459,113 @@ class ProductCatalogController
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
-            }
 
-            if ($request->hasFile('image')) {
-                $path = $request->file('image')->store("tenants/{$tenantId}/products", 'public');
-                DB::table('product_media')->insert([
-                    'tenant_id' => $tenantId,
-                    'product_id' => $product->id,
-                    'product_variant_id' => $variant->id,
-                    'file_path' => $path,
-                    'media_type' => 'image',
-                    'is_primary' => true,
-                    'sort_order' => 0,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ]);
-                $product->update([
-                    'image_url' => "/api/v2/catalog/products/{$product->id}/image?v=" . time(),
-                ]);
-            }
+                if ($request->hasFile('image')) {
+                    $storedImagePath = $request->file('image')->store("tenants/{$tenantId}/products", 'public');
+                    DB::table('product_media')->insert([
+                        'tenant_id' => $tenantId,
+                        'product_id' => $product->id,
+                        'product_variant_id' => $variant->id,
+                        'file_path' => $storedImagePath,
+                        'media_type' => 'image',
+                        'is_primary' => true,
+                        'sort_order' => 0,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                    $product->update([
+                        'image_url' => "/api/v2/catalog/products/{$product->id}/image?v=" . time(),
+                    ]);
+                }
 
-            DB::commit();
+                $stockMovement = null;
+                if ($initialStock > 0 && $warehouse) {
+                    $stockMovement = $this->inventoryService->recordStockIn(
+                        tenantId: $tenantId,
+                        warehouseId: (int) $warehouse->id,
+                        productVariantId: (int) $variant->id,
+                        quantity: $initialStock,
+                        unitCost: $costPrice,
+                        transactionType: 'opening_stock',
+                        referenceType: 'products',
+                        referenceId: (int) $product->id,
+                        userId: $user?->id,
+                        notes: 'Stok awal pendaftaran barang'
+                    );
+                } elseif ($costPrice !== null && $warehouse) {
+                    $this->macService->seedInitialUnitCost(
+                        tenantId: $tenantId,
+                        warehouseId: (int) $warehouse->id,
+                        productVariantId: (int) $variant->id,
+                        initialUnitCost: $costPrice
+                    );
+                }
+
+                if ($minStockQty !== null && $warehouse) {
+                    $balance = InventoryBalance::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('warehouse_id', (int) $warehouse->id)
+                        ->where('product_variant_id', (int) $variant->id)
+                        ->first();
+
+                    if ($balance) {
+                        $balance->update([
+                            'min_stock_qty' => $minStockQty,
+                            'reorder_point_qty' => $minStockQty,
+                        ]);
+                    } else {
+                        InventoryBalance::withoutGlobalScopes()->create([
+                            'tenant_id' => $tenantId,
+                            'warehouse_id' => (int) $warehouse->id,
+                            'product_variant_id' => (int) $variant->id,
+                            'on_hand_qty' => 0,
+                            'reserved_qty' => 0,
+                            'available_qty' => 0,
+                            'min_stock_qty' => $minStockQty,
+                            'reorder_point_qty' => $minStockQty,
+                        ]);
+                    }
+                }
+
+                return [
+                    'product' => $product,
+                    'variant' => $variant,
+                    'selling_price' => (float) $validated['selling_price'],
+                    'cost_price' => $costPrice,
+                    'initial_stock' => $initialStock,
+                    'stock_movement' => $stockMovement,
+                ];
+            });
 
             TenantAuditLogger::logInternal(
                 $request,
                 $tenantId,
                 'catalog',
                 'PRODUCT_CREATED',
-                "Menambahkan produk baru \"{$product->product_name}\" (SKU: {$variant->sku}, Harga Jual Rp " . number_format((float) $validated['selling_price'], 0, ',', '.') . ").",
+                "Menambahkan produk baru \"{$result['product']->product_name}\" (SKU: {$result['variant']->sku}, Harga Jual Rp " . number_format((float) $validated['selling_price'], 0, ',', '.') . ($initialStock > 0 ? ", Stok Awal {$initialStock}" : '') . ").",
                 'normal',
                 'Product',
-                (int) $product->id,
+                (int) $result['product']->id,
                 [],
                 [
-                    'product_name' => $product->product_name,
-                    'sku' => $variant->sku,
+                    'product_name' => $result['product']->product_name,
+                    'sku' => $result['variant']->sku,
                     'selling_price' => (float) $validated['selling_price'],
+                    'cost_price' => $costPrice,
+                    'initial_stock' => $initialStock,
                 ]
             );
 
-            return ApiResponse::success([
-                'product' => $product,
-                'variant' => $variant,
-                'selling_price' => $validated['selling_price'],
-            ], 'Master produk berhasil disimpan.', Response::HTTP_CREATED);
+            return ApiResponse::success($result, 'Master produk berhasil disimpan.', Response::HTTP_CREATED);
+        } catch (HttpExceptionInterface|ValidationException $e) {
+            if ($storedImagePath && Storage::disk('public')->exists($storedImagePath)) {
+                Storage::disk('public')->delete($storedImagePath);
+            }
+            throw $e;
         } catch (\Throwable $e) {
-            DB::rollBack();
+            if ($storedImagePath && Storage::disk('public')->exists($storedImagePath)) {
+                Storage::disk('public')->delete($storedImagePath);
+            }
             return ApiResponse::error(
                 title: 'Gagal Menyimpan Produk',
                 message: $e->getMessage(),
@@ -633,5 +805,173 @@ class ProductCatalogController
             'product_variant_id' => $variantId,
             'branch_price' => (float) $branchPrice,
         ], 'Harga khusus cabang berhasil disimpan.');
+    }
+
+    private function ensureTenantDefaultCategory(int $tenantId): int
+    {
+        $firstCat = DB::table('product_categories')
+            ->where('tenant_id', $tenantId)
+            ->orderBy('id')
+            ->value('id');
+
+        if ($firstCat) {
+            return (int) $firstCat;
+        }
+
+        return (int) DB::table('product_categories')->insertGetId([
+            'tenant_id' => $tenantId,
+            'slug' => 'umum',
+            'name' => 'Umum',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function ensureTenantDefaultUnit(int $tenantId): int
+    {
+        $firstUnit = DB::table('units')
+            ->where('tenant_id', $tenantId)
+            ->orderBy('id')
+            ->value('id');
+
+        if ($firstUnit) {
+            return (int) $firstUnit;
+        }
+
+        return (int) DB::table('units')->insertGetId([
+            'tenant_id' => $tenantId,
+            'unit_symbol' => 'PCS',
+            'unit_name' => 'Pieces',
+            'unit_category' => 'quantity',
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function resolveTenantBranchAndWarehouse(
+        Request $request,
+        int $tenantId,
+        ?int $branchIdInput = null,
+        ?int $warehouseIdInput = null,
+        bool $requireWarehouse = false,
+        bool $strictExplicitScope = true
+    ): array {
+        $user = $request->user();
+        $branch = null;
+        $warehouse = null;
+
+        if ($warehouseIdInput !== null && $warehouseIdInput > 0) {
+            $warehouse = DB::table('warehouses')
+                ->where('id', $warehouseIdInput)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first();
+
+            if (!$warehouse) {
+                abort(403, 'Gudang tidak ditemukan atau bukan milik toko aktif.');
+            }
+
+            if ($warehouse->branch_id !== null) {
+                $branch = DB::table('branches')
+                    ->where('id', (int) $warehouse->branch_id)
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->first();
+
+                if (!$branch) {
+                    abort(403, 'Relasi cabang gudang tidak valid.');
+                }
+
+                if ($user instanceof User && !$user->canAccessBranch((int) $branch->id, $tenantId)) {
+                    abort(403, 'Anda tidak memiliki hak akses pada cabang gudang ini.');
+                }
+            }
+
+            return [$branch, $warehouse];
+        }
+
+        $headerBranch = $request->header('X-Branch-ID');
+        $effectiveBranchId = $branchIdInput ?? (($headerBranch && ctype_digit((string) $headerBranch)) ? (int) $headerBranch : null);
+
+        if ($effectiveBranchId !== null && $effectiveBranchId > 0) {
+            $candidateBranch = DB::table('branches')
+                ->where('id', $effectiveBranchId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first();
+
+            if ($candidateBranch) {
+                if ($strictExplicitScope && $user instanceof User && !$user->canAccessBranch((int) $candidateBranch->id, $tenantId)) {
+                    abort(403, 'Anda tidak memiliki hak akses pada cabang ini.');
+                }
+                $branch = $candidateBranch;
+            } elseif ($strictExplicitScope) {
+                abort(403, 'Cabang tidak ditemukan atau bukan milik toko aktif.');
+            }
+        }
+
+        if (!$branch) {
+            $userBranchId = $user instanceof User ? $user->resolveActiveBranchId() : null;
+            if ($userBranchId) {
+                $cand = DB::table('branches')
+                    ->where('id', $userBranchId)
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->first();
+                if ($cand && (!$user instanceof User || $user->canAccessBranch((int) $cand->id, $tenantId))) {
+                    $branch = $cand;
+                }
+            }
+        }
+
+        if (!$branch) {
+            $branches = DB::table('branches')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->orderByDesc('is_main_branch')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($branches as $cand) {
+                if (!$user instanceof User || $user->canAccessBranch((int) $cand->id, $tenantId)) {
+                    $branch = $cand;
+                    break;
+                }
+            }
+        }
+
+        if ($branch) {
+            $warehouse = DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', (int) $branch->id)
+                ->where('status', 'active')
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->first();
+        }
+
+        if (!$warehouse) {
+            $candidates = DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($candidates as $cand) {
+                if (empty($cand->branch_id) || !$user instanceof User || $user->canAccessBranch((int) $cand->branch_id, $tenantId)) {
+                    $warehouse = $cand;
+                    break;
+                }
+            }
+        }
+
+        if ($requireWarehouse && !$warehouse) {
+            abort(422, 'Gudang aktif tidak ditemukan untuk mencatat stok awal.');
+        }
+
+        return [$branch, $warehouse];
     }
 }

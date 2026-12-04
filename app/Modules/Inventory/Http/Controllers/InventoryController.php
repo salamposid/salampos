@@ -3,7 +3,9 @@
 namespace App\Modules\Inventory\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Models\User;
 use App\Modules\Inventory\Application\Services\InventoryService;
+use App\Modules\Inventory\Application\Services\MovingAverageCostService;
 use App\Modules\Inventory\Application\Services\StockOpnameService;
 use App\Modules\Inventory\Domain\Models\InventoryBalance;
 use App\Modules\Inventory\Domain\Models\InventoryTransaction;
@@ -12,14 +14,14 @@ use App\Modules\Inventory\Domain\Models\Warehouse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\Response;
 
 class InventoryController
 {
     public function __construct(
         protected InventoryService $inventoryService,
-        protected StockOpnameService $opnameService
+        protected StockOpnameService $opnameService,
+        protected MovingAverageCostService $macService
     ) {}
 
     /**
@@ -50,7 +52,7 @@ class InventoryController
     }
 
     /**
-     * Penyesuaian stok manual / opname
+     * Penyesuaian stok manual / opname / tambah stok langsung
      * POST /api/v2/inventory/adjust
      */
     public function adjust(Request $request): JsonResponse
@@ -72,18 +74,28 @@ class InventoryController
 
         $minQty = $adjType === 'set' ? 0 : 0.0001;
         $validated = $request->validate([
-            'warehouse_id' => ['required', 'integer'],
+            'warehouse_id' => ['nullable', 'integer'],
+            'branch_id' => ['nullable', 'integer'],
             'product_variant_id' => ['required', 'integer'],
             'direction' => ['required', 'in:in,out'],
             'quantity' => ['required', 'numeric', "min:{$minQty}"],
             'unit_cost' => ['nullable', 'numeric', 'min:0'],
             'notes' => ['nullable', 'string', 'max:255'],
+            'transaction_type' => ['nullable', 'in:adjustment,direct_restock'],
         ]);
 
         $tenantId = $this->resolveTenantId($request);
-        $warehouseId = (int) $validated['warehouse_id'];
         $variantId = (int) $validated['product_variant_id'];
         $user = $request->user();
+
+        $warehouse = $this->resolveAuthorizedWarehouse(
+            request: $request,
+            tenantId: $tenantId,
+            warehouseId: !empty($validated['warehouse_id']) ? (int) $validated['warehouse_id'] : null,
+            branchIdInput: !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null
+        );
+        $warehouseId = (int) $warehouse->id;
+        $this->assertTenantVariant($tenantId, $variantId);
 
         $effectiveDirection = $validated['direction'];
         $effectiveQty = (float) $validated['quantity'];
@@ -108,9 +120,18 @@ class InventoryController
         }
 
         if ($effectiveDirection === 'in') {
-            $unitCost = isset($validated['unit_cost']) && (float) $validated['unit_cost'] > 0
-                ? (float) $validated['unit_cost']
-                : $this->resolveLastUnitCost($tenantId, $warehouseId, $variantId);
+            // Bedakan tegas antara harga modal yang diisi user vs dikosongkan (null):
+            // Jika dikosongkan, teruskan null agar MovingAverageCostService menyelesaikan
+            // referensi HPP gudang secara atomik di dalam transaksi & lockForUpdate.
+            $rawCost = $request->input('unit_cost');
+            $unitCost = ($rawCost !== null && $rawCost !== '' && (float) $rawCost > 0)
+                ? (float) $rawCost
+                : null;
+
+            $txType = $validated['transaction_type'] ?? 'adjustment';
+            $defaultNotes = $adjType === 'set'
+                ? 'Set Nilai Absolut Stok'
+                : ($txType === 'direct_restock' ? 'Tambah Stok Langsung' : 'Manual Stock Adjustment In');
 
             $result = $this->inventoryService->recordStockIn(
                 tenantId: $tenantId,
@@ -118,8 +139,8 @@ class InventoryController
                 productVariantId: $variantId,
                 quantity: $effectiveQty,
                 unitCost: $unitCost,
-                transactionType: 'adjustment',
-                notes: $validated['notes'] ?? ($adjType === 'set' ? 'Set Nilai Absolut Stok' : 'Manual Stock Adjustment In'),
+                transactionType: $txType,
+                notes: $validated['notes'] ?? $defaultNotes,
                 userId: $user?->id
             );
         } else {
@@ -135,47 +156,6 @@ class InventoryController
         }
 
         return ApiResponse::success($result, 'Penyesuaian stok berhasil disimpan.', Response::HTTP_CREATED);
-    }
-
-    private function resolveLastUnitCost(int $tenantId, int $warehouseId, int $variantId): float
-    {
-        if (Schema::hasTable('inventory_cost_balances') && Schema::hasColumn('inventory_cost_balances', 'average_cost')) {
-            $costBal = DB::table('inventory_cost_balances')
-                ->where('tenant_id', $tenantId)
-                ->where('warehouse_id', $warehouseId)
-                ->where('product_variant_id', $variantId)
-                ->value('average_cost');
-
-            if ($costBal && (float) $costBal > 0) {
-                return (float) $costBal;
-            }
-        }
-
-        if (Schema::hasTable('inventory_fifo_layers')) {
-            $layerCost = DB::table('inventory_fifo_layers')
-                ->where('tenant_id', $tenantId)
-                ->where('warehouse_id', $warehouseId)
-                ->where('product_variant_id', $variantId)
-                ->where('unit_cost', '>', 0)
-                ->orderByDesc('id')
-                ->value('unit_cost');
-            if ($layerCost && (float) $layerCost > 0) {
-                return (float) $layerCost;
-            }
-        }
-
-        if (Schema::hasTable('goods_receipt_items')) {
-            $grCost = DB::table('goods_receipt_items')
-                ->where('product_variant_id', $variantId)
-                ->where('unit_cost', '>', 0)
-                ->orderByDesc('id')
-                ->value('unit_cost');
-            if ($grCost && (float) $grCost > 0) {
-                return (float) $grCost;
-            }
-        }
-
-        return 0.0;
     }
 
     /**
@@ -208,6 +188,7 @@ class InventoryController
     public function warehouses(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
         $warehouses = DB::table('warehouses as w')
             ->leftJoin('branches as b', 'b.id', '=', 'w.branch_id')
             ->where('w.tenant_id', $tenantId)
@@ -216,7 +197,14 @@ class InventoryController
             ->get([
                 'w.*',
                 'b.name as branch_name',
-            ]);
+            ])
+            ->filter(function ($wh) use ($user, $tenantId) {
+                if (!$user instanceof User || empty($wh->branch_id)) {
+                    return true;
+                }
+                return $user->canAccessBranch((int) $wh->branch_id, $tenantId);
+            })
+            ->values();
 
         return ApiResponse::success($warehouses, 'Daftar gudang persediaan berhasil diambil.');
     }
@@ -433,9 +421,12 @@ class InventoryController
             'max_stock_qty' => ['nullable', 'numeric', 'min:0'],
         ]);
 
+        $warehouse = $this->resolveAuthorizedWarehouse($request, $tenantId, (int) $validated['warehouse_id']);
+        $this->assertTenantVariant($tenantId, (int) $validated['product_variant_id']);
+
         $balance = $this->inventoryService->updateReorderPoint(
             tenantId: $tenantId,
-            warehouseId: (int) $validated['warehouse_id'],
+            warehouseId: (int) $warehouse->id,
             productVariantId: (int) $validated['product_variant_id'],
             minStock: (float) $validated['min_stock_qty'],
             reorderPoint: (float) $validated['reorder_point_qty'],
@@ -562,5 +553,137 @@ class InventoryController
         }
 
         return $tenantId;
+    }
+
+    private function resolveAuthorizedWarehouse(
+        Request $request,
+        int $tenantId,
+        ?int $warehouseId = null,
+        ?int $branchIdInput = null
+    ): object {
+        $user = $request->user();
+
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $warehouse = DB::table('warehouses')
+                ->where('id', $warehouseId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first();
+
+            if (!$warehouse) {
+                abort(403, 'Gudang tidak ditemukan atau bukan milik toko aktif.');
+            }
+
+            if ($warehouse->branch_id !== null) {
+                $branchValid = DB::table('branches')
+                    ->where('id', (int) $warehouse->branch_id)
+                    ->where('tenant_id', $tenantId)
+                    ->exists();
+
+                if (!$branchValid) {
+                    abort(403, 'Relasi cabang gudang tidak valid.');
+                }
+
+                if ($user instanceof User && !$user->canAccessBranch((int) $warehouse->branch_id, $tenantId)) {
+                    abort(403, 'Anda tidak memiliki hak akses pada cabang gudang ini.');
+                }
+            }
+
+            return $warehouse;
+        }
+
+        $headerBranch = $request->header('X-Branch-ID');
+        $branchId = $branchIdInput ?: (($headerBranch && ctype_digit((string) $headerBranch)) ? (int) $headerBranch : null);
+
+        if ($branchId !== null && $branchId > 0) {
+            $branchExists = DB::table('branches')
+                ->where('id', $branchId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+
+            if (!$branchExists) {
+                abort(403, 'Cabang tidak valid pada toko aktif.');
+            }
+
+            if ($user instanceof User && !$user->canAccessBranch($branchId, $tenantId)) {
+                abort(403, 'Anda tidak memiliki hak akses pada cabang ini.');
+            }
+        } else {
+            $resolvedFromUser = $user instanceof User ? $user->resolveActiveBranchId() : null;
+            if ($resolvedFromUser) {
+                $validUserBranch = DB::table('branches')
+                    ->where('id', $resolvedFromUser)
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->exists();
+                if ($validUserBranch && $user->canAccessBranch($resolvedFromUser, $tenantId)) {
+                    $branchId = $resolvedFromUser;
+                }
+            }
+
+            if (!$branchId) {
+                $accessibleBranches = DB::table('branches')
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->orderByDesc('is_main_branch')
+                    ->orderBy('id')
+                    ->get();
+
+                foreach ($accessibleBranches as $b) {
+                    if (!$user instanceof User || $user->canAccessBranch((int) $b->id, $tenantId)) {
+                        $branchId = (int) $b->id;
+                        break;
+                    }
+                }
+            }
+        }
+
+        $warehouse = null;
+        if ($branchId) {
+            $warehouse = DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('status', 'active')
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->first();
+        }
+
+        if (!$warehouse) {
+            $candidates = DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->get();
+
+            foreach ($candidates as $cand) {
+                if (empty($cand->branch_id) || !$user instanceof User || $user->canAccessBranch((int) $cand->branch_id, $tenantId)) {
+                    $warehouse = $cand;
+                    break;
+                }
+            }
+        }
+
+        if (!$warehouse) {
+            abort(422, 'Gudang aktif belum tersedia untuk cabang ini.');
+        }
+
+        return $warehouse;
+    }
+
+    private function assertTenantVariant(int $tenantId, int $variantId): object
+    {
+        $variant = DB::table('product_variants')
+            ->where('id', $variantId)
+            ->where('tenant_id', $tenantId)
+            ->first();
+
+        if (!$variant) {
+            abort(403, 'Varian produk tidak ditemukan atau bukan milik toko aktif.');
+        }
+
+        return $variant;
     }
 }

@@ -10,6 +10,7 @@ export interface OfflineProduct {
   sku: string;
   barcode: string;
   price: number;
+  cost_price?: number | null;
   stock_available: number;
   category: string;
   unit_symbol?: string;

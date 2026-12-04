@@ -16,14 +16,17 @@ export const catalogService = {
   /**
    * Sinkronkan produk katalog POS terbaru dari server dan simpan ke Dexie.
    */
-  async syncPosProducts(branchId = 1): Promise<OfflineProduct[]> {
+  async syncPosProducts(branchId?: number): Promise<OfflineProduct[]> {
     if (!window.navigator.onLine) {
       return this.getCachedPosProducts();
     }
 
-    const response: any = await apiClient.get('/catalog/products', {
-      params: { mode: 'pos', branch_id: branchId },
-    });
+    const params: Record<string, any> = { mode: 'pos' };
+    if (branchId && branchId > 0) {
+      params.branch_id = branchId;
+    }
+
+    const response: any = await apiClient.get('/catalog/products', { params });
 
     const items: OfflineProduct[] = Array.isArray(response.data) ? response.data : [];
     // Selalu sinkronkan cache Dexie dengan data server (termasuk jika kosong saat toko baru)
@@ -51,7 +54,7 @@ export const catalogService = {
    * Mengambil produk katalog POS secara offline-first.
    * Mengupdate cache Dexie lokal saat online, dan fallback ke cache saat offline.
    */
-  async getPosProducts(branchId = 1): Promise<OfflineProduct[]> {
+  async getPosProducts(branchId?: number): Promise<OfflineProduct[]> {
     try {
       if (window.navigator.onLine) {
         return await this.syncPosProducts(branchId);
@@ -67,6 +70,16 @@ export const catalogService = {
     return this.getCachedPosProducts();
   },
 
+  async getFormOptions(): Promise<{
+    categories: Array<{ id: number; name: string; slug: string }>;
+    units: Array<{ id: number; unit_symbol: string; unit_name: string }>;
+    branches: Array<{ id: number; branch_code: string; name: string; is_main_branch: boolean }>;
+    warehouses: Array<{ id: number; branch_id: number | null; warehouse_code: string; name: string; is_default: boolean }>;
+  }> {
+    const res: any = await apiClient.get('/catalog/form-options');
+    return res?.data || { categories: [], units: [], branches: [], warehouses: [] };
+  },
+
   async saveBranchPrice(payload: {
     branch_id: number;
     product_variant_id: number;
@@ -79,7 +92,7 @@ export const catalogService = {
   /**
    * Barcode scanner lookup instan (<5ms) dari Dexie lokal
    */
-  async lookupLocalBarcode(code: string, branchId = 1): Promise<OfflineProduct | null> {
+  async lookupLocalBarcode(code: string, branchId?: number): Promise<OfflineProduct | null> {
     const trimmed = code.trim();
     if (!trimmed) return null;
 
@@ -95,7 +108,7 @@ export const catalogService = {
     if (!found && window.navigator.onLine) {
       try {
         const res: any = await apiClient.get(`/catalog/barcode/${encodeURIComponent(trimmed)}`, {
-          params: { branch_id: branchId },
+          params: branchId && branchId > 0 ? { branch_id: branchId } : {},
         });
         if (res.data) {
           const item: OfflineProduct = {
