@@ -3,10 +3,12 @@
 namespace App\Modules\SaaS\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Models\User;
 use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -33,16 +35,38 @@ class TenantExperienceController
         return $tenantId;
     }
 
-    protected function resolveBranchId(Request $request): ?int
+    protected function resolveValidatedBranchId(Request $request, int $tenantId): ?int
     {
         $header = $request->header('X-Branch-ID');
-        if ($header === null || $header === '') {
+        if ($header === null || trim((string) $header) === '') {
             return null;
         }
 
-        $branchId = (int) $header;
+        if (!ctype_digit(trim((string) $header))) {
+            abort(403, 'Cabang yang diminta tidak valid.');
+        }
 
-        return $branchId > 0 ? $branchId : null;
+        $branchId = (int) $header;
+        if ($branchId <= 0) {
+            abort(403, 'Cabang yang diminta tidak valid.');
+        }
+
+        $user = $request->user();
+        if ($user instanceof User && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses pada cabang yang diminta.');
+        }
+
+        $branchExists = DB::table('branches')
+            ->where('id', $branchId)
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->exists();
+
+        if (!$branchExists) {
+            abort(403, 'Cabang yang diminta tidak valid atau tidak aktif pada tenant ini.');
+        }
+
+        return $branchId;
     }
 
     /**
@@ -60,7 +84,7 @@ class TenantExperienceController
         }
 
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveBranchId($request);
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId);
 
         $config = $this->experienceService->buildConfiguration($tenantId, $user, $branchId);
 
@@ -82,12 +106,12 @@ class TenantExperienceController
         }
 
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveBranchId($request);
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId);
 
-        if (!$this->experienceService->canManageExperienceSettings($user, $tenantId, $branchId)) {
+        if (!$this->experienceService->canManageExperienceSettings($user, $tenantId)) {
             return ApiResponse::error(
                 title: 'Akses Ditolak',
-                message: 'Hanya Pemilik Toko (Owner) atau Admin Toko yang berhak mengubah Mode Pengalaman Aplikasi.',
+                message: 'Hanya Pemilik Toko (Owner) atau Admin tingkat tenant yang berhak mengubah Mode Pengalaman Aplikasi.',
                 statusCode: Response::HTTP_FORBIDDEN,
                 errorCode: 'ERR_EXPERIENCE_ADMIN_ONLY'
             );
@@ -103,23 +127,25 @@ class TenantExperienceController
             updatedBy: $user->id
         );
 
-        TenantAuditLogger::logInternal(
-            request: $request,
-            tenantId: $tenantId,
-            module: 'saas',
-            action: 'EXPERIENCE_MODE_UPDATED',
-            description: sprintf(
-                'Mode pengalaman aplikasi diubah dari %s menjadi %s',
-                strtoupper($result['previous_mode']),
-                strtoupper($result['experience_mode'])
-            ),
-            severity: 'important',
-            subjectType: 'tenant_settings',
-            subjectId: $tenantId,
-            oldValues: ['experience_mode' => $result['previous_mode']],
-            newValues: ['experience_mode' => $result['experience_mode']],
-            branchId: $branchId
-        );
+        if ($result['changed']) {
+            TenantAuditLogger::logInternal(
+                request: $request,
+                tenantId: $tenantId,
+                module: 'saas',
+                action: 'EXPERIENCE_MODE_UPDATED',
+                description: sprintf(
+                    'Mode pengalaman aplikasi diubah dari %s menjadi %s',
+                    strtoupper($result['previous_mode']),
+                    strtoupper($result['experience_mode'])
+                ),
+                severity: 'important',
+                subjectType: 'tenant_settings',
+                subjectId: $tenantId,
+                oldValues: ['experience_mode' => $result['previous_mode']],
+                newValues: ['experience_mode' => $result['experience_mode']],
+                branchId: $branchId
+            );
+        }
 
         $config = $this->experienceService->buildConfiguration($tenantId, $user, $branchId);
 

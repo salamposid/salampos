@@ -238,4 +238,147 @@ class ExperienceManagementTest extends TestCase
             ->assertJsonPath('data.experience.mode', 'business')
             ->assertJsonPath('data.experience.is_default', true);
     }
+
+    public function test_branch_scoped_admin_cannot_update_tenant_mode_and_invalid_branch_header_is_rejected(): void
+    {
+        $sfx = substr((string) uniqid(), -6);
+        [$tenantId, $owner] = $this->createTenantWithOwner("br-{$sfx}");
+
+        $branchId = DB::table('branches')->insertGetId([
+            'tenant_id' => $tenantId,
+            'branch_code' => 'BR-' . strtoupper($sfx),
+            'name' => "Cabang Utama {$sfx}",
+            'is_main_branch' => true,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $adminRoleId = DB::table('roles')
+            ->where('tenant_id', $tenantId)
+            ->where('name', 'admin')
+            ->value('id');
+        if (!$adminRoleId) {
+            $adminRoleId = DB::table('roles')->insertGetId([
+                'tenant_id' => $tenantId,
+                'name' => 'admin',
+                'description' => 'Admin Role',
+                'is_system' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        // 1. Admin khusus 1 cabang (branch_id NOT NULL)
+        $branchAdmin = $this->attachMember($tenantId, 'cashier', "ba-{$sfx}");
+        DB::table('user_role_assignments')->insert([
+            'tenant_id' => $tenantId,
+            'user_id' => $branchAdmin->id,
+            'role_id' => $adminRoleId,
+            'branch_id' => $branchId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // Tanpa header X-Branch-ID -> tetap TIDAK boleh mengubah mode tenant (403)
+        $this->actingAs($branchAdmin, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->putJson('/api/v1/experience/settings', ['experience_mode' => 'simple'])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_EXPERIENCE_ADMIN_ONLY');
+
+        // Dengan header X-Branch-ID yang valid -> tetap TIDAK boleh mengubah mode tenant (403)
+        $this->actingAs($branchAdmin, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->withHeader('X-Branch-ID', (string) $branchId)
+            ->putJson('/api/v1/experience/settings', ['experience_mode' => 'simple'])
+            ->assertStatus(403);
+
+        $this->actingAs($branchAdmin, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->withHeader('X-Branch-ID', (string) $branchId)
+            ->getJson('/api/v1/experience/configuration')
+            ->assertStatus(200)
+            ->assertJsonPath('data.permissions.can_manage_experience', false);
+
+        // 2. Admin tingkat tenant (branch_id IS NULL) BOLEH mengubah mode tenant
+        $tenantAdmin = $this->attachMember($tenantId, 'cashier', "ta-{$sfx}");
+        DB::table('user_role_assignments')->insert([
+            'tenant_id' => $tenantId,
+            'user_id' => $tenantAdmin->id,
+            'role_id' => $adminRoleId,
+            'branch_id' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->actingAs($tenantAdmin, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->putJson('/api/v1/experience/settings', ['experience_mode' => 'simple'])
+            ->assertStatus(200)
+            ->assertJsonPath('data.experience.mode', 'simple')
+            ->assertJsonPath('data.permissions.can_manage_experience', true);
+
+        // 3. Header X-Branch-ID yang tidak valid / tidak ada di tenant ditolak 403
+        $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->withHeader('X-Branch-ID', '9999999')
+            ->getJson('/api/v1/experience/configuration')
+            ->assertStatus(403);
+    }
+
+    public function test_created_at_is_preserved_and_noop_mode_update_skips_audit_log(): void
+    {
+        $sfx = substr((string) uniqid(), -6);
+        [$tenantId, $owner] = $this->createTenantWithOwner("ts-{$sfx}");
+
+        // Set awal ke simple -> membuat record baru + 1 audit log
+        $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->putJson('/api/v1/experience/settings', ['experience_mode' => 'simple'])
+            ->assertStatus(200);
+
+        $originalCreatedAt = now()->subDays(3)->format('Y-m-d H:i:s');
+        DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'experience_settings')
+            ->update(['created_at' => $originalCreatedAt]);
+
+        $auditCountAfterFirst = DB::table('activity_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('action', 'EXPERIENCE_MODE_UPDATED')
+            ->count();
+        $this->assertEquals(1, $auditCountAfterFirst);
+
+        // Update dengan mode yang sama (simple -> simple) tidak boleh menambah audit log
+        $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->putJson('/api/v1/experience/settings', ['experience_mode' => 'simple'])
+            ->assertStatus(200);
+
+        $auditCountAfterNoop = DB::table('activity_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('action', 'EXPERIENCE_MODE_UPDATED')
+            ->count();
+        $this->assertEquals(1, $auditCountAfterNoop);
+
+        // Update ke professional -> created_at harus tetap sama, audit log bertambah jadi 2
+        $this->actingAs($owner, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->putJson('/api/v1/experience/settings', ['experience_mode' => 'professional'])
+            ->assertStatus(200);
+
+        $row = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'experience_settings')
+            ->first();
+
+        $this->assertEquals($originalCreatedAt, $row->created_at);
+
+        $auditCountAfterChange = DB::table('activity_logs')
+            ->where('tenant_id', $tenantId)
+            ->where('action', 'EXPERIENCE_MODE_UPDATED')
+            ->count();
+        $this->assertEquals(2, $auditCountAfterChange);
+    }
 }

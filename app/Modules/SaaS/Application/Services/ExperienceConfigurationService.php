@@ -94,16 +94,31 @@ class ExperienceConfigurationService
             'updated_at' => $now->toIso8601String(),
         ];
 
-        DB::table('tenant_settings')->updateOrInsert(
-            ['tenant_id' => $tenantId, 'setting_key' => $settingKey],
-            [
+        $existing = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $settingKey)
+            ->first();
+
+        if ($existing) {
+            DB::table('tenant_settings')
+                ->where('id', $existing->id)
+                ->update([
+                    'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
+                    'setting_type' => 'json',
+                    'is_encrypted' => false,
+                    'updated_at' => $now,
+                ]);
+        } else {
+            DB::table('tenant_settings')->insert([
+                'tenant_id' => $tenantId,
+                'setting_key' => $settingKey,
                 'setting_value' => json_encode($payload, JSON_UNESCAPED_UNICODE),
                 'setting_type' => 'json',
                 'is_encrypted' => false,
-                'updated_at' => $now,
                 'created_at' => $now,
-            ]
-        );
+                'updated_at' => $now,
+            ]);
+        }
 
         return [
             'previous_mode' => $previousMode,
@@ -113,8 +128,9 @@ class ExperienceConfigurationService
     }
 
     /**
-     * Resolusi role efektif pengguna pada tenant aktif (selaras dengan AUTH-02).
-     * Mempertimbangkan super_admin, owner resmi tenant, user_role_assignments, lalu fallback users.role.
+     * Resolusi role efektif pengguna pada tenant/cabang aktif (selaras dengan AUTH-02 & AUTH-03).
+     * Bila branchId tidak diberikan, hanya penugasan tingkat tenant (branch_id IS NULL) yang dihitung
+     * agar role admin cabang tertentu tidak melebar ke seluruh tenant.
      */
     public function resolveEffectiveRole(User $user, int $tenantId, ?int $branchId = null): string
     {
@@ -138,44 +154,81 @@ class ExperienceConfigurationService
             ->exists();
 
         if ($hasTenantAssignments) {
-            $roleNames = DB::table('user_role_assignments as ura')
+            $query = DB::table('user_role_assignments as ura')
                 ->join('roles as r', 'r.id', '=', 'ura.role_id')
                 ->where('ura.tenant_id', $tenantId)
-                ->where('ura.user_id', $user->id)
-                ->when($branchId, function ($q) use ($branchId) {
-                    $q->where(function ($sub) use ($branchId) {
-                        $sub->whereNull('ura.branch_id')
-                            ->orWhere('ura.branch_id', $branchId);
-                    });
-                })
+                ->where('ura.user_id', $user->id);
+
+            if ($branchId !== null && $branchId > 0) {
+                $query->where(function ($sub) use ($branchId) {
+                    $sub->whereNull('ura.branch_id')
+                        ->orWhere('ura.branch_id', $branchId);
+                });
+            } else {
+                $query->whereNull('ura.branch_id');
+            }
+
+            $roleNames = $query
                 ->pluck('r.name')
                 ->map(fn ($name) => $this->normalizeRole((string) $name))
                 ->all();
 
-            // Pilih role tertinggi yang dimiliki user pada tenant/cabang tersebut
             foreach (['owner', 'admin', 'supervisor', 'cashier'] as $priority) {
                 if (in_array($priority, $roleNames, true)) {
                     return $priority;
                 }
             }
+
+            return 'cashier';
         }
 
         return $globalRole;
     }
 
     /**
-     * Apakah user berhak mengubah Experience Mode tenant?
-     * Dibatasi ketat hanya untuk super_admin, owner, dan admin (Admin Toko) — bukan supervisor/kasir.
+     * Apakah user berhak mengubah Experience Mode tingkat tenant?
+     * Wajib memiliki hak tingkat tenant (super_admin, owner resmi tenant, atau admin tingkat tenant
+     * dengan branch_id IS NULL). Admin khusus 1 cabang (branch_id NOT NULL) TIDAK diizinkan.
      */
-    public function canManageExperienceSettings(User $user, int $tenantId, ?int $branchId = null): bool
+    public function canManageExperienceSettings(User $user, int $tenantId): bool
     {
         if (!$user->canAccessTenant($tenantId)) {
             return false;
         }
 
-        $effectiveRole = $this->resolveEffectiveRole($user, $tenantId, $branchId);
+        $globalRole = $this->normalizeRole((string) ($user->role ?? 'cashier'));
+        if ($globalRole === 'super_admin') {
+            return true;
+        }
 
-        return in_array($effectiveRole, ['super_admin', 'owner', 'admin'], true);
+        $isTenantOwner = DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('owner_user_id', $user->id)
+            ->exists();
+
+        if ($isTenantOwner) {
+            return true;
+        }
+
+        $hasTenantAssignments = DB::table('user_role_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->exists();
+
+        if ($hasTenantAssignments) {
+            $tenantWideRoles = DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $tenantId)
+                ->where('ura.user_id', $user->id)
+                ->whereNull('ura.branch_id')
+                ->pluck('r.name')
+                ->map(fn ($name) => $this->normalizeRole((string) $name))
+                ->all();
+
+            return count(array_intersect($tenantWideRoles, ['owner', 'admin'])) > 0;
+        }
+
+        return in_array($globalRole, ['owner', 'admin'], true);
     }
 
     /**
@@ -338,7 +391,7 @@ class ExperienceConfigurationService
             ],
             'permissions' => [
                 'effective_role' => $effectiveRole,
-                'can_manage_experience' => $this->canManageExperienceSettings($user, $tenantId, $branchId),
+                'can_manage_experience' => $this->canManageExperienceSettings($user, $tenantId),
             ],
         ];
     }
