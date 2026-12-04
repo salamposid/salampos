@@ -6,11 +6,15 @@ use App\Modules\Procurement\Domain\Models\PurchaseOrder;
 use App\Modules\Procurement\Domain\Models\PurchaseOrderItem;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 class PurchaseOrderService
 {
     /**
-     * Buat dokumen Purchase Order baru
+     * Buat dokumen Purchase Order baru.
+     * Mendukung kebijakan approval opsional via tenant_settings ('procurement_settings'):
+     * - require_po_approval (bool, default false untuk UMKM)
+     * - approval_threshold (float, default 0)
      */
     public function createPurchaseOrder(
         int $tenantId,
@@ -21,6 +25,10 @@ class PurchaseOrderService
         ?string $notes = null,
         ?int $userId = null
     ): PurchaseOrder {
+        if (empty($items)) {
+            throw new RuntimeException('Daftar item Purchase Order tidak boleh kosong.');
+        }
+
         return DB::transaction(function () use (
             $tenantId,
             $branchId,
@@ -30,6 +38,32 @@ class PurchaseOrderService
             $notes,
             $userId
         ) {
+            $supplierValid = DB::table('suppliers')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $supplierId)
+                ->exists();
+            if (!$supplierValid) {
+                throw new RuntimeException('Supplier tidak ditemukan pada tenant ini.');
+            }
+
+            $branchValid = DB::table('branches')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $branchId)
+                ->where('status', 'active')
+                ->exists();
+            if (!$branchValid) {
+                throw new RuntimeException('Cabang tidak valid atau tidak aktif pada tenant ini.');
+            }
+
+            $variantIds = array_values(array_unique(array_map(fn ($i) => (int) ($i['product_variant_id'] ?? 0), $items)));
+            $ownedVariants = DB::table('product_variants')
+                ->where('tenant_id', $tenantId)
+                ->whereIn('id', $variantIds)
+                ->count();
+            if ($ownedVariants !== count($variantIds)) {
+                throw new RuntimeException('Terdapat varian produk yang bukan milik tenant ini.');
+            }
+
             $poNumber = 'PO-' . date('Ymd') . '-' . strtoupper(Str::random(6));
 
             $subtotal = 0.0;
@@ -38,6 +72,17 @@ class PurchaseOrderService
                 $price = (float) $item['unit_price'];
                 $subtotal += ($qty * $price);
             }
+
+            // Evaluasi kebijakan approval PO dari tenant_settings
+            $policyRow = DB::table('tenant_settings')
+                ->where('tenant_id', $tenantId)
+                ->where('setting_key', 'procurement_settings')
+                ->value('setting_value');
+            $policy = is_string($policyRow) ? json_decode($policyRow, true) : null;
+            $requireApproval = is_array($policy) && !empty($policy['require_po_approval']);
+            $approvalThreshold = is_array($policy) ? (float) ($policy['approval_threshold'] ?? 0.0) : 0.0;
+
+            $needsApproval = $requireApproval && ($subtotal >= $approvalThreshold);
 
             $purchaseOrder = PurchaseOrder::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
@@ -50,11 +95,11 @@ class PurchaseOrderService
                 'discount_amount' => 0.0,
                 'tax_amount' => 0.0,
                 'total_amount' => $subtotal,
-                'status' => 'approved', // Langsung approved siap diterima
+                'status' => $needsApproval ? 'pending_approval' : 'approved',
                 'notes' => $notes,
                 'created_by_user_id' => $userId,
-                'approved_by_user_id' => $userId,
-                'approved_at' => now(),
+                'approved_by_user_id' => $needsApproval ? null : $userId,
+                'approved_at' => $needsApproval ? null : now(),
             ]);
 
             foreach ($items as $item) {
@@ -77,6 +122,44 @@ class PurchaseOrderService
             }
 
             return $purchaseOrder->load('items');
+        });
+    }
+
+    /**
+     * Setujui Purchase Order yang berstatus pending_approval / draft.
+     */
+    public function approvePurchaseOrder(int $tenantId, int $purchaseOrderId, int $approverUserId): PurchaseOrder
+    {
+        return DB::transaction(function () use ($tenantId, $purchaseOrderId, $approverUserId) {
+            $po = PurchaseOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $purchaseOrderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (!in_array($po->status, ['draft', 'pending_approval'], true)) {
+                throw new RuntimeException("Purchase Order {$po->po_number} dengan status '{$po->status}' tidak dapat disetujui.");
+            }
+
+            if ($po->created_by_user_id && (int) $po->created_by_user_id === $approverUserId) {
+                $isOwnerOrSuper = DB::table('tenants')
+                    ->where('id', $tenantId)
+                    ->where('owner_user_id', $approverUserId)
+                    ->exists()
+                    || in_array(strtolower((string) DB::table('users')->where('id', $approverUserId)->value('role')), ['owner', 'super_admin'], true);
+
+                if (!$isOwnerOrSuper) {
+                    throw new RuntimeException('Pembuat Purchase Order tidak diperbolehkan menyetujui PO-nya sendiri.');
+                }
+            }
+
+            $po->update([
+                'status' => 'approved',
+                'approved_by_user_id' => $approverUserId,
+                'approved_at' => now(),
+            ]);
+
+            return $po->load('items');
         });
     }
 }

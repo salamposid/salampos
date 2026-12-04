@@ -74,6 +74,62 @@ class SupplierInvoiceService
                 ->where('id', $supplierId)
                 ->firstOrFail();
 
+            // PRO-05: Validasi keterkaitan cabang, PO, dan Goods Receipt
+            $branchValid = DB::table('branches')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $branchId)
+                ->where('status', 'active')
+                ->exists();
+            if (!$branchValid) {
+                throw new RuntimeException('Cabang tagihan pemasok tidak valid atau tidak aktif.');
+            }
+
+            $purchaseOrder = null;
+            if ($purchaseOrderId !== null) {
+                $purchaseOrder = PurchaseOrder::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $purchaseOrderId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$purchaseOrder) {
+                    throw new RuntimeException("Purchase Order #{$purchaseOrderId} tidak ditemukan pada tenant ini.");
+                }
+                if ((int) $purchaseOrder->supplier_id !== $supplierId) {
+                    throw new RuntimeException("Purchase Order {$purchaseOrder->po_number} bukan milik supplier yang dipilih.");
+                }
+                if ($purchaseOrder->branch_id && (int) $purchaseOrder->branch_id !== $branchId) {
+                    throw new RuntimeException("Purchase Order {$purchaseOrder->po_number} tidak sesuai dengan cabang aktif.");
+                }
+            }
+
+            $validatedGrIds = [];
+            if (!empty($goodsReceiptIds)) {
+                $uniqueGrIds = array_values(array_unique(array_map('intval', $goodsReceiptIds)));
+                $receipts = GoodsReceipt::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('id', $uniqueGrIds)
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($receipts->count() !== count($uniqueGrIds)) {
+                    throw new RuntimeException('Terdapat dokumen Goods Receipt yang tidak ditemukan pada tenant ini.');
+                }
+
+                foreach ($receipts as $gr) {
+                    if ((int) $gr->supplier_id !== $supplierId) {
+                        throw new RuntimeException("Goods Receipt {$gr->receipt_number} bukan milik supplier yang dipilih.");
+                    }
+                    if ($gr->branch_id && (int) $gr->branch_id !== $branchId) {
+                        throw new RuntimeException("Goods Receipt {$gr->receipt_number} tidak sesuai dengan cabang aktif.");
+                    }
+                    if ($purchaseOrder && (int) $gr->purchase_order_id !== (int) $purchaseOrder->id) {
+                        throw new RuntimeException("Goods Receipt {$gr->receipt_number} tidak terhubung ke PO {$purchaseOrder->po_number}.");
+                    }
+                    $validatedGrIds[] = (int) $gr->id;
+                }
+            }
+
             // 1. Generate Nomor Tagihan Internal
             $dateStr = Carbon::parse($invoiceDate)->format('Ymd');
             $countToday = SupplierInvoice::withoutGlobalScopes()
@@ -82,14 +138,66 @@ class SupplierInvoiceService
                 ->count() + 1;
             $invoiceNumber = sprintf('BILL-%s-%04d', $dateStr, $countToday);
 
-            // 2. Hitung Nilai Subtotal & Total
+            // 2. Hitung Nilai Subtotal & Validasi 3-Way Matching (PO -> Goods Receipt -> Invoice)
             $subtotal = 0.0;
             $calculatedItems = [];
+            $variantBilledInThisInvoice = [];
+
             foreach ($items as $itemInput) {
                 $qty = (float) $itemInput['quantity'];
                 $price = (float) $itemInput['unit_price'];
                 $disc = (float) ($itemInput['discount_amount'] ?? 0.0);
                 $taxRate = (float) ($itemInput['tax_rate'] ?? 0.0);
+                $grItemId = !empty($itemInput['goods_receipt_item_id']) ? (int) $itemInput['goods_receipt_item_id'] : null;
+                $variantId = !empty($itemInput['product_variant_id']) ? (int) $itemInput['product_variant_id'] : null;
+
+                if ($qty <= 0) {
+                    throw new RuntimeException('Kuantitas item faktur pemasok harus lebih dari 0.');
+                }
+
+                if ($variantId !== null) {
+                    $variantOwned = DB::table('product_variants')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $variantId)
+                        ->exists();
+                    if (!$variantOwned) {
+                        throw new RuntimeException("Varian produk #{$variantId} bukan milik tenant ini.");
+                    }
+                }
+
+                // PRO-03: 3-Way Matching per GoodsReceiptItem jika disuplai
+                if ($grItemId !== null) {
+                    $grItem = GoodsReceiptItem::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $grItemId)
+                        ->lockForUpdate()
+                        ->first();
+                    if (!$grItem) {
+                        throw new RuntimeException("Item Goods Receipt #{$grItemId} tidak ditemukan.");
+                    }
+                    if (!empty($validatedGrIds) && !in_array((int) $grItem->goods_receipt_id, $validatedGrIds, true)) {
+                        throw new RuntimeException("Item Goods Receipt #{$grItemId} tidak termasuk dalam daftar BPB yang dipilih.");
+                    }
+                    if ($variantId !== null && (int) $grItem->product_variant_id !== $variantId) {
+                        throw new RuntimeException("Varian produk pada faktur tidak sesuai dengan item Goods Receipt #{$grItemId}.");
+                    }
+
+                    $alreadyBilledGrQty = (float) DB::table('supplier_invoice_items')
+                        ->where('tenant_id', $tenantId)
+                        ->where('goods_receipt_item_id', $grItemId)
+                        ->sum('quantity');
+
+                    if ($alreadyBilledGrQty + $qty > (float) $grItem->accepted_qty + 0.0001) {
+                        $remaining = max(0.0, (float) $grItem->accepted_qty - $alreadyBilledGrQty);
+                        throw new RuntimeException(
+                            "Kuantitas tagihan ({$qty}) melebihi sisa kuantitas barang diterima pada BPB (Maks: {$remaining})."
+                        );
+                    }
+                }
+
+                if ($variantId !== null) {
+                    $variantBilledInThisInvoice[$variantId] = ($variantBilledInThisInvoice[$variantId] ?? 0.0) + $qty;
+                }
 
                 $lineSubtotal = round($qty * $price, 4);
                 $lineTax = round(($lineSubtotal - $disc) * ($taxRate / 100), 4);
@@ -98,8 +206,8 @@ class SupplierInvoiceService
                 $subtotal += $lineSubtotal;
 
                 $calculatedItems[] = [
-                    'goods_receipt_item_id' => $itemInput['goods_receipt_item_id'] ?? null,
-                    'product_variant_id' => $itemInput['product_variant_id'] ?? null,
+                    'goods_receipt_item_id' => $grItemId,
+                    'product_variant_id' => $variantId,
                     'quantity' => $qty,
                     'unit_price' => $price,
                     'discount_amount' => $disc,
@@ -108,6 +216,39 @@ class SupplierInvoiceService
                     'subtotal' => $lineSubtotal,
                     'total' => $lineTotal,
                 ];
+            }
+
+            // PRO-03: Validasi 3-Way Matching tingkat PO (total ditagihkan tidak boleh melebihi total diterima pada PO)
+            if ($purchaseOrder && !empty($variantBilledInThisInvoice)) {
+                foreach ($variantBilledInThisInvoice as $variantId => $billQty) {
+                    $poItem = DB::table('purchase_order_items')
+                        ->where('tenant_id', $tenantId)
+                        ->where('purchase_order_id', $purchaseOrder->id)
+                        ->where('product_variant_id', $variantId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$poItem) {
+                        throw new RuntimeException("Varian produk #{$variantId} tidak terdaftar pada PO {$purchaseOrder->po_number}.");
+                    }
+
+                    $receivedQty = (float) $poItem->received_qty;
+                    $billedQty = (float) $poItem->billed_qty;
+
+                    if ($billedQty + $billQty > $receivedQty + 0.0001) {
+                        $remainingBillable = max(0.0, $receivedQty - $billedQty);
+                        throw new RuntimeException(
+                            "3-Way Matching gagal: kuantitas ditagihkan ({$billQty}) melebihi kuantitas yang sudah diterima pada PO {$purchaseOrder->po_number} (Sisa dapat ditagih: {$remainingBillable})."
+                        );
+                    }
+
+                    DB::table('purchase_order_items')
+                        ->where('id', $poItem->id)
+                        ->update([
+                            'billed_qty' => round($billedQty + $billQty, 4),
+                            'updated_at' => now(),
+                        ]);
+                }
             }
 
             $totalAmount = max(0.0, round($subtotal - $discountAmount + $taxAmount, 4));
@@ -317,6 +458,37 @@ class SupplierInvoiceService
                         'goods_receipt_item_id' => $item->id,
                         'allocated_amount' => $allocatedAmount,
                     ]);
+
+                    // PRO-06: Perbarui unit_cost pada GoodsReceiptItem & kapitalisasi ke HPP Moving Average persediaan
+                    $acceptedQty = (float) $item->accepted_qty;
+                    if ($acceptedQty > 0 && $allocatedAmount > 0) {
+                        $additionalUnitCost = round($allocatedAmount / $acceptedQty, 4);
+                        $item->update([
+                            'unit_cost' => round((float) $item->unit_cost + $additionalUnitCost, 4),
+                            'total_cost' => round((float) $item->total_cost + $allocatedAmount, 4),
+                        ]);
+
+                        $costBalance = \App\Modules\Inventory\Domain\Models\InventoryCostBalance::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('warehouse_id', $gr->warehouse_id)
+                            ->where('product_variant_id', $item->product_variant_id)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($costBalance && (float) $costBalance->total_quantity > 0) {
+                            $currentQty = (float) $costBalance->total_quantity;
+                            $capitalizableQty = min($currentQty, $acceptedQty);
+                            $capitalizedValue = round($capitalizableQty * $additionalUnitCost, 4);
+                            $newTotalValue = round((float) $costBalance->total_value + $capitalizedValue, 4);
+                            $newMovingAvg = round($newTotalValue / $currentQty, 4);
+
+                            $costBalance->update([
+                                'total_value' => $newTotalValue,
+                                'moving_average_cost' => $newMovingAvg,
+                                'last_calculated_at' => now(),
+                            ]);
+                        }
+                    }
                 }
             }
 

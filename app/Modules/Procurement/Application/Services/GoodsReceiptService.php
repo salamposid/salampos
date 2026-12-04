@@ -51,6 +51,18 @@ class GoodsReceiptService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            if (!in_array($po->status, ['approved', 'partially_received'], true)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'purchase_order_id' => "Purchase Order {$po->po_number} berstatus '{$po->status}' dan belum disetujui atau sudah selesai.",
+                ]);
+            }
+
+            if (empty($receivedItems)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'items' => 'Daftar item penerimaan barang tidak boleh kosong.',
+                ]);
+            }
+
             // INV-02: Validasi gudang penerima milik tenant yang sama, aktif, dan sesuai cabang PO
             $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
@@ -118,7 +130,26 @@ class GoodsReceiptService
 
                 $receivedQty = (float) $itemInput['received_qty'];
                 $rejectedQty = (float) ($itemInput['rejected_qty'] ?? 0.0);
-                $acceptedQty = max(0.0, $receivedQty - $rejectedQty);
+
+                if ($receivedQty <= 0) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'received_qty' => 'Kuantitas diterima harus lebih dari 0.',
+                    ]);
+                }
+
+                if ($rejectedQty < 0) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'rejected_qty' => 'Kuantitas ditolak tidak boleh bernilai negatif.',
+                    ]);
+                }
+
+                if ($rejectedQty > $receivedQty + 0.0001) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'rejected_qty' => "Kuantitas ditolak ({$rejectedQty}) tidak boleh melebihi kuantitas diterima ({$receivedQty}).",
+                    ]);
+                }
+
+                $acceptedQty = round($receivedQty - $rejectedQty, 6);
 
                 // INV-04: Tolak penerimaan melebihi sisa kuantitas pesanan
                 $newReceivedTotal = (float) $poItem->received_qty + $acceptedQty;
