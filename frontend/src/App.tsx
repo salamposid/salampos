@@ -315,6 +315,12 @@ export const App: React.FC = () => {
   }, []);
 
   const handleLoginSuccess = (user: any) => {
+    localStorage.removeItem('salampos_cached_customers');
+    localStorage.removeItem('salampos_store_settings');
+    localStorage.removeItem('salampos_crm_settings');
+    catalogService.clearCache();
+    usePosStore.getState().clearCart();
+    usePosStore.getState().setCachedCustomers([]);
     setCurrentUser(user);
     setIsLoginModalOpen(false);
     const role = normalizeUserRole(user?.role, user?.email);

@@ -54,13 +54,14 @@ export const catalogService = {
   async getPosProducts(branchId = 1): Promise<OfflineProduct[]> {
     try {
       if (window.navigator.onLine) {
-        const items = await this.syncPosProducts(branchId);
-        if (items.length > 0) {
-          return items;
-        }
+        return await this.syncPosProducts(branchId);
       }
-    } catch (err) {
-      console.warn('[CatalogService] Online fetch failed, falling back to local Dexie cache:', err);
+    } catch (err: any) {
+      // Jangan fallback ke cache Dexie bila server menolak (400/401/403); hanya saat offline / network error
+      if (err?.response) {
+        throw err;
+      }
+      console.warn('[CatalogService] Network fetch failed, falling back to local Dexie cache:', err);
     }
 
     return this.getCachedPosProducts();
