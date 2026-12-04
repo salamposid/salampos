@@ -219,26 +219,15 @@ export const PlatformTeamScreen: React.FC = () => {
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(s)}
-                          className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:border-teal-400 hover:text-[#0F766E] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          title="Edit Data & Peran Operator"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingStaff(s)}
-                          className="h-8 px-2.5 rounded-lg border border-rose-200 bg-rose-50/60 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                          title="Hapus Operator"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Hapus</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(s)}
+                        className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:border-teal-400 hover:text-[#0F766E] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        title="Edit Data, Peran, atau Hapus Operator"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        <span>Edit</span>
+                      </button>
                     </td>
                   </tr>
                 ))
@@ -326,21 +315,39 @@ export const PlatformTeamScreen: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="flex justify-end space-x-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {saving ? 'Menyimpan...' : editingStaff ? 'Simpan Perubahan' : 'Simpan Operator'}
-                </button>
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                {editingStaff ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = editingStaff;
+                      setIsModalOpen(false);
+                      setDeletingStaff(target);
+                    }}
+                    className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {saving ? 'Menyimpan...' : editingStaff ? 'Simpan Perubahan' : 'Simpan Operator'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

@@ -1,6 +1,6 @@
 {
-  "_OfflineBanner-B4K6DB8V.js": {
-    "file": "assets/OfflineBanner-B4K6DB8V.js",
+  "_OfflineBanner-Dhzy7lxW.js": {
+    "file": "assets/OfflineBanner-Dhzy7lxW.js",
     "name": "OfflineBanner",
     "imports": [
       "_apiClient-UO-6B4Se.js"
@@ -25,23 +25,23 @@
     ]
   },
   "console.html": {
-    "file": "assets/console-Dy4KROh7.js",
+    "file": "assets/console-D8A0y93N.js",
     "name": "console",
     "src": "console.html",
     "isEntry": true,
     "imports": [
       "_apiClient-UO-6B4Se.js",
-      "_OfflineBanner-B4K6DB8V.js"
+      "_OfflineBanner-Dhzy7lxW.js"
     ]
   },
   "index.html": {
-    "file": "assets/main-BIvjQIEv.js",
+    "file": "assets/main-DzaSHss2.js",
     "name": "main",
     "src": "index.html",
     "isEntry": true,
     "imports": [
       "_apiClient-UO-6B4Se.js",
-      "_OfflineBanner-B4K6DB8V.js",
+      "_OfflineBanner-Dhzy7lxW.js",
       "_PublicStorefrontPage-BIL76iaN.js"
     ]
   },
