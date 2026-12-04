@@ -56,6 +56,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/announcements/{id}/toggle', [PlatformConsoleController::class, 'toggleAnnouncement']);
     Route::get('/team', [PlatformConsoleController::class, 'team']);
     Route::post('/team', [PlatformConsoleController::class, 'storeTeamMember']);
+    Route::put('/team/{id}', [PlatformConsoleController::class, 'updateTeamMember']);
+    Route::delete('/team/{id}', [PlatformConsoleController::class, 'deleteTeamMember']);
     Route::post('/team/{id}/role', [PlatformConsoleController::class, 'updateTeamRole']);
     Route::get('/health', [PlatformConsoleController::class, 'health']);
     Route::get('/backups', [PlatformBackupController::class, 'index']);

@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { apiClient } from '../../services/api/apiClient';
-import { UserCog, Plus, RefreshCw, X, CheckCircle2 } from 'lucide-react';
+import { UserCog, Plus, RefreshCw, X, CheckCircle2, AlertCircle, Pencil, Trash2, ShieldAlert } from 'lucide-react';
 
 interface StaffItem {
   id: number;
   name: string;
   email: string;
   role: 'super_admin' | 'platform_finance' | 'platform_support';
-  status: string;
+  status: 'active' | 'inactive' | string;
   created_at: string;
 }
 
@@ -15,13 +15,21 @@ export const PlatformTeamScreen: React.FC = () => {
   const [staff, setStaff] = useState<StaffItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [editingStaff, setEditingStaff] = useState<StaffItem | null>(null);
+  const [deletingStaff, setDeletingStaff] = useState<StaffItem | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'super_admin' | 'platform_finance' | 'platform_support'>('platform_support');
+  const [status, setStatus] = useState<'active' | 'inactive'>('active');
   const [saving, setSaving] = useState(false);
+
+  const showFeedback = (text: string, type: 'success' | 'error' = 'success') => {
+    setFeedback({ text, type });
+    setTimeout(() => setFeedback(null), 4000);
+  };
 
   const loadTeam = async () => {
     setLoading(true);
@@ -40,34 +48,69 @@ export const PlatformTeamScreen: React.FC = () => {
     loadTeam();
   }, []);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingStaff(null);
+    setName('');
+    setEmail('');
+    setPassword('');
+    setRole('platform_support');
+    setStatus('active');
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (member: StaffItem) => {
+    setEditingStaff(member);
+    setName(member.name);
+    setEmail(member.email);
+    setPassword('');
+    setRole(member.role);
+    setStatus(member.status === 'inactive' ? 'inactive' : 'active');
+    setIsModalOpen(true);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setFeedback(null);
     try {
-      await apiClient.post('/platform/team', { name, email, password, role });
-      setName('');
-      setEmail('');
-      setPassword('');
+      if (editingStaff) {
+        const payload: any = { name, email, role, status };
+        if (password.trim()) {
+          payload.password = password;
+        }
+        await apiClient.put(`/platform/team/${editingStaff.id}`, payload);
+        showFeedback('Data & peran operator platform berhasil diperbarui.');
+      } else {
+        await apiClient.post('/platform/team', { name, email, password, role });
+        showFeedback('Anggota tim platform berhasil ditambahkan.');
+      }
       setIsModalOpen(false);
-      setFeedback('Anggota tim platform berhasil ditambahkan.');
       await loadTeam();
-      setTimeout(() => setFeedback(null), 3500);
-    } catch {
-      setFeedback('Gagal menambahkan staf (pastikan email unik & sandi minimal 8 karakter).');
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.message ||
+        (editingStaff
+          ? 'Gagal memperbarui operator platform.'
+          : 'Gagal menambahkan staf (pastikan email unik & sandi minimal 8 karakter).');
+      showFeedback(msg, 'error');
     } finally {
       setSaving(false);
     }
   };
 
-  const handleRoleChange = async (id: number, nextRole: string) => {
+  const handleConfirmDelete = async () => {
+    if (!deletingStaff) return;
+    setSaving(true);
     try {
-      await apiClient.post(`/platform/team/${id}/role`, { role: nextRole });
-      setFeedback('Peran staf platform berhasil diperbarui.');
+      await apiClient.delete(`/platform/team/${deletingStaff.id}`);
+      setDeletingStaff(null);
+      showFeedback('Operator platform berhasil dihapus.');
       await loadTeam();
-      setTimeout(() => setFeedback(null), 3000);
-    } catch {
-      // ignore
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Gagal menghapus operator platform.';
+      setDeletingStaff(null);
+      showFeedback(msg, 'error');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -90,7 +133,7 @@ export const PlatformTeamScreen: React.FC = () => {
         <div>
           <h1 className="text-2xl font-black text-slate-800 tracking-tight flex items-center space-x-2">
             <UserCog className="w-6 h-6 text-[#0D9488]" />
-            <span>Tim Platform & Hak Akses (RBAC)</span>
+            <span>Tim Platform &amp; Hak Akses (RBAC)</span>
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             Kelola akun operator internal SalamPOS (Super Admin, Tim Finance, dan Tim Customer Support).
@@ -102,15 +145,15 @@ export const PlatformTeamScreen: React.FC = () => {
             type="button"
             onClick={loadTeam}
             disabled={loading}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            className="h-9 px-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Muat Ulang</span>
           </button>
           <button
             type="button"
-            onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            onClick={openCreateModal}
+            className="h-9 px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Tambah Operator</span>
@@ -119,9 +162,19 @@ export const PlatformTeamScreen: React.FC = () => {
       </div>
 
       {feedback && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          <span>{feedback}</span>
+        <div
+          className={`p-3 rounded-xl text-xs font-bold flex items-center space-x-2 border ${
+            feedback.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          {feedback.type === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          )}
+          <span>{feedback.text}</span>
         </div>
       )}
 
@@ -130,56 +183,88 @@ export const PlatformTeamScreen: React.FC = () => {
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="py-3.5 px-4">Nama Operator</th>
-                <th className="py-3.5 px-4">Email Login</th>
-                <th className="py-3.5 px-4">Peran RBAC</th>
-                <th className="py-3.5 px-4 text-center">Status</th>
-                <th className="py-3.5 px-4 text-right">Ubah Peran</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Nama Operator</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Email Login</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Peran RBAC</th>
+                <th className="py-3.5 px-4 text-center whitespace-nowrap">Status</th>
+                <th className="py-3.5 px-4 text-right whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {staff.map((s) => (
-                <tr key={s.id} className="hover:bg-slate-50/70">
-                  <td className="py-3.5 px-4 font-bold text-slate-800">{s.name}</td>
-                  <td className="py-3.5 px-4 text-slate-600 font-mono">{s.email}</td>
-                  <td className="py-3.5 px-4">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
-                      {roleLabel(s.role)}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-center">
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {s.status === 'active' ? 'Aktif' : s.status}
-                    </span>
-                  </td>
-                  <td className="py-3.5 px-4 text-right">
-                    <select
-                      value={s.role}
-                      onChange={(e) => handleRoleChange(s.id, e.target.value)}
-                      className="px-2.5 py-1 border border-slate-200 rounded-lg text-[11px] font-bold bg-white cursor-pointer"
-                    >
-                      <option value="super_admin">Super Admin</option>
-                      <option value="platform_finance">Tim Finance</option>
-                      <option value="platform_support">Tim Support</option>
-                    </select>
+              {staff.length === 0 && !loading ? (
+                <tr>
+                  <td colSpan={5} className="py-10 px-4 text-center text-xs text-slate-400">
+                    Belum ada operator internal platform terdaftar.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                staff.map((s) => (
+                  <tr key={s.id} className="hover:bg-slate-50/70">
+                    <td className="py-3.5 px-4 font-bold text-slate-800 whitespace-nowrap">{s.name}</td>
+                    <td className="py-3.5 px-4 text-slate-600 font-mono whitespace-nowrap">{s.email}</td>
+                    <td className="py-3.5 px-4 whitespace-nowrap">
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200 whitespace-nowrap">
+                        {roleLabel(s.role)}
+                      </span>
+                    </td>
+                    <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                      {s.status === 'active' ? (
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Aktif
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                          Nonaktif
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(s)}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:border-teal-400 hover:text-[#0F766E] text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Edit Data & Peran Operator"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingStaff(s)}
+                          className="h-8 px-2.5 rounded-lg border border-rose-200 bg-rose-50/60 hover:bg-rose-100 text-rose-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          title="Hapus Operator"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
+      {/* Modal Tambah / Edit Operator */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-slate-800">Tambah Operator Internal Platform</h3>
-              <button type="button" onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 cursor-pointer">
+              <h3 className="font-bold text-sm text-slate-800">
+                {editingStaff ? 'Edit Operator & Peran RBAC' : 'Tambah Operator Internal Platform'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="p-5 space-y-3.5 text-xs">
+            <form onSubmit={handleSubmit} className="p-5 space-y-3.5 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Nama Lengkap</label>
                 <input
@@ -187,7 +272,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
               <div>
@@ -197,49 +282,106 @@ export const PlatformTeamScreen: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Kata Sandi Minimal 8 Karakter</label>
+                <label className="block font-bold text-slate-700 mb-1">
+                  {editingStaff ? 'Kata Sandi Baru (Opsional)' : 'Kata Sandi Minimal 8 Karakter'}
+                </label>
                 <input
                   type="password"
-                  required
-                  minLength={8}
+                  required={!editingStaff}
+                  minLength={editingStaff ? undefined : 8}
+                  placeholder={editingStaff ? 'Kosongkan jika tidak ingin mengganti sandi' : ''}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">Peran RBAC</label>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as any)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
-                >
-                  <option value="platform_support">Tim Support (Helpdesk & Bantuan)</option>
-                  <option value="platform_finance">Tim Finance (Billing & MRR)</option>
-                  <option value="super_admin">Super Admin (Akses Penuh)</option>
-                </select>
+              <div className={editingStaff ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Peran RBAC</label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as any)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  >
+                    <option value="platform_support">Tim Support (Helpdesk &amp; Bantuan)</option>
+                    <option value="platform_finance">Tim Finance (Billing &amp; MRR)</option>
+                    <option value="super_admin">Super Admin (Akses Penuh)</option>
+                  </select>
+                </div>
+                {editingStaff && (
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Status Akun</label>
+                    <select
+                      value={status}
+                      onChange={(e) => setStatus(e.target.value as 'active' | 'inactive')}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    >
+                      <option value="active">Aktif</option>
+                      <option value="inactive">Nonaktif</option>
+                    </select>
+                  </div>
+                )}
               </div>
               <div className="flex justify-end space-x-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {saving ? 'Menyimpan...' : 'Simpan Operator'}
+                  {saving ? 'Menyimpan...' : editingStaff ? 'Simpan Perubahan' : 'Simpan Operator'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Operator */}
+      {deletingStaff && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden border border-slate-200">
+            <div className="p-5 space-y-3">
+              <div className="flex items-center gap-2.5 text-rose-700">
+                <div className="p-2 bg-rose-50 rounded-xl border border-rose-200">
+                  <ShieldAlert className="w-5 h-5" />
+                </div>
+                <h3 className="font-black text-sm text-slate-900">Hapus Operator Platform?</h3>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Akun <strong className="text-slate-900">{deletingStaff.name}</strong> (
+                <span className="font-mono">{deletingStaff.email}</span>) akan dihapus permanen dan tidak bisa
+                mengakses Platform Console lagi.
+              </p>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setDeletingStaff(null)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleConfirmDelete}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? 'Menghapus...' : 'Ya, Hapus'}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

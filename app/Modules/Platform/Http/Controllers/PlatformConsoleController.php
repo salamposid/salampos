@@ -1908,6 +1908,147 @@ class PlatformConsoleController extends Controller
         return ApiResponse::success(['role' => $validated['role']], 'Peran staf platform berhasil diubah.');
     }
 
+    public function updateTeamMember(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensureSuperAdmin($request)) {
+            return $err;
+        }
+
+        $target = DB::table('users')
+            ->where('id', $id)
+            ->whereIn('role', ['super_admin', 'platform_finance', 'platform_support'])
+            ->first();
+
+        if (!$target) {
+            return ApiResponse::error(
+                title: 'Operator Tidak Ditemukan',
+                message: 'Anggota tim platform tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
+            );
+        }
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'email' => ['required', 'email', 'max:150', 'unique:users,email,' . $id],
+            'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
+            'status' => ['required', 'in:active,inactive'],
+            'password' => ['nullable', 'string', 'min:8', 'max:64'],
+        ]);
+
+        if ((int) $request->user()->id === $id && ($validated['role'] !== 'super_admin' || $validated['status'] !== 'active')) {
+            return ApiResponse::error(
+                title: 'Aksi Ditolak',
+                message: 'Anda tidak dapat menurunkan peran atau menonaktifkan akun Super Admin Anda sendiri.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_SELF_DEMOTE_FORBIDDEN'
+            );
+        }
+
+        if ($target->role === 'super_admin' && ($validated['role'] !== 'super_admin' || $validated['status'] !== 'active')) {
+            $otherSuperAdmins = DB::table('users')
+                ->where('role', 'super_admin')
+                ->where('status', 'active')
+                ->where('id', '!=', $id)
+                ->count();
+            if ($otherSuperAdmins === 0) {
+                return ApiResponse::error(
+                    title: 'Aksi Ditolak',
+                    message: 'Minimal harus ada satu Super Admin aktif di platform.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_LAST_SUPER_ADMIN'
+                );
+            }
+        }
+
+        $updatePayload = [
+            'name' => trim($validated['name']),
+            'email' => strtolower(trim($validated['email'])),
+            'role' => $validated['role'],
+            'status' => $validated['status'],
+            'updated_at' => now(),
+        ];
+
+        if (!empty($validated['password'])) {
+            $updatePayload['password'] = Hash::make($validated['password']);
+        }
+
+        DB::table('users')->where('id', $id)->update($updatePayload);
+
+        if ($validated['status'] !== 'active') {
+            DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+        }
+
+        $this->recordPlatformActivity(
+            $request,
+            'PLATFORM_STAFF_UPDATED',
+            "Memperbarui operator platform \"{$updatePayload['name']}\" (Peran: {$validated['role']}, Status: {$validated['status']}).",
+            'User',
+            $id
+        );
+
+        return ApiResponse::success(['id' => $id], 'Data operator platform berhasil diperbarui.');
+    }
+
+    public function deleteTeamMember(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensureSuperAdmin($request)) {
+            return $err;
+        }
+
+        $target = DB::table('users')
+            ->where('id', $id)
+            ->whereIn('role', ['super_admin', 'platform_finance', 'platform_support'])
+            ->first();
+
+        if (!$target) {
+            return ApiResponse::error(
+                title: 'Operator Tidak Ditemukan',
+                message: 'Anggota tim platform tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_PLATFORM_STAFF_NOT_FOUND'
+            );
+        }
+
+        if ((int) $request->user()->id === $id) {
+            return ApiResponse::error(
+                title: 'Aksi Ditolak',
+                message: 'Anda tidak dapat menghapus akun yang sedang digunakan login.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_SELF_DELETE_FORBIDDEN'
+            );
+        }
+
+        if ($target->role === 'super_admin') {
+            $otherSuperAdmins = DB::table('users')
+                ->where('role', 'super_admin')
+                ->where('status', 'active')
+                ->where('id', '!=', $id)
+                ->count();
+            if ($otherSuperAdmins === 0) {
+                return ApiResponse::error(
+                    title: 'Aksi Ditolak',
+                    message: 'Tidak dapat menghapus satu-satunya Super Admin aktif di platform.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_LAST_SUPER_ADMIN'
+                );
+            }
+        }
+
+        DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
+        DB::table('users')->where('id', $id)->delete();
+
+        $this->recordPlatformActivity(
+            $request,
+            'PLATFORM_STAFF_DELETED',
+            "Menghapus operator platform \"{$target->name}\" ({$target->email}).",
+            'User',
+            $id
+        );
+
+        return ApiResponse::success(['deleted' => true], 'Operator platform berhasil dihapus.');
+    }
+
     public function health(Request $request): JsonResponse
     {
         if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
