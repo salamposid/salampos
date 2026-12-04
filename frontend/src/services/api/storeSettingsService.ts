@@ -202,6 +202,7 @@ export const storeSettingsService = {
     phone?: string;
     role: string;
     password: string;
+    password_confirmation?: string;
     branch_id?: number | null;
   }): Promise<any> {
     const res: any = await apiClient.post('/saas/store-settings/employees', payload);
@@ -212,10 +213,12 @@ export const storeSettingsService = {
     id: number,
     payload: {
       name: string;
+      email?: string;
       phone?: string;
       role: string;
       status: 'active' | 'inactive';
       password?: string;
+      password_confirmation?: string;
       branch_id?: number | null;
     }
   ): Promise<any> {

@@ -255,4 +255,91 @@ class StoreSettingsTest extends TestCase
             'name' => $foreignStaff->name,
         ]);
     }
+
+    public function test_employee_all_branches_and_unified_edit_with_password_confirmation(): void
+    {
+        $suffix = substr((string) uniqid(), -7);
+        $email = 'kasir-semua-' . $suffix . '@example.test';
+        $updatedEmail = 'kasir-updated-' . $suffix . '@example.test';
+
+        // 1. Buat cabang kedua untuk memastikan karyawan "Semua Cabang" bisa login ke cabang manapun
+        $branch2Id = DB::table('branches')->insertGetId([
+            'tenant_id' => 1,
+            'name' => 'Cabang Kedua ' . $suffix,
+            'branch_code' => 'BR2-' . $suffix,
+            'branch_type' => 'store',
+            'status' => 'active',
+            'is_main_branch' => false,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // 2. Buat karyawan dengan branch_id = null (Semua Cabang)
+        $createResponse = $this->actingAs($this->admin, 'sanctum')
+            ->postJson('/api/v2/saas/store-settings/employees', [
+                'name' => 'Kasir Multi Cabang',
+                'email' => $email,
+                'phone' => '081234567890',
+                'role' => 'cashier',
+                'branch_id' => null,
+                'password' => 'rahasia123',
+                'password_confirmation' => 'rahasia123',
+            ])
+            ->assertStatus(201);
+
+        $empId = (int) $createResponse->json('data.id');
+
+        $this->assertDatabaseMissing('user_branch_access', [
+            'tenant_id' => 1,
+            'user_id' => $empId,
+        ]);
+
+        // 3. Login ke cabang kedua harus berhasil
+        $this->postJson('/api/v2/auth/login', [
+            'email' => $email,
+            'password' => 'rahasia123',
+            'branch_id' => $branch2Id,
+        ])->assertStatus(200);
+
+        // 4. Edit email, cabang spesifik, dan password + konfirmasi sekaligus
+        $this->actingAs($this->admin, 'sanctum')
+            ->putJson("/api/v2/saas/store-settings/employees/{$empId}", [
+                'name' => 'Kasir Cabang 2',
+                'email' => $updatedEmail,
+                'phone' => '089876543210',
+                'role' => 'supervisor',
+                'status' => 'active',
+                'branch_id' => $branch2Id,
+                'password' => 'baru12345',
+                'password_confirmation' => 'baru12345',
+            ])
+            ->assertStatus(200);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $empId,
+            'email' => $updatedEmail,
+            'role' => 'supervisor',
+        ]);
+        $this->assertDatabaseHas('user_branch_access', [
+            'tenant_id' => 1,
+            'user_id' => $empId,
+            'branch_id' => $branch2Id,
+        ]);
+
+        // 5. Kembalikan ke "Semua Cabang" (branch_id = null)
+        $this->actingAs($this->admin, 'sanctum')
+            ->putJson("/api/v2/saas/store-settings/employees/{$empId}", [
+                'name' => 'Kasir Cabang Semua',
+                'email' => $updatedEmail,
+                'role' => 'supervisor',
+                'status' => 'active',
+                'branch_id' => null,
+            ])
+            ->assertStatus(200);
+
+        $this->assertDatabaseMissing('user_branch_access', [
+            'tenant_id' => 1,
+            'user_id' => $empId,
+        ]);
+    }
 }

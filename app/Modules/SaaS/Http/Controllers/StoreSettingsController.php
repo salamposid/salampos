@@ -604,7 +604,8 @@ class StoreSettingsController
             'phone' => ['nullable', 'string', 'max:30'],
             'role' => ['required', 'in:cashier,supervisor,admin,owner'],
             'password' => ['required', 'string', 'min:6'],
-            'branch_id' => ['nullable', 'integer'],
+            'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
+            'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         $user = DB::transaction(function () use ($validated, $tenantId) {
@@ -627,26 +628,15 @@ class StoreSettingsController
                 'updated_at' => now(),
             ]);
 
+            $map = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+            $map[(string) $user->id] = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+            $this->putJsonSetting($tenantId, 'employee_branches_meta', $map);
+
             if (!empty($validated['branch_id'])) {
-                $map = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
-                $map[(string) $user->id] = (int) $validated['branch_id'];
-                $this->putJsonSetting($tenantId, 'employee_branches_meta', $map);
-            }
-
-            $targetBranchId = !empty($validated['branch_id'])
-                ? (int) $validated['branch_id']
-                : (int) DB::table('branches')
-                    ->where('tenant_id', $tenantId)
-                    ->where('status', 'active')
-                    ->orderByDesc('is_main_branch')
-                    ->orderBy('id')
-                    ->value('id');
-
-            if ($targetBranchId > 0) {
                 DB::table('user_branch_access')->insert([
                     'tenant_id' => $tenantId,
                     'user_id' => $user->id,
-                    'branch_id' => $targetBranchId,
+                    'branch_id' => (int) $validated['branch_id'],
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
@@ -695,15 +685,18 @@ class StoreSettingsController
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
+            'email' => ['sometimes', 'required', 'email', 'max:150', 'unique:users,email,' . $user->id],
             'phone' => ['nullable', 'string', 'max:30'],
             'role' => ['required', 'in:cashier,supervisor,admin,owner'],
             'status' => ['required', 'in:active,inactive'],
             'password' => ['nullable', 'string', 'min:6'],
-            'branch_id' => ['nullable', 'integer'],
+            'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
+            'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         $oldStaffValues = [
             'name' => $user->name,
+            'email' => $user->email,
             'role' => $user->role,
             'status' => $user->status,
         ];
@@ -714,6 +707,9 @@ class StoreSettingsController
             'role' => $validated['role'],
             'status' => $validated['status'],
         ];
+        if (!empty($validated['email'])) {
+            $update['email'] = strtolower(trim($validated['email']));
+        }
         if (!empty($validated['password'])) {
             $update['password'] = Hash::make($validated['password']);
         }
@@ -727,16 +723,16 @@ class StoreSettingsController
         $map[(string) $user->id] = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
         $this->putJsonSetting($tenantId, 'employee_branches_meta', $map);
 
+        DB::table('user_branch_access')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->delete();
+
         if (!empty($validated['branch_id'])) {
-            $targetBranchId = (int) $validated['branch_id'];
-            DB::table('user_branch_access')
-                ->where('tenant_id', $tenantId)
-                ->where('user_id', $user->id)
-                ->delete();
             DB::table('user_branch_access')->insert([
                 'tenant_id' => $tenantId,
                 'user_id' => $user->id,
-                'branch_id' => $targetBranchId,
+                'branch_id' => (int) $validated['branch_id'],
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);

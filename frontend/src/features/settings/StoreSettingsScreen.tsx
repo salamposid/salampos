@@ -14,7 +14,6 @@ import {
   X,
   ShieldCheck,
   CreditCard,
-  KeyRound,
   ShoppingBag,
   UtensilsCrossed,
   Layers,
@@ -95,8 +94,6 @@ export const StoreSettingsScreen: React.FC = () => {
 
   // Employee Modal
   const [empModalOpen, setEmpModalOpen] = useState(false);
-  const [resetPwdEmp, setResetPwdEmp] = useState<StoreEmployee | null>(null);
-  const [resetPwdForm, setResetPwdForm] = useState({ password: '', password_confirmation: '' });
   const [editingEmp, setEditingEmp] = useState<StoreEmployee | null>(null);
   const [empForm, setEmpForm] = useState({
     name: '',
@@ -106,6 +103,7 @@ export const StoreSettingsScreen: React.FC = () => {
     status: 'active' as 'active' | 'inactive',
     branch_id: '' as string | number,
     password: '',
+    password_confirmation: '',
   });
 
   const showToast = (msg: string) => {
@@ -247,6 +245,7 @@ export const StoreSettingsScreen: React.FC = () => {
         status: emp.status,
         branch_id: emp.branch_id ?? '',
         password: '',
+        password_confirmation: '',
       });
     } else {
       setEditingEmp(null);
@@ -256,8 +255,9 @@ export const StoreSettingsScreen: React.FC = () => {
         phone: '',
         role: 'cashier',
         status: 'active',
-        branch_id: branches[0]?.id ?? '',
+        branch_id: '',
         password: '',
+        password_confirmation: '',
       });
     }
     setEmpModalOpen(true);
@@ -265,19 +265,37 @@ export const StoreSettingsScreen: React.FC = () => {
 
   const handleSaveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editingEmp || empForm.password.length > 0 || empForm.password_confirmation.length > 0) {
+      if (empForm.password.length < 6) {
+        alert('Kata sandi minimal 6 karakter.');
+        return;
+      }
+      if (empForm.password !== empForm.password_confirmation) {
+        alert('Konfirmasi kata sandi tidak cocok.');
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const branchId = empForm.branch_id ? Number(empForm.branch_id) : null;
       if (editingEmp) {
         await storeSettingsService.updateEmployee(editingEmp.id, {
           name: empForm.name,
+          email: empForm.email,
           phone: empForm.phone || undefined,
           role: empForm.role,
           status: empForm.status,
           branch_id: branchId,
-          ...(empForm.password ? { password: empForm.password } : {}),
+          ...(empForm.password
+            ? { password: empForm.password, password_confirmation: empForm.password_confirmation }
+            : {}),
         });
-        showToast('Data karyawan berhasil diperbarui.');
+        showToast(
+          empForm.password
+            ? 'Data karyawan & kata sandi berhasil diperbarui (sesi login lama dicabut).'
+            : 'Data karyawan berhasil diperbarui.'
+        );
       } else {
         await storeSettingsService.createEmployee({
           name: empForm.name,
@@ -285,6 +303,7 @@ export const StoreSettingsScreen: React.FC = () => {
           phone: empForm.phone || undefined,
           role: empForm.role,
           password: empForm.password,
+          password_confirmation: empForm.password_confirmation,
           branch_id: branchId,
         });
         showToast('Akun karyawan baru berhasil dibuat.');
@@ -292,32 +311,7 @@ export const StoreSettingsScreen: React.FC = () => {
       setEmpModalOpen(false);
       await loadAll();
     } catch (err: any) {
-      alert(err?.response?.data?.message || 'Gagal menyimpan akun karyawan.');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleResetEmployeePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!resetPwdEmp) return;
-    if (resetPwdForm.password.length < 6) {
-      alert('Kata sandi baru minimal 6 karakter.');
-      return;
-    }
-    if (resetPwdForm.password !== resetPwdForm.password_confirmation) {
-      alert('Konfirmasi kata sandi baru tidak cocok.');
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      await storeSettingsService.resetEmployeePassword(resetPwdEmp.id, resetPwdForm);
-      showToast(`Kata sandi "${resetPwdEmp.name}" berhasil direset & sesi lamanya dicabut.`);
-      setResetPwdEmp(null);
-      setResetPwdForm({ password: '', password_confirmation: '' });
-    } catch (err: any) {
-      alert(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal mereset kata sandi karyawan.');
+      alert(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal menyimpan akun karyawan.');
     } finally {
       setIsSaving(false);
     }
@@ -725,7 +719,7 @@ export const StoreSettingsScreen: React.FC = () => {
                                   {emp.role}
                                 </span>
                               </td>
-                              <td className="py-3 px-4 text-slate-600">{br?.name || 'Semua / Utama'}</td>
+                              <td className="py-3 px-4 text-slate-600">{br?.name || 'Semua Cabang'}</td>
                               <td className="py-3 px-4 text-center">
                                 <span
                                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -738,28 +732,14 @@ export const StoreSettingsScreen: React.FC = () => {
                                 </span>
                               </td>
                               <td className="py-3 px-4 text-center">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => openEmpModal(emp)}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] font-bold text-[11px] cursor-pointer"
-                                  >
-                                    <Pencil className="w-3 h-3" />
-                                    <span>Edit</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setResetPwdEmp(emp);
-                                      setResetPwdForm({ password: '', password_confirmation: '' });
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] cursor-pointer"
-                                    title="Reset kata sandi karyawan & cabut sesi login lama"
-                                  >
-                                    <KeyRound className="w-3 h-3" />
-                                    <span>Reset Password</span>
-                                  </button>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => openEmpModal(emp)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] font-bold text-[11px] cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
                               </td>
                             </tr>
                           );
@@ -1278,7 +1258,7 @@ export const StoreSettingsScreen: React.FC = () => {
       {/* Modal Tambah/Edit Karyawan */}
       {empModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 border border-slate-100">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-6 border border-slate-100">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <h3 className="text-base font-black text-slate-900">
                 {editingEmp ? 'Edit Akun Karyawan' : 'Tambah Akun Karyawan'}
@@ -1288,152 +1268,122 @@ export const StoreSettingsScreen: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveEmployee} className="space-y-3 text-xs">
-              <input
-                type="text"
-                required
-                value={empForm.name}
-                onChange={(e) => setEmpForm({ ...empForm, name: e.target.value })}
-                placeholder="Nama Lengkap Karyawan"
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
-              />
-              {!editingEmp && (
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Nama Lengkap Karyawan</label>
+                <input
+                  type="text"
+                  required
+                  value={empForm.name}
+                  onChange={(e) => setEmpForm({ ...empForm, name: e.target.value })}
+                  placeholder="Nama Lengkap Karyawan"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Email Login</label>
                 <input
                   type="email"
                   required
                   value={empForm.email}
                   onChange={(e) => setEmpForm({ ...empForm, email: e.target.value })}
                   placeholder="Email Login (mis: kasir2@toko.id)"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
                 />
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="tel"
-                  value={empForm.phone}
-                  onChange={(e) => setEmpForm({ ...empForm, phone: e.target.value })}
-                  placeholder="No. HP / WA"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl tabular-nums outline-none"
-                />
-                <select
-                  value={empForm.role}
-                  onChange={(e) => setEmpForm({ ...empForm, role: e.target.value as any })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold"
-                >
-                  <option value="cashier">Kasir</option>
-                  <option value="supervisor">Supervisor</option>
-                  <option value="admin">Admin Toko</option>
-                  <option value="owner">Owner</option>
-                </select>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={empForm.branch_id}
-                  onChange={(e) => setEmpForm({ ...empForm, branch_id: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold"
-                >
-                  <option value="">Cabang Utama</option>
-                  {branches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-                {editingEmp && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">No. HP</label>
+                  <input
+                    type="tel"
+                    value={empForm.phone}
+                    onChange={(e) => setEmpForm({ ...empForm, phone: e.target.value })}
+                    placeholder="08xxxxxxxxxx"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl tabular-nums outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Peran</label>
                   <select
-                    value={empForm.status}
-                    onChange={(e) => setEmpForm({ ...empForm, status: e.target.value as any })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold"
+                    value={empForm.role}
+                    onChange={(e) => setEmpForm({ ...empForm, role: e.target.value as any })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold outline-none focus:ring-2 focus:ring-[#0D9488]"
                   >
-                    <option value="active">Aktif</option>
-                    <option value="inactive">Nonaktif</option>
+                    <option value="cashier">Kasir</option>
+                    <option value="supervisor">Supervisor</option>
+                    <option value="admin">Admin Toko</option>
+                    <option value="owner">Owner</option>
                   </select>
+                </div>
+              </div>
+              <div className={editingEmp ? 'grid grid-cols-2 gap-2.5' : ''}>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Cabang</label>
+                  <select
+                    value={empForm.branch_id}
+                    onChange={(e) => setEmpForm({ ...empForm, branch_id: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  >
+                    <option value="">Semua Cabang</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {editingEmp && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Status Akun</label>
+                    <select
+                      value={empForm.status}
+                      onChange={(e) => setEmpForm({ ...empForm, status: e.target.value as any })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    >
+                      <option value="active">Aktif</option>
+                      <option value="inactive">Nonaktif</option>
+                    </select>
+                  </div>
                 )}
               </div>
-              <input
-                type="password"
-                required={!editingEmp}
-                minLength={6}
-                value={empForm.password}
-                onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}
-                placeholder={editingEmp ? 'Password baru (kosongkan jika tidak ubah)' : 'Password minimal 6 karakter'}
-                className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none"
-              />
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    {editingEmp ? 'Password Baru (Opsional)' : 'Password'}
+                  </label>
+                  <input
+                    type="password"
+                    required={!editingEmp}
+                    minLength={6}
+                    value={empForm.password}
+                    onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}
+                    placeholder={editingEmp ? 'Kosongkan jika tetap' : 'Minimal 6 karakter'}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Konfirmasi Password</label>
+                  <input
+                    type="password"
+                    required={!editingEmp || empForm.password.length > 0}
+                    minLength={6}
+                    value={empForm.password_confirmation}
+                    onChange={(e) => setEmpForm({ ...empForm, password_confirmation: e.target.value })}
+                    placeholder="Ulangi password"
+                    className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+              </div>
+              {editingEmp && (
+                <p className="text-[11px] text-slate-500">
+                  Isi password baru hanya jika ingin mereset kata sandi karyawan (sesi login lama akan otomatis dicabut).
+                </p>
+              )}
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button type="button" onClick={() => setEmpModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 cursor-pointer">
                   Batal
                 </button>
-                <button type="submit" disabled={isSaving} className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer">
+                <button type="submit" disabled={isSaving} className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer">
                   {isSaving ? 'Menyimpan...' : 'Simpan Karyawan'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Reset Password Karyawan */}
-      {resetPwdEmp && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-amber-600" />
-                <h3 className="text-sm font-black text-slate-900">Reset Kata Sandi Karyawan</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setResetPwdEmp(null)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleResetEmployeePassword} className="p-5 space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
-                <p className="font-bold">{resetPwdEmp.name}</p>
-                <p className="text-[11px] text-amber-700 mt-0.5">
-                  {resetPwdEmp.email} · Seluruh sesi login aktif karyawan ini akan dicabut otomatis setelah reset.
-                </p>
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Kata Sandi Baru</label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  autoFocus
-                  value={resetPwdForm.password}
-                  onChange={(e) => setResetPwdForm({ ...resetPwdForm, password: e.target.value })}
-                  placeholder="Minimal 6 karakter"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Konfirmasi Kata Sandi Baru</label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={resetPwdForm.password_confirmation}
-                  onChange={(e) => setResetPwdForm({ ...resetPwdForm, password_confirmation: e.target.value })}
-                  placeholder="Ulangi kata sandi baru"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setResetPwdEmp(null)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer"
-                >
-                  {isSaving ? 'Mereset...' : 'Reset Kata Sandi'}
                 </button>
               </div>
             </form>

@@ -192,10 +192,15 @@ class AuthController
             ->where('tenant_id', $tenant->id)
             ->where('status', 'active');
 
-        // Jika bukan owner, harus terdaftar di user_branch_access
+        // Jika bukan owner dan memiliki pembatasan cabang di user_branch_access, filter sesuai daftar tersebut.
+        // Jika user_branch_access kosong untuk user ini, artinya karyawan memiliki akses "Semua Cabang".
         $isOwner = ((int) $tenant->owner_user_id === (int) $user->id);
+        $hasBranchRestrictions = !$isOwner && DB::table('user_branch_access')
+            ->where('user_id', $user->id)
+            ->where('tenant_id', $tenant->id)
+            ->exists();
 
-        if (!$isOwner) {
+        if ($hasBranchRestrictions) {
             $branchQuery->whereExists(function ($query) use ($user, $tenant) {
                 $query->select(DB::raw(1))
                     ->from('user_branch_access')
@@ -207,6 +212,8 @@ class AuthController
 
         if ($branchId) {
             $branchQuery->where('branches.id', (int) $branchId);
+        } else {
+            $branchQuery->orderByDesc('is_main_branch')->orderBy('id');
         }
 
         $branch = $branchQuery->first();
