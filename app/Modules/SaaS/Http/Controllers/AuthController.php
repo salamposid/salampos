@@ -172,9 +172,27 @@ class AuthController
                 }
                 $q->orWhere('tenants.slug', $tenantIdentifier);
             });
+            $tenant = $tenantQuery->select('tenants.*')->first();
+        } else {
+            // AUTH-05: Bila user memiliki >1 tenant aktif tanpa tenant_id eksplisit, minta pemilihan tenant (jangan asal ambil baris pertama)
+            $availableTenants = $tenantQuery->orderBy('tenants.id')->select('tenants.*')->get();
+            if ($availableTenants->count() > 1) {
+                return ApiResponse::error(
+                    title: 'Pilih Toko Tujuan',
+                    message: 'Akun Anda terdaftar di beberapa toko. Sertakan tenant_id untuk memilih toko yang ingin dimasuki.',
+                    statusCode: Response::HTTP_CONFLICT,
+                    errorCode: 'ERR_TENANT_SELECTION_REQUIRED',
+                    errors: [
+                        'tenants' => $availableTenants->map(fn ($t) => [
+                            'id' => (int) $t->id,
+                            'name' => $t->name,
+                            'slug' => $t->slug,
+                        ])->values()->all(),
+                    ]
+                );
+            }
+            $tenant = $availableTenants->first();
         }
-
-        $tenant = $tenantQuery->select('tenants.*')->first();
 
         if (!$tenant) {
             return ApiResponse::error(

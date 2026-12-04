@@ -17,10 +17,74 @@ use Symfony\Component\HttpFoundation\Response;
 
 class StoreSettingsController
 {
+    protected function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+
+        return $tenantId;
+    }
+
     protected function isAdminRole(Request $request): bool
     {
-        $role = strtolower((string) ($request->user()?->role ?? 'cashier'));
-        return in_array($role, ['owner', 'admin', 'super_admin', 'manager', 'supervisor'], true);
+        $user = $request->user();
+        if (!$user) {
+            return false;
+        }
+
+        $globalRole = strtolower((string) ($user->role ?? 'cashier'));
+        if ($globalRole === 'super_admin') {
+            return true;
+        }
+
+        $tenantId = (int) ($user->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0 || !$user->canAccessTenant($tenantId)) {
+            return false;
+        }
+
+        // Owner resmi tenant selalu memiliki hak admin pada tenant tersebut
+        $isTenantOwner = DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('owner_user_id', $user->id)
+            ->exists();
+        if ($isTenantOwner) {
+            return true;
+        }
+
+        // AUTH-02: Bila user memiliki user_role_assignments pada tenant aktif, gunakan role efektif pada tenant/cabang tersebut
+        $hasTenantAssignments = DB::table('user_role_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->exists();
+
+        if ($hasTenantAssignments) {
+            $branchId = $request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null;
+            $roleNames = DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $tenantId)
+                ->where('ura.user_id', $user->id)
+                ->when($branchId, function ($q) use ($branchId) {
+                    $q->where(function ($sub) use ($branchId) {
+                        $sub->whereNull('ura.branch_id')
+                            ->orWhere('ura.branch_id', $branchId);
+                    });
+                })
+                ->pluck('r.name')
+                ->map(static fn ($name) => strtolower((string) $name))
+                ->all();
+
+            return count(array_intersect($roleNames, ['owner', 'admin', 'manager', 'supervisor'])) > 0;
+        }
+
+        return in_array($globalRole, ['owner', 'admin', 'manager', 'supervisor'], true);
     }
 
     protected function forbidNonAdmin(): JsonResponse
@@ -76,7 +140,7 @@ class StoreSettingsController
 
     public function index(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $tenant = DB::table('tenants')->where('id', $tenantId)->first();
         if (!$tenant) {
@@ -200,7 +264,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'legal_name' => ['nullable', 'string', 'max:200'],
@@ -265,7 +329,7 @@ class StoreSettingsController
 
     public function entitlements(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         return ApiResponse::success(
             $entitlementService->getEffectiveEntitlements($tenantId),
             'Informasi paket langganan, kuota, dan modul aktif.'
@@ -326,7 +390,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
             'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
@@ -432,7 +496,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         if ($quotaErr = $entitlementService->checkQuota($tenantId, 'branches')) {
             return ApiResponse::error(
                 title: $quotaErr['title'],
@@ -521,7 +585,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $branch = DB::table('branches')->where('tenant_id', $tenantId)->where('id', $id)->first();
         if (!$branch) {
             return ApiResponse::error(title: 'Cabang Tidak Ditemukan', message: 'Data cabang tidak ditemukan.', statusCode: Response::HTTP_NOT_FOUND);
@@ -589,7 +653,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         if ($quotaErr = $entitlementService->checkQuota($tenantId, 'cashiers')) {
             return ApiResponse::error(
                 title: $quotaErr['title'],
@@ -672,7 +736,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         // Hanya boleh mengubah karyawan yang benar-benar anggota aktif tenant ini
         $user = User::query()
             ->where('id', $id)
@@ -772,7 +836,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $user = User::query()
             ->where('id', $id)
             ->where('role', '!=', 'super_admin')
@@ -825,7 +889,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'require_open_shift' => ['required', 'boolean'],
             'default_opening_cash' => ['required', 'integer', 'min:0'],
@@ -879,7 +943,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'enable_fnb_mode' => ['required', 'boolean'],
             'enable_multi_unit' => ['required', 'boolean'],
@@ -924,7 +988,7 @@ class StoreSettingsController
             return $this->forbidNonAdmin();
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'tax_enabled' => ['required', 'boolean'],
             'tax_name' => ['required', 'string', 'max:50'],

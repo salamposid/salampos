@@ -36,22 +36,55 @@ class EnsureTenantRole
             return $next($request);
         }
 
-        $tenantId = app(TenantContext::class)->hasTenant()
-            ? app(TenantContext::class)->id()
+        $tenantContext = app(TenantContext::class);
+        $tenantId = $tenantContext->hasTenant()
+            ? $tenantContext->id()
             : (int) ($user->resolveActiveTenantId() ?? 0);
 
-        $assignedRoles = [];
+        $branchId = $request->header('X-Branch-ID')
+            ? (int) $request->header('X-Branch-ID')
+            : ($tenantContext->branchId() ?? $user->resolveActiveBranchId());
+
+        $effectiveRoles = [];
         if ($tenantId > 0) {
-            $assignedRoles = DB::table('user_role_assignments as ura')
-                ->join('roles as r', 'r.id', '=', 'ura.role_id')
-                ->where('ura.tenant_id', $tenantId)
-                ->where('ura.user_id', $user->id)
-                ->pluck('r.name')
-                ->map(static fn ($name) => strtolower((string) $name))
-                ->all();
+            $isTenantOwner = DB::table('tenants')
+                ->where('id', $tenantId)
+                ->where('owner_user_id', $user->id)
+                ->exists();
+            if ($isTenantOwner) {
+                $effectiveRoles[] = 'owner';
+            }
+
+            $hasAnyTenantAssignment = DB::table('user_role_assignments')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->exists();
+
+            if ($hasAnyTenantAssignment) {
+                // AUTH-03: Filter assignment berdasarkan cabang aktif (branch_id = null berlaku di semua cabang)
+                $assignedRoles = DB::table('user_role_assignments as ura')
+                    ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                    ->where('ura.tenant_id', $tenantId)
+                    ->where('ura.user_id', $user->id)
+                    ->when($branchId && $branchId > 0, function ($q) use ($branchId) {
+                        $q->where(function ($sub) use ($branchId) {
+                            $sub->whereNull('ura.branch_id')
+                                ->orWhere('ura.branch_id', $branchId);
+                        });
+                    })
+                    ->pluck('r.name')
+                    ->map(static fn ($name) => strtolower((string) $name))
+                    ->all();
+
+                $effectiveRoles = array_merge($effectiveRoles, $assignedRoles);
+            } else {
+                $effectiveRoles[] = $baseRole;
+            }
+        } else {
+            $effectiveRoles[] = $baseRole;
         }
 
-        $effectiveRoles = array_unique(array_filter(array_merge([$baseRole], $assignedRoles)));
+        $effectiveRoles = array_unique(array_filter($effectiveRoles));
         if (count(array_intersect($effectiveRoles, $normalizedAllowed)) === 0) {
             return ApiResponse::error(
                 title: 'Akses Ditolak',

@@ -12,11 +12,12 @@ class PermissionService
     ) {}
 
     /**
-     * Resolve and build AccessContext for the active user in the active tenant.
+     * Resolve and build AccessContext for the active user in the active tenant (and active branch — AUTH-04).
      */
-    public function resolveAccessContext(int $userId, ?int $tenantId = null): AccessContext
+    public function resolveAccessContext(int $userId, ?int $tenantId = null, ?int $branchId = null): AccessContext
     {
         $tenantId = $tenantId ?? $this->tenantContext->id();
+        $effectiveBranchId = $branchId ?? $this->tenantContext->branchId();
 
         // 1. Cek apakah user adalah owner tenant
         $tenant = DB::table('tenants')
@@ -33,11 +34,17 @@ class PermissionService
             ->map(fn($id) => (int)$id)
             ->all();
 
-        // 3. Ambil role assignments
+        // 3. Ambil role assignments yang berlaku pada cabang aktif (branch_id = null atau cocok dengan cabang aktif)
         $assignments = DB::table('user_role_assignments')
             ->join('roles', 'user_role_assignments.role_id', '=', 'roles.id')
             ->where('user_role_assignments.tenant_id', $tenantId)
             ->where('user_role_assignments.user_id', $userId)
+            ->when($effectiveBranchId !== null && $effectiveBranchId > 0, function ($q) use ($effectiveBranchId) {
+                $q->where(function ($sub) use ($effectiveBranchId) {
+                    $sub->whereNull('user_role_assignments.branch_id')
+                        ->orWhere('user_role_assignments.branch_id', $effectiveBranchId);
+                });
+            })
             ->select('roles.id as role_id', 'roles.name as role_name', 'user_role_assignments.branch_id')
             ->get();
 
@@ -75,7 +82,7 @@ class PermissionService
             return false;
         }
 
-        $access = $this->resolveAccessContext((int)$user->id);
+        $access = $this->resolveAccessContext((int)$user->id, null, $branchId);
 
         if (!$access->hasPermission($permission)) {
             return false;
