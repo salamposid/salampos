@@ -37,6 +37,8 @@ class PosOfflineSyncController
             'transactions.*.recipient_id' => ['sometimes', 'nullable', 'integer'],
             'transactions.*.recipient_name' => ['sometimes', 'nullable', 'string', 'max:150'],
             'transactions.*.discount_amount' => ['sometimes', 'numeric', 'min:0'],
+            'transactions.*.transaction_discount_amount' => ['sometimes', 'numeric', 'min:0'],
+            'transactions.*.transaction_discount_percent' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'transactions.*.notes' => ['sometimes', 'nullable', 'string'],
         ]);
 
@@ -298,7 +300,8 @@ class PosOfflineSyncController
                         'order_type' => 'pos',
                         'items' => $tx['items'],
                         'payments' => $payments,
-                        'discount_amount' => (float) ($tx['discount_amount'] ?? 0),
+                        'transaction_discount_amount' => (float) ($tx['transaction_discount_amount'] ?? $tx['discount_amount'] ?? 0),
+                        'transaction_discount_percent' => (float) ($tx['transaction_discount_percent'] ?? 0),
                         'notes' => $tx['notes'] ?? 'Sinkronisasi Transaksi Offline POS',
                     ]);
 

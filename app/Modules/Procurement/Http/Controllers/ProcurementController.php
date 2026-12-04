@@ -31,7 +31,7 @@ class ProcurementController
      */
     public function suppliers(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $search = $request->query('q');
 
         $query = Supplier::withoutGlobalScopes()
@@ -70,7 +70,7 @@ class ProcurementController
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $code = $validated['code'] ?? ('SUPP-' . strtoupper(Str::random(6)));
 
         $supplier = Supplier::withoutGlobalScopes()->create([
@@ -115,7 +115,7 @@ class ProcurementController
      */
     public function showSupplier(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $supplier = Supplier::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -171,7 +171,7 @@ class ProcurementController
      */
     public function updateSupplier(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $supplier = Supplier::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -209,7 +209,7 @@ class ProcurementController
      */
     public function toggleSupplierStatus(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $supplier = Supplier::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -231,7 +231,7 @@ class ProcurementController
      */
     public function destroySupplier(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $supplier = Supplier::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -270,8 +270,8 @@ class ProcurementController
             'notes' => ['nullable', 'string'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
-        $branchId = (int) ($request->header('X-Branch-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId);
         $user = $request->user();
 
         $po = $this->poService->createPurchaseOrder(
@@ -293,7 +293,7 @@ class ProcurementController
      */
     public function orders(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $branchId = $request->header('X-Branch-ID');
 
         $query = PurchaseOrder::withoutGlobalScopes()
@@ -316,7 +316,7 @@ class ProcurementController
      */
     public function showOrder(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $order = PurchaseOrder::withoutGlobalScopes()
             ->with(['supplier', 'items.variant.product', 'items.unit'])
@@ -333,7 +333,7 @@ class ProcurementController
      */
     public function receipts(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $receipts = GoodsReceipt::withoutGlobalScopes()
             ->with(['supplier', 'warehouse', 'purchaseOrder', 'items.variant.product'])
@@ -363,7 +363,7 @@ class ProcurementController
             'notes' => ['nullable', 'string'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
         $gr = $this->grService->receiveFromPurchaseOrder(
@@ -386,7 +386,7 @@ class ProcurementController
      */
     public function invoices(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $supplierId = $request->query('supplier_id') ? (int) $request->query('supplier_id') : null;
         $status = $request->query('status');
         $search = $request->query('q');
@@ -428,8 +428,8 @@ class ProcurementController
             'notes' => ['nullable', 'string'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
-        $branchId = (int) ($request->header('X-Branch-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId);
         $user = $request->user();
 
         $invoice = $this->invoiceService->createSupplierInvoice(
@@ -457,7 +457,7 @@ class ProcurementController
      */
     public function showInvoice(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $invoice = $this->invoiceService->getInvoiceDetail($tenantId, $id);
 
         return ApiResponse::success($invoice, 'Detail Faktur Tagihan Supplier.');
@@ -476,7 +476,7 @@ class ProcurementController
             'allocation_method' => ['nullable', 'in:value,quantity,weight,volume'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $landedCost = $this->invoiceService->recordLandedCost(
             tenantId: $tenantId,
@@ -488,5 +488,37 @@ class ProcurementController
         );
 
         return ApiResponse::success($landedCost, 'Biaya landed cost berhasil dicatat dan dialokasikan ke barang penerimaan.', Response::HTTP_CREATED);
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+
+        return $tenantId;
+    }
+
+    private function resolveBranchId(Request $request, int $tenantId): int
+    {
+        $user = $request->user();
+        $branchId = (int) ($request->header('X-Branch-ID') ?? $user?->resolveActiveBranchId() ?? 0);
+
+        if ($branchId <= 0) {
+            abort(400, 'Cabang tidak teridentifikasi.');
+        }
+
+        if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke cabang ini.');
+        }
+
+        return $branchId;
     }
 }

@@ -28,7 +28,7 @@ class InventoryController
      */
     public function balances(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouseId = $request->query('warehouse_id');
         $variantId = $request->query('product_variant_id');
 
@@ -80,7 +80,7 @@ class InventoryController
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouseId = (int) $validated['warehouse_id'];
         $variantId = (int) $validated['product_variant_id'];
         $user = $request->user();
@@ -184,7 +184,7 @@ class InventoryController
      */
     public function transactions(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouseId = $request->query('warehouse_id');
 
         $query = InventoryTransaction::withoutGlobalScopes()
@@ -207,7 +207,7 @@ class InventoryController
      */
     public function warehouses(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouses = DB::table('warehouses as w')
             ->leftJoin('branches as b', 'b.id', '=', 'w.branch_id')
             ->where('w.tenant_id', $tenantId)
@@ -227,7 +227,7 @@ class InventoryController
      */
     public function createWarehouse(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'warehouse_code' => ['required', 'string', 'max:50'],
@@ -280,7 +280,7 @@ class InventoryController
      */
     public function updateWarehouse(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouse = Warehouse::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', $id)
@@ -363,7 +363,7 @@ class InventoryController
      */
     public function transfers(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $transfers = StockTransfer::withoutGlobalScopes()
             ->with(['sourceWarehouse', 'destinationWarehouse', 'items.variant.product'])
             ->where('tenant_id', $tenantId)
@@ -379,7 +379,7 @@ class InventoryController
      */
     public function createTransfer(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
         $validated = $request->validate([
@@ -409,7 +409,7 @@ class InventoryController
      */
     public function lowStockAlerts(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouseId = $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null;
 
         $alerts = $this->inventoryService->getLowStockAlerts($tenantId, $warehouseId);
@@ -423,7 +423,7 @@ class InventoryController
      */
     public function setReorderPoint(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'warehouse_id' => ['required', 'integer'],
@@ -451,7 +451,7 @@ class InventoryController
      */
     public function stockCountSessions(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $warehouseId = $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null;
         $status = $request->query('status');
         $perPage = (int) ($request->query('per_page', 20));
@@ -472,7 +472,7 @@ class InventoryController
      */
     public function createStockCountSession(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
         $validated = $request->validate([
@@ -507,7 +507,7 @@ class InventoryController
      */
     public function showStockCountSession(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $session = $this->opnameService->getSessionDetail($tenantId, $id);
 
@@ -520,7 +520,7 @@ class InventoryController
      */
     public function updateStockCountItems(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
@@ -540,11 +540,27 @@ class InventoryController
      */
     public function adjustStockCountSession(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
         $result = $this->opnameService->reconcileAndAdjust($tenantId, $id, $user?->id);
 
         return ApiResponse::success($result, 'Penyesuaian selisih stok opname berhasil diproses dan saldo stok telah diperbarui.');
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+
+        return $tenantId;
     }
 }
