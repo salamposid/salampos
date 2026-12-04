@@ -164,8 +164,33 @@ class PosSalesService
             $recipientName,
             $payload
         ) {
-            // Validasi shift kasir jika cashier_shift_id diberikan
+            // Validasi POS Terminal jika pos_terminal_id diberikan
+            if ($posTerminalId) {
+                $terminalValid = DB::table('pos_terminals')
+                    ->where('id', $posTerminalId)
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->where('status', 'active')
+                    ->exists();
+                if (!$terminalValid) {
+                    throw new RuntimeException("Terminal POS tidak valid atau tidak aktif pada cabang ini.");
+                }
+            }
+
+            // Validasi shift kasir secara menyeluruh jika cashier_shift_id diberikan,
+            // atau tolak bila toko mewajibkan shift terbuka (require_open_shift = true) untuk transaksi POS online.
             $shift = null;
+            if (!$cashierShiftId && $orderType === 'pos' && empty($offlineSaleUuid)) {
+                $shiftSettingRow = DB::table('tenant_settings')
+                    ->where('tenant_id', $tenantId)
+                    ->where('setting_key', 'store_shift_settings')
+                    ->value('setting_value');
+                $shiftSettings = is_string($shiftSettingRow) ? json_decode($shiftSettingRow, true) : null;
+                if (is_array($shiftSettings) && !empty($shiftSettings['require_open_shift'])) {
+                    throw new RuntimeException("Shift kasir wajib dibuka sebelum melakukan transaksi penjualan.");
+                }
+            }
+
             if ($cashierShiftId) {
                 $shift = CashierShift::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
@@ -174,6 +199,36 @@ class PosSalesService
                     ->first();
                 if (!$shift || $shift->status !== 'open') {
                     throw new RuntimeException("Shift kasir tidak aktif atau tidak ditemukan.");
+                }
+
+                if ((int) $shift->branch_id !== $branchId) {
+                    throw new RuntimeException("Shift kasir tidak berasal dari cabang aktif.");
+                }
+
+                if ((int) $shift->user_id !== $userId && !$this->isShiftSupervisorAuthorized($tenantId, $branchId, $userId)) {
+                    throw new RuntimeException("Anda tidak berwenang menggunakan shift kasir milik pengguna lain.");
+                }
+
+                if ($shift->cash_register_id) {
+                    $registerValid = DB::table('cash_registers')
+                        ->where('id', $shift->cash_register_id)
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $branchId)
+                        ->exists();
+                    if (!$registerValid) {
+                        throw new RuntimeException("Cash register pada shift kasir tidak sesuai dengan cabang aktif.");
+                    }
+                }
+
+                if ($shift->pos_terminal_id) {
+                    $shiftTerminalValid = DB::table('pos_terminals')
+                        ->where('id', $shift->pos_terminal_id)
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $branchId)
+                        ->exists();
+                    if (!$shiftTerminalValid || ($posTerminalId && (int) $shift->pos_terminal_id !== $posTerminalId)) {
+                        throw new RuntimeException("Terminal POS tidak sesuai dengan shift kasir yang dipilih.");
+                    }
                 }
             }
 
@@ -499,5 +554,36 @@ class PosSalesService
             ->where('tenant_id', $tenantId)
             ->orderBy('sort_order')
             ->first();
+    }
+
+    /**
+     * Cek apakah user memiliki otorisasi supervisor/admin/owner pada tenant/cabang
+     * untuk mengoperasikan shift kasir milik kasir lain.
+     */
+    protected function isShiftSupervisorAuthorized(int $tenantId, int $branchId, int $userId): bool
+    {
+        $isTenantOwner = DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('owner_user_id', $userId)
+            ->exists();
+        if ($isTenantOwner) {
+            return true;
+        }
+
+        $userRole = strtolower((string) (DB::table('users')->where('id', $userId)->value('role') ?? ''));
+        if (in_array($userRole, ['super_admin', 'owner', 'admin', 'supervisor'], true)) {
+            return true;
+        }
+
+        return DB::table('user_role_assignments')
+            ->join('roles', 'user_role_assignments.role_id', '=', 'roles.id')
+            ->where('user_role_assignments.tenant_id', $tenantId)
+            ->where('user_role_assignments.user_id', $userId)
+            ->where(function ($q) use ($branchId) {
+                $q->whereNull('user_role_assignments.branch_id')
+                    ->orWhere('user_role_assignments.branch_id', $branchId);
+            })
+            ->whereIn('roles.slug', ['owner', 'admin', 'supervisor', 'manager'])
+            ->exists();
     }
 }

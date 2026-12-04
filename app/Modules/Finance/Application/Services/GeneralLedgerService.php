@@ -285,16 +285,20 @@ class GeneralLedgerService
         $lines = [];
 
         // 1. Pengakuan Kas & Piutang (Debit dipisah proporsional agar tidak terjadi pengakuan ganda)
-        $grandTotal = (float) $sale->grand_total;
-        $paidAmount = min($grandTotal, max(0.0, (float) $sale->paid_amount));
+        $grandTotal = round((float) $sale->grand_total, 4);
+        $roundingAmount = round((float) ($sale->rounding_amount ?? 0.0), 4);
+        $taxAmount = round((float) ($sale->tax_amount ?? 0.0), 4);
+        $paidAmount = min($grandTotal, max(0.0, round((float) $sale->paid_amount, 4)));
         $unpaidAmount = max(0.0, round($grandTotal - $paidAmount, 4));
+        $bankAccId = $mappings['bank_account'] ?? null;
+        $settlementAccId = $cashAccId ?: $bankAccId;
 
-        if ($paidAmount > 0.0001 && $cashAccId) {
+        if ($paidAmount > 0.0001 && $settlementAccId) {
             $lines[] = [
-                'account_id' => $cashAccId,
+                'account_id' => $settlementAccId,
                 'debit' => $paidAmount,
                 'credit' => 0.0,
-                'description' => "Penerimaan Kas Penjualan {$sale->invoice_number}",
+                'description' => "Penerimaan Kas/Bank Penjualan {$sale->invoice_number}",
             ];
         }
 
@@ -306,7 +310,7 @@ class GeneralLedgerService
                 'description' => "Piutang Penjualan Tempo {$sale->invoice_number}",
             ];
         } elseif ($paidAmount <= 0.0001 && $grandTotal > 0.0001) {
-            $fallbackAccount = $receivableAccId ?: $cashAccId;
+            $fallbackAccount = $receivableAccId ?: $settlementAccId;
             $lines[] = [
                 'account_id' => $fallbackAccount,
                 'debit' => $grandTotal,
@@ -315,23 +319,46 @@ class GeneralLedgerService
             ];
         }
 
-        // 2. Pengakuan Pendapatan Bersih (Kredit)
-        $netRevenue = (float) $sale->subtotal - (float) $sale->discount_amount + (float) $sale->additional_charges_amount;
-        $lines[] = [
-            'account_id' => $revenueAccId,
-            'debit' => 0.0,
-            'credit' => $netRevenue,
-            'description' => "Pendapatan Penjualan {$sale->invoice_number}",
-        ];
-
-        // 3. Pengakuan Utang Pajak PPN jika ada (Kredit)
-        if ((float) $sale->tax_amount > 0 && $taxAccId) {
+        // 2. Pengakuan Utang Pajak PPN jika ada (Kredit)
+        $postedTax = ($taxAmount > 0.0001 && $taxAccId) ? $taxAmount : 0.0;
+        if ($postedTax > 0.0001) {
             $lines[] = [
                 'account_id' => $taxAccId,
                 'debit' => 0.0,
-                'credit' => (float) $sale->tax_amount,
+                'credit' => $postedTax,
                 'description' => "PPN Keluaran {$sale->invoice_number}",
             ];
+        }
+
+        // 3. Pengakuan Pendapatan Bersih (Kredit) — konsisten terhadap grand_total, pajak, dan pembulatan
+        $netRevenue = round($grandTotal - $roundingAmount - $postedTax, 4);
+        if ($netRevenue > 0.0001) {
+            $lines[] = [
+                'account_id' => $revenueAccId,
+                'debit' => 0.0,
+                'credit' => $netRevenue,
+                'description' => "Pendapatan Penjualan {$sale->invoice_number}",
+            ];
+        }
+
+        // 4. Penjurnalan Selisih Pembulatan Kasir (Pembulatan positif = Kredit, negatif = Debit)
+        if (abs($roundingAmount) > 0.0001) {
+            $roundingAccId = $this->resolveRoundingAccountId($tenantId, $mappings);
+            if ($roundingAmount > 0) {
+                $lines[] = [
+                    'account_id' => $roundingAccId,
+                    'debit' => 0.0,
+                    'credit' => $roundingAmount,
+                    'description' => "Selisih Pembulatan Positif {$sale->invoice_number}",
+                ];
+            } else {
+                $lines[] = [
+                    'account_id' => $roundingAccId,
+                    'debit' => abs($roundingAmount),
+                    'credit' => 0.0,
+                    'description' => "Selisih Pembulatan Negatif {$sale->invoice_number}",
+                ];
+            }
         }
 
         // 4. Pengakuan Beban Pokok Penjualan (HPP) & Penurunan Persediaan (Perpetual Inventory)
@@ -438,5 +465,42 @@ class GeneralLedgerService
                 'created_by_user_id' => $userId,
             ]);
         });
+    }
+
+    /**
+     * Resolusi akun Selisih Pembulatan Kasir (4-2100) dari AccountMapping atau auto-inisialisasi untuk tenant lama.
+     */
+    protected function resolveRoundingAccountId(int $tenantId, array $mappings): int
+    {
+        if (!empty($mappings['rounding_variance'])) {
+            return (int) $mappings['rounding_variance'];
+        }
+
+        $coa = ChartOfAccount::withoutGlobalScopes()->firstOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'account_code' => '4-2100',
+            ],
+            [
+                'account_name' => 'Selisih Pembulatan Kasir',
+                'type' => 'revenue',
+                'normal_balance' => 'credit',
+                'is_system' => true,
+                'is_active' => true,
+            ]
+        );
+
+        AccountMapping::withoutGlobalScopes()->updateOrCreate(
+            [
+                'tenant_id' => $tenantId,
+                'event_type' => 'rounding_variance',
+            ],
+            [
+                'account_id' => $coa->id,
+                'description' => 'Pemetaan otomatis rounding_variance ke Selisih Pembulatan Kasir',
+            ]
+        );
+
+        return (int) $coa->id;
     }
 }

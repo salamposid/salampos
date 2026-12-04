@@ -41,10 +41,16 @@ class PosOfflineSyncController
         ]);
 
         $user = $request->user();
-        $context = app(TenantContext::class);
-        $tenantId = $context->hasTenant()
-            ? $context->id()
-            : (int) ($user?->resolveActiveTenantId() ?? 0);
+        $tenantId = $this->resolveExplicitTenantId($request, $user);
+
+        if ($tenantId === -1) {
+            return ApiResponse::error(
+                title: 'Tenant Harus Dipilih Eksplisit',
+                message: 'Akun Anda terhubung ke beberapa toko. Sertakan header X-Tenant-ID secara eksplisit untuk sinkronisasi offline.',
+                statusCode: Response::HTTP_BAD_REQUEST,
+                errorCode: 'ERR_TENANT_EXPLICIT_REQUIRED'
+            );
+        }
 
         if ($tenantId <= 0) {
             return ApiResponse::error(
@@ -55,7 +61,16 @@ class PosOfflineSyncController
             );
         }
 
-        $branchId = (int) ($request->header('X-Branch-ID') ?? $user?->resolveActiveBranchId() ?? 0);
+        if (!$user || !$user->canAccessTenant($tenantId)) {
+            return ApiResponse::error(
+                title: 'Akses Tenant Ditolak',
+                message: 'Akun Anda tidak memiliki keanggotaan aktif pada tenant yang diminta.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_TENANT_ACCESS'
+            );
+        }
+
+        $branchId = (int) ($request->header('X-Branch-ID') ?? $this->resolveSingleBranchId($user, $tenantId));
         if ($branchId <= 0) {
             return ApiResponse::error(
                 title: 'Cabang Tidak Teridentifikasi',
@@ -65,14 +80,10 @@ class PosOfflineSyncController
             );
         }
 
-        $branchExists = DB::table('branches')
-            ->where('id', $branchId)
-            ->where('tenant_id', $tenantId)
-            ->exists();
-        if (!$branchExists) {
+        if (!$user->canAccessBranch($branchId, $tenantId)) {
             return ApiResponse::error(
-                title: 'Cabang Tidak Valid',
-                message: 'Cabang yang dipilih bukan milik tenant aktif.',
+                title: 'Akses Cabang Ditolak',
+                message: 'Anda tidak memiliki hak akses aktif pada cabang yang diminta.',
                 statusCode: Response::HTTP_FORBIDDEN,
                 errorCode: 'ERR_FORBIDDEN_BRANCH_ACCESS'
             );
@@ -124,31 +135,10 @@ class PosOfflineSyncController
         }
         $warehouseId = (int) $warehouse->id;
 
-        // Deterministic UUID jika batch_id bukan UUID standar agar retry batch tetap terlacak
+        // Deterministic UUID jika batch_id bukan UUID standar agar retry batch tetap terlacak per tenant
         $batchUuid = Str::isUuid($validated['batch_id'])
-            ? $validated['batch_id']
+            ? strtolower($validated['batch_id'])
             : $this->deterministicUuid($tenantId . ':' . $validated['batch_id']);
-
-        $existingBatch = DB::table('offline_sync_batches')
-            ->where('batch_uuid', $batchUuid)
-            ->first();
-
-        if ($existingBatch) {
-            $batchId = (int) $existingBatch->id;
-        } else {
-            $batchId = DB::table('offline_sync_batches')->insertGetId([
-                'tenant_id' => $tenantId,
-                'pos_terminal_id' => $terminalId,
-                'batch_uuid' => $batchUuid,
-                'total_records' => count($validated['transactions']),
-                'processed_records' => 0,
-                'failed_records' => 0,
-                'status' => 'processing',
-                'synced_by_user_id' => $user->id,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
 
         // Fallback metode bayar tunai milik tenant bila payload offline legacy tidak menyertakan array payments
         $defaultCashMethodId = DB::table('payment_methods')
@@ -157,120 +147,292 @@ class PosOfflineSyncController
             ->where('type', 'cash')
             ->value('id');
 
-        $processedCount = 0;
-        $failedCount = 0;
-        $syncedSaleIds = [];
-        $errors = [];
-
-        foreach ($validated['transactions'] as $tx) {
-            $itemUuid = (string) $tx['offline_sale_uuid'];
-            $syncItemId = null;
-
-            $existingSyncItem = DB::table('offline_sync_items')
-                ->where('offline_sync_batch_id', $batchId)
-                ->where('item_uuid', $itemUuid)
+        // Proses batch dalam transaksi atomik + row-level lock per (tenant_id, batch_uuid)
+        // agar dua request bersamaan tidak memproses batch yang sama secara ganda.
+        $result = DB::transaction(function () use (
+            $tenantId,
+            $branchId,
+            $warehouseId,
+            $terminalId,
+            $batchUuid,
+            $validated,
+            $user,
+            $defaultCashMethodId
+        ) {
+            $existingBatch = DB::table('offline_sync_batches')
+                ->where('tenant_id', $tenantId)
+                ->where('batch_uuid', $batchUuid)
+                ->lockForUpdate()
                 ->first();
 
-            if ($existingSyncItem && $existingSyncItem->status === 'success') {
-                $processedCount++;
-                $syncedSaleIds[] = $itemUuid;
-                continue;
-            }
-
-            try {
-                if ($existingSyncItem) {
-                    $syncItemId = (int) $existingSyncItem->id;
-                    DB::table('offline_sync_items')->where('id', $syncItemId)->update([
-                        'status' => 'processing',
-                        'updated_at' => now(),
-                    ]);
-                } else {
-                    $syncItemId = DB::table('offline_sync_items')->insertGetId([
+            if ($existingBatch) {
+                $batchId = (int) $existingBatch->id;
+            } else {
+                try {
+                    $batchId = DB::table('offline_sync_batches')->insertGetId([
                         'tenant_id' => $tenantId,
-                        'offline_sync_batch_id' => $batchId,
-                        'item_uuid' => $itemUuid,
-                        'entity_type' => 'sale',
+                        'pos_terminal_id' => $terminalId,
+                        'batch_uuid' => $batchUuid,
+                        'total_records' => count($validated['transactions']),
+                        'processed_records' => 0,
+                        'failed_records' => 0,
                         'status' => 'processing',
-                        'payload' => json_encode($tx, JSON_THROW_ON_ERROR),
+                        'synced_by_user_id' => $user->id,
                         'created_at' => now(),
                         'updated_at' => now(),
                     ]);
+                } catch (\Illuminate\Database\QueryException $e) {
+                    $existingBatch = DB::table('offline_sync_batches')
+                        ->where('tenant_id', $tenantId)
+                        ->where('batch_uuid', $batchUuid)
+                        ->lockForUpdate()
+                        ->first();
+                    if (!$existingBatch) {
+                        throw $e;
+                    }
+                    $batchId = (int) $existingBatch->id;
+                }
+            }
+
+            $processedCount = 0;
+            $failedCount = 0;
+            $syncedSaleIds = [];
+            $errors = [];
+
+            foreach ($validated['transactions'] as $tx) {
+                $itemUuid = strtolower((string) $tx['offline_sale_uuid']);
+                $syncItemId = null;
+
+                $existingSyncItem = DB::table('offline_sync_items')
+                    ->where('tenant_id', $tenantId)
+                    ->where('offline_sync_batch_id', $batchId)
+                    ->where('item_uuid', $itemUuid)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($existingSyncItem && $existingSyncItem->status === 'success') {
+                    $processedCount++;
+                    $syncedSaleIds[] = $itemUuid;
+                    continue;
                 }
 
-                $payments = $tx['payments'] ?? [];
-                if (empty($payments) && $defaultCashMethodId) {
-                    $payments = [[
-                        'payment_method_id' => (int) $defaultCashMethodId,
-                        'tender_amount' => (float) ($tx['paid_amount'] ?? $tx['grand_total'] ?? 0),
-                    ]];
+                // Cek idempotensi lintas-batch dalam tenant yang sama
+                $alreadySyncedInTenant = DB::table('offline_sync_items')
+                    ->where('tenant_id', $tenantId)
+                    ->where('item_uuid', $itemUuid)
+                    ->where('status', 'success')
+                    ->first(['resolved_entity_id']);
+
+                $existingSaleId = $alreadySyncedInTenant?->resolved_entity_id
+                    ?? DB::table('sales')
+                        ->where('tenant_id', $tenantId)
+                        ->where('offline_sale_uuid', $itemUuid)
+                        ->value('id');
+
+                if ($existingSaleId) {
+                    if ($existingSyncItem) {
+                        DB::table('offline_sync_items')
+                            ->where('id', $existingSyncItem->id)
+                            ->update([
+                                'status' => 'success',
+                                'resolved_entity_id' => (int) $existingSaleId,
+                                'updated_at' => now(),
+                            ]);
+                    } else {
+                        DB::table('offline_sync_items')->insert([
+                            'tenant_id' => $tenantId,
+                            'offline_sync_batch_id' => $batchId,
+                            'item_uuid' => $itemUuid,
+                            'entity_type' => 'sale',
+                            'status' => 'success',
+                            'payload' => json_encode($tx, JSON_THROW_ON_ERROR),
+                            'resolved_entity_id' => (int) $existingSaleId,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                    $processedCount++;
+                    $syncedSaleIds[] = $itemUuid;
+                    continue;
                 }
 
-                $sale = $this->posSalesService->checkout([
-                    'tenant_id' => $tenantId,
-                    'branch_id' => $branchId,
-                    'warehouse_id' => $warehouseId,
-                    'user_id' => $user->id,
-                    'pos_terminal_id' => $terminalId,
-                    'cashier_shift_id' => $tx['cashier_shift_id'] ?? null,
-                    'customer_id' => $tx['customer_id'] ?? null,
-                    'recipient_id' => $tx['recipient_id'] ?? null,
-                    'recipient_name' => $tx['recipient_name'] ?? null,
-                    'offline_sale_uuid' => $itemUuid,
-                    'order_type' => 'pos',
-                    'items' => $tx['items'],
-                    'payments' => $payments,
-                    'discount_amount' => (float) ($tx['discount_amount'] ?? 0),
-                    'notes' => $tx['notes'] ?? 'Sinkronisasi Transaksi Offline POS',
-                ]);
+                try {
+                    if ($existingSyncItem) {
+                        $syncItemId = (int) $existingSyncItem->id;
+                        DB::table('offline_sync_items')->where('id', $syncItemId)->update([
+                            'status' => 'processing',
+                            'updated_at' => now(),
+                        ]);
+                    } else {
+                        $syncItemId = DB::table('offline_sync_items')->insertGetId([
+                            'tenant_id' => $tenantId,
+                            'offline_sync_batch_id' => $batchId,
+                            'item_uuid' => $itemUuid,
+                            'entity_type' => 'sale',
+                            'status' => 'processing',
+                            'payload' => json_encode($tx, JSON_THROW_ON_ERROR),
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
 
-                DB::table('offline_sync_items')
-                    ->where('id', $syncItemId)
-                    ->update([
-                        'status' => 'success',
-                        'resolved_entity_id' => $sale->id,
-                        'updated_at' => now(),
+                    $payments = $tx['payments'] ?? [];
+                    if (empty($payments) && $defaultCashMethodId) {
+                        $payments = [[
+                            'payment_method_id' => (int) $defaultCashMethodId,
+                            'tender_amount' => (float) ($tx['paid_amount'] ?? $tx['grand_total'] ?? 0),
+                        ]];
+                    }
+
+                    $sale = $this->posSalesService->checkout([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $branchId,
+                        'warehouse_id' => $warehouseId,
+                        'user_id' => $user->id,
+                        'pos_terminal_id' => $terminalId,
+                        'cashier_shift_id' => $tx['cashier_shift_id'] ?? null,
+                        'customer_id' => $tx['customer_id'] ?? null,
+                        'recipient_id' => $tx['recipient_id'] ?? null,
+                        'recipient_name' => $tx['recipient_name'] ?? null,
+                        'offline_sale_uuid' => $itemUuid,
+                        'order_type' => 'pos',
+                        'items' => $tx['items'],
+                        'payments' => $payments,
+                        'discount_amount' => (float) ($tx['discount_amount'] ?? 0),
+                        'notes' => $tx['notes'] ?? 'Sinkronisasi Transaksi Offline POS',
                     ]);
 
-                $processedCount++;
-                $syncedSaleIds[] = $itemUuid;
-            } catch (\Throwable $e) {
-                $failedCount++;
-                $errors[] = [
-                    'offline_sale_uuid' => $itemUuid,
-                    'message' => $e->getMessage(),
-                ];
-
-                if ($syncItemId) {
                     DB::table('offline_sync_items')
                         ->where('id', $syncItemId)
                         ->update([
-                            'status' => 'failed',
-                            'error_message' => substr($e->getMessage(), 0, 1000),
+                            'status' => 'success',
+                            'resolved_entity_id' => $sale->id,
                             'updated_at' => now(),
                         ]);
+
+                    $processedCount++;
+                    $syncedSaleIds[] = $itemUuid;
+                } catch (\Throwable $e) {
+                    $failedCount++;
+                    $safeMessage = $e instanceof \Illuminate\Validation\ValidationException
+                        ? collect($e->errors())->flatten()->first() ?? 'Validasi transaksi gagal.'
+                        : ($e instanceof \RuntimeException ? $e->getMessage() : 'Gagal memproses transaksi offline.');
+
+                    $errors[] = [
+                        'offline_sale_uuid' => $itemUuid,
+                        'message' => $safeMessage,
+                    ];
+
+                    if ($syncItemId) {
+                        DB::table('offline_sync_items')
+                            ->where('id', $syncItemId)
+                            ->update([
+                                'status' => 'failed',
+                                'error_message' => substr($safeMessage, 0, 1000),
+                                'updated_at' => now(),
+                            ]);
+                    }
+                }
+            }
+
+            $batchStatus = ($failedCount === 0) ? 'completed' : (($processedCount > 0) ? 'partially_failed' : 'failed');
+
+            DB::table('offline_sync_batches')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $batchId)
+                ->update([
+                    'processed_records' => $processedCount,
+                    'failed_records' => $failedCount,
+                    'status' => $batchStatus,
+                    'updated_at' => now(),
+                ]);
+
+            return [
+                'batch_uuid' => $batchUuid,
+                'status' => $batchStatus,
+                'processed_count' => $processedCount,
+                'failed_count' => $failedCount,
+                'synced_uuids' => $syncedSaleIds,
+                'errors' => $errors,
+            ];
+        });
+
+        return ApiResponse::success($result, 'Proses sinkronisasi batch offline selesai.');
+    }
+
+    /**
+     * Resolusi tenant secara eksplisit tanpa fallback ke tenant pertama bila user memiliki >1 tenant.
+     * Mengembalikan -1 jika ambigu (multi-tenant tanpa X-Tenant-ID / token ability).
+     */
+    private function resolveExplicitTenantId(Request $request, mixed $user): int
+    {
+        if ($request->header('X-Tenant-ID')) {
+            return (int) $request->header('X-Tenant-ID');
+        }
+
+        $abilities = $user?->currentAccessToken()?->abilities;
+        if (is_array($abilities)) {
+            foreach ($abilities as $ability) {
+                if (str_starts_with($ability, 'tenant:')) {
+                    $tokenTenantId = (int) substr($ability, 7);
+                    if ($tokenTenantId > 0) {
+                        return $tokenTenantId;
+                    }
                 }
             }
         }
 
-        $batchStatus = ($failedCount === 0) ? 'completed' : (($processedCount > 0) ? 'partially_failed' : 'failed');
+        if (!$user) {
+            return 0;
+        }
 
-        DB::table('offline_sync_batches')
-            ->where('id', $batchId)
-            ->update([
-                'processed_records' => $processedCount,
-                'failed_records' => $failedCount,
-                'status' => $batchStatus,
-                'updated_at' => now(),
-            ]);
+        $tenantIds = DB::table('tenant_users')
+            ->where('user_id', $user->id)
+            ->where('membership_status', 'active')
+            ->pluck('tenant_id')
+            ->unique()
+            ->values();
 
-        return ApiResponse::success([
-            'batch_uuid' => $batchUuid,
-            'status' => $batchStatus,
-            'processed_count' => $processedCount,
-            'failed_count' => $failedCount,
-            'synced_uuids' => $syncedSaleIds,
-            'errors' => $errors,
-        ], 'Proses sinkronisasi batch offline selesai.');
+        if ($tenantIds->count() > 1) {
+            return -1;
+        }
+
+        return $tenantIds->count() === 1 ? (int) $tenantIds->first() : 0;
+    }
+
+    private function resolveSingleBranchId(mixed $user, int $tenantId): int
+    {
+        if (!$user) {
+            return 0;
+        }
+
+        $abilities = $user->currentAccessToken()?->abilities;
+        if (is_array($abilities)) {
+            foreach ($abilities as $ability) {
+                if (str_starts_with($ability, 'branch:')) {
+                    $tokenBranchId = (int) substr($ability, 7);
+                    if ($tokenBranchId > 0) {
+                        return $tokenBranchId;
+                    }
+                }
+            }
+        }
+
+        $branchId = DB::table('user_branch_access')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->value('branch_id');
+
+        if ($branchId) {
+            return (int) $branchId;
+        }
+
+        return (int) (DB::table('branches')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->orderByDesc('is_main_branch')
+            ->orderBy('id')
+            ->value('id') ?? 0);
     }
 
     private function deterministicUuid(string $seed): string

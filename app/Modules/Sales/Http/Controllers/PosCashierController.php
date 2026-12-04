@@ -217,7 +217,16 @@ class PosCashierController extends Controller
             'user_id' => $user->id,
         ]);
 
-        $sale = $this->posSalesService->checkout($payload);
+        try {
+            $sale = $this->posSalesService->checkout($payload);
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error(
+                title: 'Transaksi Kasir Ditolak',
+                message: $e->getMessage(),
+                statusCode: 422,
+                errorCode: 'ERR_POS_CHECKOUT_REJECTED'
+            );
+        }
 
         // Bebaskan status meja jika transaksi kasir terkait meja restoran
         if (!empty($validated['table_id'])) {
@@ -356,23 +365,8 @@ class PosCashierController extends Controller
             abort(403, 'Cabang bukan milik tenant aktif.');
         }
 
-        $role = strtolower((string) ($user?->role ?? ''));
-        if (!in_array($role, ['owner', 'admin', 'super_admin'], true)) {
-            $hasRestrictions = \Illuminate\Support\Facades\DB::table('user_branch_access')
-                ->where('tenant_id', $tenantId)
-                ->where('user_id', $user->id)
-                ->exists();
-
-            if ($hasRestrictions) {
-                $allowed = \Illuminate\Support\Facades\DB::table('user_branch_access')
-                    ->where('tenant_id', $tenantId)
-                    ->where('user_id', $user->id)
-                    ->where('branch_id', $branchId)
-                    ->exists();
-                if (!$allowed) {
-                    abort(403, 'Akun Anda tidak memiliki akses ke cabang ini.');
-                }
-            }
+        if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke cabang ini.');
         }
 
         return $branchId;

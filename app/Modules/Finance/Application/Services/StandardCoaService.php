@@ -34,6 +34,7 @@ class StandardCoaService
                 
                 // Revenue (Pendapatan)
                 ['code' => '4-1100', 'name' => 'Pendapatan Penjualan Barang', 'type' => 'revenue', 'balance' => 'credit'],
+                ['code' => '4-2100', 'name' => 'Selisih Pembulatan Kasir', 'type' => 'revenue', 'balance' => 'credit'],
                 
                 // Expenses (Beban & HPP)
                 ['code' => '5-1100', 'name' => 'Beban Pokok Penjualan (HPP)', 'type' => 'expense', 'balance' => 'debit'],
@@ -69,6 +70,7 @@ class StandardCoaService
                 'cash_account' => '1-1100',
                 'bank_account' => '1-1200',
                 'operational_expense' => '6-1100',
+                'rounding_variance' => '4-2100',
             ];
 
             foreach ($mappings as $eventType => $code) {

@@ -103,7 +103,7 @@ class PosHardeningFase2Test extends TestCase
             $registerId = (int) DB::table('cash_registers')->insertGetId([
                 'tenant_id' => $this->tenantId,
                 'branch_id' => $this->branchId,
-                'register_code' => 'REG-TEST-' . Str::random(4),
+                'code' => 'REG-TEST-' . Str::random(4),
                 'name' => 'Register Test Fase 2',
                 'is_active' => true,
                 'created_at' => now(),

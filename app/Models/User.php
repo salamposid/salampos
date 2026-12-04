@@ -95,6 +95,13 @@ class User extends Authenticatable
     protected array $tenantAccessCache = [];
 
     /**
+     * Cache hasil pemeriksaan akses cabang dalam satu request
+     *
+     * @var array<string, bool>
+     */
+    protected array $branchAccessCache = [];
+
+    /**
      * Apakah user berhak beroperasi pada tenant tersebut (dipakai ValidateTenantHeader)
      */
     public function canAccessTenant(int $tenantId): bool
@@ -115,6 +122,73 @@ class User extends Authenticatable
             ->where('tenant_id', $tenantId)
             ->where('user_id', $this->id)
             ->where('membership_status', 'active')
+            ->exists();
+    }
+
+    /**
+     * Apakah user berhak mengakses cabang tertentu pada tenant aktif.
+     * - Branch harus aktif dan (bila $expectedTenantId diberikan) milik tenant tersebut.
+     * - super_admin dan owner tenant berhak mengakses seluruh cabang aktif milik tenant.
+     * - Pengguna lain hanya berhak mengakses cabang yang terdaftar di user_branch_access
+     *   (kecuali user_branch_access kosong untuk user pada tenant tersebut = akses "Semua Cabang").
+     */
+    public function canAccessBranch(int $branchId, ?int $expectedTenantId = null): bool
+    {
+        if ($branchId <= 0) {
+            return false;
+        }
+
+        $cacheKey = $branchId . ':' . ($expectedTenantId ?? 0);
+        if (array_key_exists($cacheKey, $this->branchAccessCache)) {
+            return $this->branchAccessCache[$cacheKey];
+        }
+
+        $branch = \Illuminate\Support\Facades\DB::table('branches')
+            ->where('id', $branchId)
+            ->where('status', 'active')
+            ->first(['id', 'tenant_id']);
+
+        if (!$branch) {
+            return $this->branchAccessCache[$cacheKey] = false;
+        }
+
+        $branchTenantId = (int) $branch->tenant_id;
+        if ($expectedTenantId !== null && $expectedTenantId > 0 && $branchTenantId !== $expectedTenantId) {
+            return $this->branchAccessCache[$cacheKey] = false;
+        }
+
+        $role = strtolower((string) $this->role);
+        if ($role === 'super_admin') {
+            return $this->branchAccessCache[$cacheKey] = true;
+        }
+
+        if (!$this->canAccessTenant($branchTenantId)) {
+            return $this->branchAccessCache[$cacheKey] = false;
+        }
+
+        $isOwner = $role === 'owner'
+            || \Illuminate\Support\Facades\DB::table('tenants')
+                ->where('id', $branchTenantId)
+                ->where('owner_user_id', $this->id)
+                ->exists();
+
+        if ($isOwner) {
+            return $this->branchAccessCache[$cacheKey] = true;
+        }
+
+        $hasRestrictions = \Illuminate\Support\Facades\DB::table('user_branch_access')
+            ->where('tenant_id', $branchTenantId)
+            ->where('user_id', $this->id)
+            ->exists();
+
+        if (!$hasRestrictions) {
+            return $this->branchAccessCache[$cacheKey] = true;
+        }
+
+        return $this->branchAccessCache[$cacheKey] = \Illuminate\Support\Facades\DB::table('user_branch_access')
+            ->where('tenant_id', $branchTenantId)
+            ->where('user_id', $this->id)
+            ->where('branch_id', $branchId)
             ->exists();
     }
 

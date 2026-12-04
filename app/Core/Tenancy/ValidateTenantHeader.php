@@ -55,26 +55,12 @@ class ValidateTenantHeader
     }
 
     /**
-     * Cabang hanya boleh dipakai bila tenant pemiliknya adalah tenant yang boleh diakses user,
-     * dan tetap harus cocok dengan X-Tenant-ID bila header tersebut dikirim.
+     * Cabang hanya boleh dipakai bila aktif, milik tenant yang boleh diakses user,
+     * cocok dengan X-Tenant-ID (bila dikirim), dan user berhak atas cabang tersebut.
      */
     protected function canAccessBranch(User $user, int $headerTenantId, int $branchId): bool
     {
-        $branchTenantId = (int) (DB::table('branches')->where('id', $branchId)->value('tenant_id') ?? 0);
-
-        if ($branchTenantId <= 0) {
-            return false;
-        }
-
-        if (strtolower((string) $user->role) === 'super_admin') {
-            return $headerTenantId <= 0 || $branchTenantId === $headerTenantId;
-        }
-
-        if (!$user->canAccessTenant($branchTenantId)) {
-            return false;
-        }
-
-        return $headerTenantId <= 0 || $branchTenantId === $headerTenantId;
+        return $user->canAccessBranch($branchId, $headerTenantId > 0 ? $headerTenantId : null);
     }
 
     protected function deny(string $title, string $message, string $errorCode): JsonResponse
