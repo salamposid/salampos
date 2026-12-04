@@ -1,26 +1,17 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Search,
-  ShoppingBag,
-  Receipt,
-  BarChart3,
-  Package,
   Boxes,
-  Landmark,
-  Users,
-  Settings,
   Plus,
   Clock,
   ArrowRight,
   X,
-  Truck,
-  Globe,
-  Sliders,
-  ShieldCheck,
 } from 'lucide-react';
 import { usePosStore } from '../../stores/usePosStore';
-import { canAccessBusinessTab, normalizeUserRole } from '../../utils/navigation';
+import { normalizeUserRole } from '../../utils/navigation';
 import { BusinessTab } from '../../App';
+import { useExperience } from '../../hooks/useExperience';
+import { getUnifiedNavigationItems } from './navigationConfig';
 
 interface CommandPaletteAction {
   id: string;
@@ -51,21 +42,29 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const listRef = useRef<HTMLDivElement>(null);
 
   const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
+  const { config: experienceConfig } = useExperience();
 
-  const allModules: CommandPaletteAction[] = [
-    { id: 'pos', label: 'Kasir (POS) & Transaksi', icon: ShoppingBag, tab: 'pos', desc: 'Layar kasir utama, barcode scanner, dan pembayaran' },
-    { id: 'sales_history', label: 'Riwayat Transaksi Penjualan', icon: Receipt, tab: 'sales_history', desc: 'Daftar seluruh nota penjualan, cetak ulang struk, dan retur' },
-    { id: 'omnichannel', label: 'Omnichannel & Marketplace', icon: Globe, tab: 'omnichannel', desc: 'Sinkronisasi pesanan Shopee, Tokopedia, TikTok, dan etalase web' },
-    { id: 'dashboard', label: 'Executive BI Dashboard', icon: BarChart3, tab: 'dashboard', desc: 'KPI omset harian, produk terlaris, dan analitik toko' },
-    { id: 'catalog', label: 'Katalog Master Produk', icon: Package, tab: 'catalog', desc: 'Daftar produk, SKU, barcode, harga retail/grosir' },
-    { id: 'inventory', label: 'Inventori & Saldo Gudang', icon: Boxes, tab: 'inventory', desc: 'Stok fisik cabang, kartu mutasi, dan stok opname' },
-    { id: 'procurement', label: 'Pengadaan & Pembelian (PO)', icon: Truck, tab: 'procurement', desc: 'Kelola Purchase Order (PO), penerimaan barang (GRN), dan supplier' },
-    { id: 'finance', label: 'Keuangan & SAK EMKM', icon: Landmark, tab: 'finance', desc: 'Buku kas, jurnal double-entry, laba rugi, dan neraca' },
-    { id: 'crm', label: 'Pelanggan & CRM B2B', icon: Users, tab: 'crm', desc: 'Data pelanggan dan pengaturan plafon tempo kredit' },
-    { id: 'audit_logs', label: 'Audit & Riwayat Aktivitas', icon: ShieldCheck, tab: 'audit_logs', desc: 'Log audit internal toko (staf/kasir/stok) dan log interaksi platform SalamPOS' },
-    { id: 'devices', label: 'Perangkat Kasir & Printer', icon: Settings, tab: 'devices', desc: 'Pengaturan printer thermal 58/80mm, cash drawer, dan barcode' },
-    { id: 'preferences', label: 'Preferensi & Profil Saya', icon: Sliders, tab: 'preferences', desc: 'Skala ukuran huruf, mode gelap/terang, dan ganti password' },
-  ];
+  const unifiedNavItems = useMemo(
+    () => getUnifiedNavigationItems(experienceConfig, userRole),
+    [experienceConfig, userRole]
+  );
+
+  const visibleTabSet = useMemo(
+    () => new Set<BusinessTab>(unifiedNavItems.map((i) => i.id)),
+    [unifiedNavItems]
+  );
+
+  const allowedModules: CommandPaletteAction[] = useMemo(
+    () =>
+      unifiedNavItems.map((item) => ({
+        id: item.id,
+        label: item.label,
+        icon: item.IconComponent,
+        tab: item.id,
+        desc: item.description || item.group_label,
+      })),
+    [unifiedNavItems]
+  );
 
   const quickActions: CommandPaletteAction[] = [
     {
@@ -95,15 +94,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     },
   ];
 
-  // Filter by user role
-  const allowedModules = useMemo(
-    () => allModules.filter((m) => canAccessBusinessTab(userRole, m.tab)),
-    [userRole]
-  );
-
   const allowedQuickActions = useMemo(
-    () => quickActions.filter((a) => canAccessBusinessTab(userRole, a.tab)),
-    [userRole]
+    () => quickActions.filter((a) => visibleTabSet.has(a.tab)),
+    [visibleTabSet]
   );
 
   // Group and filter by query

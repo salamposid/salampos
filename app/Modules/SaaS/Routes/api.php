@@ -3,6 +3,7 @@
 use App\Modules\Platform\Http\Controllers\PlatformBillingController;
 use App\Modules\SaaS\Http\Controllers\StoreSettingsController;
 use App\Modules\SaaS\Http\Controllers\TenantAuditController;
+use App\Modules\SaaS\Http\Controllers\TenantExperienceController;
 use App\Modules\SaaS\Http\Controllers\TenantSupportTicketController;
 use Illuminate\Support\Facades\Route;
 
@@ -15,6 +16,8 @@ Route::get('/qris-image', [PlatformBillingController::class, 'showQrisImage']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/entitlements', [StoreSettingsController::class, 'entitlements']);
+    Route::get('/experience/configuration', [TenantExperienceController::class, 'show']);
+    Route::put('/experience/settings', [TenantExperienceController::class, 'update']);
     Route::get('/audit-trail', [TenantAuditController::class, 'index']);
     Route::get('/support-tickets', [TenantSupportTicketController::class, 'index']);
     Route::post('/support-tickets', [TenantSupportTicketController::class, 'store']);

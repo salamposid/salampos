@@ -2,6 +2,7 @@
 
 namespace App\Modules\SaaS\Providers;
 
+use App\Modules\SaaS\Http\Controllers\TenantExperienceController;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 
@@ -23,5 +24,14 @@ class SaaSServiceProvider extends ServiceProvider
         Route::prefix('api/v2/saas')
             ->middleware('api')
             ->group(__DIR__ . '/../Routes/api.php');
+
+        foreach (['api/v1/experience', 'api/v2/experience'] as $prefix) {
+            Route::prefix($prefix)
+                ->middleware(['api', 'auth:sanctum'])
+                ->group(function () {
+                    Route::get('/configuration', [TenantExperienceController::class, 'show']);
+                    Route::put('/settings', [TenantExperienceController::class, 'update']);
+                });
+        }
     }
 }

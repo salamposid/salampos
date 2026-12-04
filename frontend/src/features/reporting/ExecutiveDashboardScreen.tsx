@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { dashboardService, ExecutiveDashboardData } from '../../services/api/dashboardService';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { ExportReportModal } from './ExportReportModal';
 import { DailySummaryModal } from './DailySummaryModal';
 import {
@@ -22,7 +23,53 @@ import {
 
 export const ExecutiveDashboardScreen: React.FC = () => {
   const { activeBranchId } = usePosStore();
+  const { mode: experienceMode, dashboard: dashboardConfig } = useExperience();
   const [data, setData] = useState<ExecutiveDashboardData | null>(null);
+
+  const isSimpleMode = experienceMode === 'simple';
+  const enabledWidgets = useMemo(
+    () =>
+      new Set<string>(
+        dashboardConfig?.widgets && dashboardConfig.widgets.length > 0
+          ? dashboardConfig.widgets
+          : [
+              'today_sales',
+              'gross_profit',
+              'transaction_count',
+              'ar_ap_summary',
+              'branch_trends',
+              'top_products',
+              'low_stock',
+              'export_report',
+              'daily_summary',
+            ]
+      ),
+    [dashboardConfig]
+  );
+
+  const showArAp = enabledWidgets.has('ar_ap_summary');
+  const showBranchTrends = enabledWidgets.has('branch_trends');
+  const showExportReport = enabledWidgets.has('export_report');
+  const showDailySummary = enabledWidgets.has('daily_summary');
+
+  const totalUnitsSold = useMemo(
+    () => (data?.top_products ?? []).reduce((sum, p) => sum + Number(p.quantity_sold || 0), 0),
+    [data]
+  );
+
+  const dashboardTitle =
+    dashboardConfig?.title ||
+    (isSimpleMode
+      ? 'Ringkasan Usaha Hari Ini'
+      : experienceMode === 'business'
+      ? 'Dashboard Bisnis'
+      : 'Executive Business Intelligence');
+
+  const dashboardSubtitle =
+    dashboardConfig?.subtitle ||
+    (isSimpleMode
+      ? 'Pantau penjualan, jumlah transaksi, barang terlaris, dan perkiraan keuntungan toko Anda secara praktis.'
+      : 'Ikhtisar metrik omset finansial, laba SAK EMKM, perputaran stok, dan tren penjualan antar cabang.');
   const [isLoading, setIsLoading] = useState(true);
   const [period, setPeriod] = useState<'today' | 'yesterday' | '7days' | 'month' | 'custom'>('today');
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().slice(0, 10));
@@ -144,11 +191,16 @@ export const ExecutiveDashboardScreen: React.FC = () => {
               <TrendingUp className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h2 className="text-xl sm:text-2xl font-black tracking-tight">
-                Executive Business Intelligence
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl sm:text-2xl font-black tracking-tight">
+                  {dashboardTitle}
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-white/20 border border-white/25 text-white">
+                  Mode {experienceMode === 'simple' ? 'Simple' : experienceMode === 'business' ? 'Business' : 'Professional'}
+                </span>
+              </div>
               <p className="text-xs sm:text-sm text-teal-100 mt-1">
-                Ikhtisar metrik omset finansial, laba SAK EMKM, perputaran stok, dan tren penjualan antar cabang.
+                {dashboardSubtitle}
               </p>
             </div>
           </div>
@@ -200,25 +252,29 @@ export const ExecutiveDashboardScreen: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsSummaryModalOpen(true)}
-              className="px-3.5 py-2 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors"
-              title="Kirim Ringkasan Eksekutif Harian via WhatsApp / Email"
-            >
-              <Send className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Kirim WA / Email</span>
-            </button>
+            {showDailySummary && (
+              <button
+                type="button"
+                onClick={() => setIsSummaryModalOpen(true)}
+                className="px-3.5 py-2 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors"
+                title="Kirim Ringkasan Eksekutif Harian via Email"
+              >
+                <Send className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Ringkasan Harian</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setIsExportModalOpen(true)}
-              className="px-3.5 py-2 bg-white border border-slate-200 hover:border-teal-400 text-slate-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors"
-              title="Unduh Laporan Excel / CSV"
-            >
-              <Download className="w-3.5 h-3.5 text-[#0D9488]" />
-              <span>Ekspor Excel</span>
-            </button>
+            {showExportReport && (
+              <button
+                type="button"
+                onClick={() => setIsExportModalOpen(true)}
+                className="px-3.5 py-2 bg-white border border-slate-200 hover:border-teal-400 text-slate-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors"
+                title="Unduh Laporan Excel / CSV"
+              >
+                <Download className="w-3.5 h-3.5 text-[#0D9488]" />
+                <span>Ekspor Excel</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -241,7 +297,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
               <div className="flex justify-between items-start">
                 <div>
                   <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    Penjualan Bersih (Net Sales)
+                    {isSimpleMode ? 'Penjualan' : 'Penjualan Bersih (Net Sales)'}
                   </p>
                   <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                     Rp {data.kpis.net_sales.toLocaleString('id-ID')}
@@ -253,20 +309,24 @@ export const ExecutiveDashboardScreen: React.FC = () => {
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
                 <span className="text-slate-500">
-                  Kotor: Rp {data.kpis.gross_sales.toLocaleString('id-ID')}
+                  {isSimpleMode
+                    ? `Diskon: Rp ${data.kpis.discounts.toLocaleString('id-ID')}`
+                    : `Kotor: Rp ${data.kpis.gross_sales.toLocaleString('id-ID')}`}
                 </span>
-                <span className="text-[#0D9488] font-bold flex items-center">
-                  <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" /> Margin {data.kpis.margin_percent}%
-                </span>
+                {!isSimpleMode && (
+                  <span className="text-[#0D9488] font-bold flex items-center">
+                    <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" /> Margin {data.kpis.margin_percent}%
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* KPI 2: Gross Profit */}
+            {/* KPI 2: Gross Profit / Perkiraan Keuntungan */}
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
               <div className="flex justify-between items-start">
                 <div>
                   <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    Laba Kotor Toko
+                    {isSimpleMode ? 'Perkiraan Keuntungan' : 'Laba Kotor Toko'}
                   </p>
                   <h3 className="text-xl sm:text-2xl font-black text-[#0D9488] mt-1 tabular-nums">
                     Rp {data.kpis.gross_profit.toLocaleString('id-ID')}
@@ -277,7 +337,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 </div>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
-                <span>HPP (Modal Pokok):</span>
+                <span>{isSimpleMode ? 'Estimasi modal barang:' : 'HPP (Modal Pokok):'}</span>
                 <span className="font-bold text-slate-800">
                   Rp {data.kpis.cogs.toLocaleString('id-ID')}
                 </span>
@@ -289,7 +349,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
               <div className="flex justify-between items-start">
                 <div>
                   <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    Total Transaksi Kasir
+                    {isSimpleMode ? 'Jumlah Transaksi' : 'Total Transaksi Kasir'}
                   </p>
                   <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                     {data.kpis.total_orders.toLocaleString('id-ID')}{' '}
@@ -301,39 +361,65 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 </div>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
-                <span>Rata-rata/Struk (AOV):</span>
+                <span>{isSimpleMode ? 'Rata-rata belanja:' : 'Rata-rata/Struk (AOV):'}</span>
                 <span className="font-bold text-slate-800">
                   Rp {data.kpis.average_order_value.toLocaleString('id-ID')}
                 </span>
               </div>
             </div>
 
-            {/* KPI 4: AR & AP Balance */}
-            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
-              <div className="flex justify-between items-start">
-                <div>
-                  <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    Piutang Pelanggan (AR)
-                  </p>
-                  <h3 className="text-xl sm:text-2xl font-black text-amber-600 mt-1 tabular-nums">
-                    Rp {data.finance_summary.unpaid_receivables.toLocaleString('id-ID')}
-                  </h3>
+            {/* KPI 4: AR & AP Balance (Business/Pro) atau Barang Terjual (Simple / non-finance) */}
+            {showArAp ? (
+              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                      Piutang Pelanggan (AR)
+                    </p>
+                    <h3 className="text-xl sm:text-2xl font-black text-amber-600 mt-1 tabular-nums">
+                      Rp {data.finance_summary.unpaid_receivables.toLocaleString('id-ID')}
+                    </h3>
+                  </div>
+                  <div className="w-11 h-11 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
+                    <CreditCard className="w-5 h-5" />
+                  </div>
                 </div>
-                <div className="w-11 h-11 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
-                  <CreditCard className="w-5 h-5" />
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                  <span>Utang Supplier (AP):</span>
+                  <span className="font-bold text-slate-800">
+                    Rp {data.finance_summary.unpaid_payables.toLocaleString('id-ID')}
+                  </span>
                 </div>
               </div>
-              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
-                <span>Utang Supplier (AP):</span>
-                <span className="font-bold text-slate-800">
-                  Rp {data.finance_summary.unpaid_payables.toLocaleString('id-ID')}
-                </span>
+            ) : (
+              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+                <div className="flex justify-between items-start">
+                  <div>
+                    <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                      Barang Terjual
+                    </p>
+                    <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
+                      {totalUnitsSold.toLocaleString('id-ID')}{' '}
+                      <span className="text-xs font-semibold text-slate-500">unit</span>
+                    </h3>
+                  </div>
+                  <div className="w-11 h-11 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center font-bold">
+                    <Package className="w-5 h-5" />
+                  </div>
+                </div>
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                  <span>Stok perlu restock:</span>
+                  <span className="font-bold text-amber-700">
+                    {data.low_stock_alerts.length.toLocaleString('id-ID')} barang
+                  </span>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 
         {/* Section 1.5: Tren Penjualan 7 Hari Terakhir Per Cabang */}
+        {showBranchTrends && (
         <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 mb-5">
             <div>
@@ -564,6 +650,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
             </div>
           )}
         </div>
+        )}
 
         {/* Section 2: Product Performance & Low Stock Warning */}
         {data && (

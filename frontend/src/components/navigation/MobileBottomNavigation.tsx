@@ -1,25 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
-  LayoutDashboard,
-  Package,
   ShoppingBag,
-  BarChart3,
   Menu,
-  Boxes,
-  Users,
   ShieldAlert,
   LogOut,
   X,
-  Printer,
-  Sliders,
-  Receipt,
-  Truck,
-  Globe,
-  ShieldCheck,
 } from 'lucide-react';
 import { usePlatformStore } from '../../stores/usePlatformStore';
-import { canAccessBusinessTab, normalizeUserRole } from '../../utils/navigation';
+import { normalizeUserRole } from '../../utils/navigation';
 import { BusinessTab } from '../../App';
+import { useExperience } from '../../hooks/useExperience';
+import {
+  buildMobileNavigationSlots,
+  getUnifiedNavigationItems,
+} from './navigationConfig';
 
 interface MobileBottomNavigationProps {
   activeTab: BusinessTab;
@@ -38,6 +32,7 @@ export const MobileBottomNavigation: React.FC<MobileBottomNavigationProps> = ({
   const [isMoreDrawerOpen, setIsMoreDrawerOpen] = useState(false);
 
   const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
+  const { config: experienceConfig } = useExperience();
 
   // Close drawer on Escape
   useEffect(() => {
@@ -50,55 +45,23 @@ export const MobileBottomNavigation: React.FC<MobileBottomNavigationProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isMoreDrawerOpen]);
 
-  // Determine standard 4 slots (left 2, right 2) around center Kasir button
-  let leftSlot1: { id: BusinessTab; label: string; icon: any };
-  let leftSlot2: { id: BusinessTab; label: string; icon: any };
-  let rightSlot1: { id: BusinessTab; label: string; icon: any };
+  // Sumber navigasi terpadu (sama dengan BusinessSidebar & EML backend)
+  const { primarySlots, drawerItems: visibleDrawerItems } = useMemo(() => {
+    const items = getUnifiedNavigationItems(experienceConfig, userRole);
+    return buildMobileNavigationSlots(items, experienceConfig, userRole);
+  }, [experienceConfig, userRole]);
 
-  if (userRole === 'cashier') {
-    leftSlot1 = { id: 'sales_history', label: 'Riwayat', icon: Receipt };
-    leftSlot2 = { id: 'crm', label: 'Pelanggan', icon: Users };
-    rightSlot1 = { id: 'preferences', label: 'Preferensi', icon: Sliders };
-  } else if (userRole === 'supervisor') {
-    leftSlot1 = { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard };
-    leftSlot2 = { id: 'inventory', label: 'Stok', icon: Boxes };
-    rightSlot1 = { id: 'sales_history', label: 'Riwayat', icon: Receipt };
-  } else if (userRole === 'admin') {
-    leftSlot1 = { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard };
-    leftSlot2 = { id: 'catalog', label: 'Produk', icon: Package };
-    rightSlot1 = { id: 'inventory', label: 'Stok', icon: Boxes };
-  } else {
-    // owner & super_admin
-    leftSlot1 = { id: 'dashboard', label: 'Beranda', icon: LayoutDashboard };
-    leftSlot2 = { id: 'catalog', label: 'Produk', icon: Package };
-    rightSlot1 = { id: 'finance', label: 'Keuangan', icon: BarChart3 };
-  }
+  const leftSlot1 = primarySlots[0];
+  const leftSlot2 = primarySlots[1];
+  const rightSlot1 = primarySlots[2];
 
-  const primaryTabIds: BusinessTab[] = [leftSlot1.id, leftSlot2.id, 'pos', rightSlot1.id];
-  const isMoreActive = !primaryTabIds.includes(activeTab);
-
-  // All secondary modules for the drawer
-  const drawerCandidates: Array<{ id: BusinessTab; label: string; icon: any }> = [
-    { id: 'sales_history', label: 'Riwayat Transaksi', icon: Receipt },
-    { id: 'omnichannel', label: 'Omnichannel & Toko', icon: Globe },
-    { id: 'catalog', label: 'Katalog Produk', icon: Package },
-    { id: 'inventory', label: 'Stok & Gudang', icon: Boxes },
-    { id: 'procurement', label: 'Pengadaan & PO', icon: Truck },
-    { id: 'finance', label: 'Keuangan SAK EMKM', icon: BarChart3 },
-    { id: 'crm', label: 'Pelanggan', icon: Users },
-    { id: 'audit_logs', label: 'Audit & Aktivitas', icon: ShieldCheck },
-    { id: 'devices', label: 'Perangkat Kasir', icon: Printer },
-    { id: 'preferences', label: 'Preferensi Saya', icon: Sliders },
+  const primaryTabIds: BusinessTab[] = [
+    ...(leftSlot1 ? [leftSlot1.id] : []),
+    ...(leftSlot2 ? [leftSlot2.id] : []),
+    'pos',
+    ...(rightSlot1 ? [rightSlot1.id] : []),
   ];
-
-  // Filter drawer items by role and exclude those already in primary bar
-  const visibleDrawerItems = drawerCandidates.filter(
-    (item) =>
-      item.id !== leftSlot1.id &&
-      item.id !== leftSlot2.id &&
-      item.id !== rightSlot1.id &&
-      canAccessBusinessTab(userRole, item.id)
-  );
+  const isMoreActive = !primaryTabIds.includes(activeTab);
 
   return (
     <>
@@ -106,26 +69,34 @@ export const MobileBottomNavigation: React.FC<MobileBottomNavigationProps> = ({
       <nav className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 md:hidden shadow-lg select-none pb-[env(safe-area-inset-bottom,0px)]">
         <div className="grid grid-cols-5 h-16 items-center px-1">
           {/* Slot 1 */}
-          <button
-            onClick={() => setActiveTab(leftSlot1.id)}
-            className={`flex flex-col items-center justify-center h-full min-h-[48px] py-1 transition-all ${
-              activeTab === leftSlot1.id ? 'text-[#0D9488]' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <leftSlot1.icon className="w-5 h-5 mb-0.5" />
-            <span className="text-xs font-semibold">{leftSlot1.label}</span>
-          </button>
+          {leftSlot1 ? (
+            <button
+              onClick={() => setActiveTab(leftSlot1.id)}
+              className={`flex flex-col items-center justify-center h-full min-h-[48px] py-1 transition-all ${
+                activeTab === leftSlot1.id ? 'text-[#0D9488]' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <leftSlot1.IconComponent className="w-5 h-5 mb-0.5" />
+              <span className="text-xs font-semibold truncate max-w-[64px]">{leftSlot1.short_label}</span>
+            </button>
+          ) : (
+            <div />
+          )}
 
           {/* Slot 2 */}
-          <button
-            onClick={() => setActiveTab(leftSlot2.id)}
-            className={`flex flex-col items-center justify-center h-full min-h-[48px] py-1 transition-all ${
-              activeTab === leftSlot2.id ? 'text-[#0D9488]' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <leftSlot2.icon className="w-5 h-5 mb-0.5" />
-            <span className="text-xs font-semibold">{leftSlot2.label}</span>
-          </button>
+          {leftSlot2 ? (
+            <button
+              onClick={() => setActiveTab(leftSlot2.id)}
+              className={`flex flex-col items-center justify-center h-full min-h-[48px] py-1 transition-all ${
+                activeTab === leftSlot2.id ? 'text-[#0D9488]' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <leftSlot2.IconComponent className="w-5 h-5 mb-0.5" />
+              <span className="text-xs font-semibold truncate max-w-[64px]">{leftSlot2.short_label}</span>
+            </button>
+          ) : (
+            <div />
+          )}
 
           {/* Slot 3: Transaksi POS (Menonjol & Terangkat / Raised Button) */}
           <div className="flex justify-center -mt-5">
@@ -143,15 +114,19 @@ export const MobileBottomNavigation: React.FC<MobileBottomNavigationProps> = ({
           </div>
 
           {/* Slot 4 */}
-          <button
-            onClick={() => setActiveTab(rightSlot1.id)}
-            className={`flex flex-col items-center justify-center h-full min-h-[48px] py-1 transition-all ${
-              activeTab === rightSlot1.id ? 'text-[#0D9488]' : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <rightSlot1.icon className="w-5 h-5 mb-0.5" />
-            <span className="text-xs font-semibold">{rightSlot1.label}</span>
-          </button>
+          {rightSlot1 ? (
+            <button
+              onClick={() => setActiveTab(rightSlot1.id)}
+              className={`flex flex-col items-center justify-center h-full min-h-[48px] py-1 transition-all ${
+                activeTab === rightSlot1.id ? 'text-[#0D9488]' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <rightSlot1.IconComponent className="w-5 h-5 mb-0.5" />
+              <span className="text-xs font-semibold truncate max-w-[64px]">{rightSlot1.short_label}</span>
+            </button>
+          ) : (
+            <div />
+          )}
 
           {/* Slot 5: Lainnya */}
           <button
@@ -195,7 +170,7 @@ export const MobileBottomNavigation: React.FC<MobileBottomNavigationProps> = ({
 
             <div className="grid grid-cols-2 gap-3 text-xs mb-4">
               {visibleDrawerItems.map((item) => {
-                const Icon = item.icon;
+                const Icon = item.IconComponent;
                 const isItemActive = activeTab === item.id;
                 return (
                   <button

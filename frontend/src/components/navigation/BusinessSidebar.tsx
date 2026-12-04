@@ -1,25 +1,12 @@
-import React, { useState } from 'react';
-import {
-  ShoppingBag,
-  Receipt,
-  BarChart3,
-  Package,
-  Boxes,
-  Landmark,
-  Users,
-  ChevronLeft,
-  ChevronRight,
-  Printer,
-  Sliders,
-  Truck,
-  Globe,
-  Store,
-  ShieldCheck,
-  LifeBuoy,
-  FileBarChart2,
-} from 'lucide-react';
-import { canAccessBusinessTab, normalizeUserRole } from '../../utils/navigation';
+import React, { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { normalizeUserRole } from '../../utils/navigation';
 import { BusinessTab } from '../../App';
+import { useExperience } from '../../hooks/useExperience';
+import {
+  getUnifiedNavigationItems,
+  groupUnifiedNavigation,
+} from './navigationConfig';
 
 interface BusinessSidebarProps {
   activeTab: string;
@@ -47,51 +34,12 @@ export const BusinessSidebar: React.FC<BusinessSidebarProps> = ({
   };
 
   const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
+  const { config: experienceConfig } = useExperience();
 
-  const menuGroups = [
-    {
-      title: 'Operasional',
-      items: [
-        { id: 'pos', label: 'Kasir (POS)', icon: ShoppingBag },
-        { id: 'sales_history', label: 'Riwayat Transaksi', icon: Receipt },
-        { id: 'omnichannel', label: 'Omnichannel & Toko', icon: Globe },
-        { id: 'dashboard', label: 'Executive BI', icon: BarChart3 },
-        { id: 'reports', label: 'Pusat Laporan', icon: FileBarChart2 },
-      ],
-    },
-    {
-      title: 'Produk & Gudang',
-      items: [
-        { id: 'catalog', label: 'Master Produk', icon: Package },
-        { id: 'inventory', label: 'Stok & Gudang', icon: Boxes },
-        { id: 'procurement', label: 'Pengadaan & PO', icon: Truck },
-      ],
-    },
-    {
-      title: 'Keuangan & CRM',
-      items: [
-        { id: 'finance', label: 'Keuangan SAK EMKM', icon: Landmark },
-        { id: 'crm', label: 'Pelanggan', icon: Users },
-      ],
-    },
-    {
-      title: 'Pengaturan & Sistem',
-      items: [
-        { id: 'store_settings', label: 'Pengaturan Toko', icon: Store },
-        { id: 'audit_logs', label: 'Audit & Aktivitas', icon: ShieldCheck },
-        { id: 'support_tickets', label: 'Bantuan & Tiket', icon: LifeBuoy },
-        { id: 'devices', label: 'Perangkat Kasir', icon: Printer },
-        { id: 'preferences', label: 'Preferensi Saya', icon: Sliders },
-      ],
-    },
-  ];
-
-  const visibleGroups = menuGroups
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) => canAccessBusinessTab(userRole, item.id as BusinessTab)),
-    }))
-    .filter((group) => group.items.length > 0);
+  const visibleGroups = useMemo(() => {
+    const items = getUnifiedNavigationItems(experienceConfig, userRole);
+    return groupUnifiedNavigation(items);
+  }, [experienceConfig, userRole]);
 
   return (
     <aside
@@ -111,7 +59,7 @@ export const BusinessSidebar: React.FC<BusinessSidebarProps> = ({
               )}
               <div className="space-y-0.5">
                 {group.items.map((item) => {
-                  const Icon = item.icon;
+                  const Icon = item.IconComponent;
                   const isActive = activeTab === item.id;
                   return (
                     <div key={item.id} className="relative group">

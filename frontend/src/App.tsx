@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { PosCashierScreen } from './features/sales/PosCashierScreen';
 import { catalogService } from './services/api/catalogService';
 import { storeSettingsService } from './services/api/storeSettingsService';
@@ -54,6 +54,11 @@ import { PlatformNotesScreen } from './features/platform/PlatformNotesScreen';
 
 import { usePosStore } from './stores/usePosStore';
 import { usePlatformStore, type PlatformTabType } from './stores/usePlatformStore';
+import { useExperienceStore } from './stores/useExperienceStore';
+import {
+  getUnifiedNavigationItems,
+  resolveUnifiedTabTitle,
+} from './components/navigation/navigationConfig';
 import { posService } from './services/api/posService';
 import { apiClient } from './services/api/apiClient';
 import { ToastProvider } from './components/ui';
@@ -124,19 +129,42 @@ export const App: React.FC = () => {
   };
 
   const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
+  const experienceConfig = useExperienceStore((s) => s.config);
+  const fetchExperienceConfig = useExperienceStore((s) => s.fetchConfiguration);
 
-  // Safe navigation with RBAC check and Hash updating
+  const unifiedNavItems = useMemo(
+    () => getUnifiedNavigationItems(experienceConfig, userRole),
+    [experienceConfig, userRole]
+  );
+
+  const visibleBusinessTabIds = useMemo(
+    () => new Set<BusinessTab>(unifiedNavItems.map((i) => i.id)),
+    [unifiedNavItems]
+  );
+
+  const activeTabTitle = useMemo(
+    () => resolveUnifiedTabTitle(activeTab, unifiedNavItems, tabTitles),
+    [activeTab, unifiedNavItems]
+  );
+
+  // Safe navigation with RBAC + EML/Entitlement check and Hash updating
   const navigateToBusinessTab = useCallback(
     (tab: BusinessTab) => {
-      if (!canAccessBusinessTab(userRole, tab)) {
-        setActiveTabState('pos');
-        setHashRoute('tenant', 'pos');
+      const roleAllowed = canAccessBusinessTab(userRole, tab);
+      const emlAllowed = !experienceConfig || visibleBusinessTabIds.has(tab);
+
+      if (!roleAllowed || !emlAllowed) {
+        const fallbackTab: BusinessTab = visibleBusinessTabIds.has('pos')
+          ? 'pos'
+          : unifiedNavItems[0]?.id || 'pos';
+        setActiveTabState(fallbackTab);
+        setHashRoute('tenant', fallbackTab);
         return;
       }
       setActiveTabState(tab);
       setHashRoute('tenant', tab);
     },
-    [userRole]
+    [userRole, experienceConfig, visibleBusinessTabIds, unifiedNavItems]
   );
 
   const navigateToPlatformTab = useCallback(
@@ -288,9 +316,10 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashSync);
   }, [isAuthChecked, currentUser, setAppContext, setActivePlatformTab, navigateToBusinessTab]);
 
-  // Sinkronkan aturan operasional kasir dari Pengaturan Toko saat tenant aktif
+  // Sinkronkan aturan operasional kasir & konfigurasi EML saat tenant aktif
   useEffect(() => {
     if (!isAuthChecked || !currentUser || appContext !== 'tenant') return;
+    fetchExperienceConfig();
     storeSettingsService
       .getAll()
       .then((bundle) => {
@@ -301,7 +330,21 @@ export const App: React.FC = () => {
       .catch(() => {
         // Fallback menggunakan cache lokal bila offline
       });
-  }, [isAuthChecked, currentUser, appContext]);
+  }, [isAuthChecked, currentUser, appContext, impersonatedTenant?.id, fetchExperienceConfig]);
+
+  // Jika mode pengalaman berubah dan tab aktif saat ini disembunyikan, alihkan ke tab valid
+  useEffect(() => {
+    if (!experienceConfig || appContext !== 'tenant') return;
+    if (!visibleBusinessTabIds.has(activeTab)) {
+      const fallbackTab: BusinessTab = visibleBusinessTabIds.has('dashboard')
+        ? 'dashboard'
+        : visibleBusinessTabIds.has('pos')
+        ? 'pos'
+        : unifiedNavItems[0]?.id || 'pos';
+      setActiveTabState(fallbackTab);
+      setHashRoute('tenant', fallbackTab);
+    }
+  }, [experienceConfig, appContext, activeTab, visibleBusinessTabIds, unifiedNavItems]);
 
   // Global Ctrl + K for Command Palette
   useEffect(() => {
@@ -346,6 +389,7 @@ export const App: React.FC = () => {
     catalogService.clearCache();
     usePosStore.getState().clearCart();
     usePosStore.getState().setCachedCustomers([]);
+    useExperienceStore.getState().reset();
     setCurrentUser(null);
     setActiveShift(null);
     setAppContext('tenant');
@@ -485,7 +529,7 @@ export const App: React.FC = () => {
         {/* Full-Width Floating Header (seperti Platform Console, memanjang tanpa terpotong Sidebar) */}
         <BusinessHeader
           activeTab={activeTab}
-          activeTabTitle={tabTitles[activeTab] || 'SalamPOS'}
+          activeTabTitle={activeTabTitle}
           tenantName={impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onOpenLoginModal={() => setIsLoginModalOpen(true)}

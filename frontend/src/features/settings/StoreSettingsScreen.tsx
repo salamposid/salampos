@@ -22,6 +22,7 @@ import {
   Ban,
 } from 'lucide-react';
 import { TenantSubscriptionTab } from './TenantSubscriptionTab';
+import { ExperienceSettingsTab } from './ExperienceSettingsTab';
 import {
   storeSettingsService,
   type StoreProfile,
@@ -34,7 +35,7 @@ import {
 import { usePosStore } from '../../stores/usePosStore';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 
-type SettingsTab = 'profile' | 'branches' | 'employees' | 'pos' | 'shift' | 'tax' | 'subscription';
+type SettingsTab = 'profile' | 'branches' | 'employees' | 'pos' | 'shift' | 'tax' | 'experience' | 'subscription';
 
 export const StoreSettingsScreen: React.FC = () => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
@@ -386,6 +387,7 @@ export const StoreSettingsScreen: React.FC = () => {
     { id: 'pos', label: 'Operasional Kasir', icon: ShoppingBag },
     { id: 'shift', label: 'Pengaturan Shift', icon: Clock },
     { id: 'tax', label: 'Pajak & Pembulatan', icon: Percent },
+    { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers },
     { id: 'subscription', label: 'Langganan & Kuota', icon: CreditCard },
   ];
 
@@ -1183,7 +1185,12 @@ export const StoreSettingsScreen: React.FC = () => {
               </form>
             )}
 
-            {/* TAB 6: LANGGANAN & KUOTA */}
+            {/* TAB 6: TAMPILAN APLIKASI (EXPERIENCE MODE) */}
+            {activeTab === 'experience' && (
+              <ExperienceSettingsTab onSuccess={(msg) => showToast(msg)} />
+            )}
+
+            {/* TAB 7: LANGGANAN & KUOTA */}
             {activeTab === 'subscription' && <TenantSubscriptionTab />}
           </>
         )}
