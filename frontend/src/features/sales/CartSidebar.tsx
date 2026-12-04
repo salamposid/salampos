@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { posService } from '../../services/api/posService';
 import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import { syncService } from '../../services/api/syncService';
@@ -15,7 +16,6 @@ import {
   UserCheck,
   CreditCard,
   Percent,
-  Clock,
   PauseCircle,
   UtensilsCrossed,
   AlertTriangle,
@@ -23,6 +23,9 @@ import {
   MessageSquare,
   Loader2,
   AlertCircle,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 
 interface CartSidebarProps {
@@ -86,7 +89,11 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     enableMultiUnit,
   } = usePosStore();
 
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
+
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [showSimpleOptions, setShowSimpleOptions] = useState(false);
   const [editingQtyId, setEditingQtyId] = useState<number | null>(null);
   const [qtyDraft, setQtyDraft] = useState('');
   const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
@@ -95,6 +102,8 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
   const [orderNoteDraft, setOrderNoteDraft] = useState('');
   const [isQuickPaying, setIsQuickPaying] = useState(false);
   const [quickPayError, setQuickPayError] = useState<string | null>(null);
+  const quickPayLockRef = useRef(false);
+  const attemptUuidRef = useRef<string | null>(null);
 
   const subtotal = getSubtotal();
   const discounts = getTotalDiscounts();
@@ -102,6 +111,10 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
   const rounding = getRoundingAmount();
   const grandTotal = getGrandTotal();
   const totalItems = cart.reduce((a, b) => a + b.quantity, 0);
+
+  useEffect(() => {
+    attemptUuidRef.current = null;
+  }, [cart, discounts, pointsDiscount, grandTotal, customerId, recipientId, recipientName, orderNote, disableRounding]);
 
   const handleHoldOrder = () => {
     if (cart.length === 0) return;
@@ -152,17 +165,31 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     setEditingNoteId(null);
   };
 
+  const getCurrentCashierName = () => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('salampos_user') : null;
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed?.name || 'Kasir';
+    } catch {
+      return 'Kasir';
+    }
+  };
+
   const handleExactCashCheckout = async () => {
-    if (cart.length === 0 || isQuickPaying) return;
+    if (cart.length === 0 || isQuickPaying || quickPayLockRef.current) return;
     if (recipientMode === 'required' && !recipientName.trim()) {
       setQuickPayError('Penerima barang wajib dipilih atau diisi sebelum menyelesaikan transaksi.');
       onOpenRecipientModal?.();
       return;
     }
+    quickPayLockRef.current = true;
     setIsQuickPaying(true);
     setQuickPayError(null);
 
-    const offlineSaleId = uuidv4();
+    if (!attemptUuidRef.current) {
+      attemptUuidRef.current = uuidv4();
+    }
+    const offlineSaleId = attemptUuidRef.current;
     const itemNotesSummary = cart
       .filter((i) => i.note)
       .map((i) => `${i.product_name}: ${i.note}`)
@@ -173,8 +200,8 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
 
     const payload = {
       offline_sale_id: offlineSaleId,
-      branch_id: activeBranchId || 1,
-      warehouse_id: 1,
+      offline_sale_uuid: offlineSaleId,
+      ...(activeBranchId && activeBranchId > 0 ? { branch_id: activeBranchId } : {}),
       cashier_shift_id: activeShift ? activeShift.id : undefined,
       customer_id: customerId || undefined,
       recipient_id: recipientMode !== 'off' ? recipientId || undefined : undefined,
@@ -217,12 +244,18 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     try {
       let invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
       let saleDate = new Date().toISOString();
+      let resolvedCashierName = getCurrentCashierName();
+      let serverSale: any = null;
 
       if (window.navigator.onLine) {
         try {
           const sale = await posService.checkout(payload);
+          serverSale = sale;
           invoiceNumber = sale.invoice_number;
           saleDate = sale.sale_date || saleDate;
+          if (sale?.cashier_name) {
+            resolvedCashierName = sale.cashier_name;
+          }
         } catch (onlineErr: any) {
           const isNetworkFailure =
             !onlineErr.response || onlineErr.code === 'ERR_NETWORK' || !window.navigator.onLine;
@@ -242,20 +275,33 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         invoiceNumber = `OFF-${offlineSaleId.slice(0, 8).toUpperCase()}`;
       }
 
+      const finalGrandTotal =
+        serverSale?.grand_total != null ? Number(serverSale.grand_total) : grandTotal;
+      const finalDiscount =
+        serverSale?.discount_amount != null
+          ? Number(serverSale.discount_amount)
+          : discounts + pointsDiscount;
+      const finalTax = serverSale?.tax_amount != null ? Number(serverSale.tax_amount) : getTaxAmount();
+      const finalRounding =
+        serverSale?.rounding_amount != null ? Number(serverSale.rounding_amount) : getRoundingAmount();
+
       setLastSale({
         invoice_number: invoiceNumber,
         sale_date: saleDate,
         items: cart,
-        subtotal: getSubtotal(),
-        tax: getTaxAmount(),
-        tax_enabled: getEffectiveTaxConfig().taxEnabled,
+        subtotal: serverSale?.subtotal != null ? Number(serverSale.subtotal) : getSubtotal(),
+        discount: finalDiscount,
+        points_discount: pointsDiscount,
+        tax: finalTax,
+        tax_enabled: getEffectiveTaxConfig().taxEnabled || finalTax > 0,
         tax_label: getEffectiveTaxConfig().taxLabel,
-        rounding: getRoundingAmount(),
+        rounding: finalRounding,
         rounding_label: getEffectiveTaxConfig().roundingLabel,
-        grand_total: grandTotal,
-        paid_amount: grandTotal,
-        change_amount: 0,
+        grand_total: finalGrandTotal,
+        paid_amount: serverSale?.paid_amount != null ? Number(serverSale.paid_amount) : finalGrandTotal,
+        change_amount: serverSale?.change_amount != null ? Number(serverSale.change_amount) : 0,
         payment_method: 'CASH',
+        cashier_name: resolvedCashierName,
         customer_name: customerName,
         customer_phone: customerPhone || undefined,
         recipient_name: recipientMode !== 'off' ? recipientName || undefined : undefined,
@@ -264,7 +310,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         order_note: orderNote || undefined,
         order_type: orderType,
         table_number: selectedTable?.table_number,
-        points_earned: customerId ? calculatePointsEarned(grandTotal, customerTier) : 0,
+        points_earned: customerId ? calculatePointsEarned(finalGrandTotal, customerTier) : 0,
         points_redeemed: redeemedPoints,
         is_offline: invoiceNumber.startsWith('OFF-'),
       });
@@ -273,18 +319,293 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         setSelectedTable(null);
       }
 
+      attemptUuidRef.current = null;
       clearCart();
       setIsReceiptModalOpen(true);
     } catch (err: any) {
       setQuickPayError(err.message || 'Gagal memproses pembayaran Tunai Pas.');
     } finally {
+      quickPayLockRef.current = false;
       setIsQuickPaying(false);
     }
   };
 
+  const hasExtraActive =
+    customerName !== 'Pelanggan Umum' ||
+    discounts > 0 ||
+    pointsDiscount > 0 ||
+    Boolean(orderNote) ||
+    Boolean(recipientName) ||
+    heldOrders.length > 0;
+
   return (
     <aside className="hidden lg:flex lg:flex-col w-full lg:w-96 bg-white border border-slate-200/90 lg:my-2.5 lg:mr-3 lg:h-[calc(100%-20px)] lg:rounded-2xl shadow-sm overflow-hidden">
-      {/* Sidebar Header: Row 1 = Pelanggan & Penerima, Row 2 = Jumlah Item, Diskon, Catatan (ikon), Tahan (terpadu) */}
+      {/* Sidebar Header */}
+      {isSimpleMode ? (
+        <div className="p-3.5 border-b border-slate-200 bg-slate-50/60 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-teal-50 border border-teal-200 text-[#0D9488] flex items-center justify-center shrink-0">
+                <ShoppingCart className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-extrabold text-slate-900 leading-tight truncate">
+                  Keranjang Belanja
+                </h3>
+                <p className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  {totalItems} barang
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowSimpleOptions((prev) => !prev)}
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs relative ${
+                  showSimpleOptions || hasExtraActive
+                    ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
+                    : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-700'
+                }`}
+                title="Pelanggan (F3), Diskon (F4), Catatan & Tahan Nota (F9)"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                <span>Opsi</span>
+                {showSimpleOptions ? (
+                  <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                )}
+                {!showSimpleOptions && hasExtraActive && (
+                  <span className="w-2 h-2 rounded-full bg-[#0D9488] shrink-0" />
+                )}
+              </button>
+
+              {(cart.length > 0 ||
+                customerName !== 'Pelanggan Umum' ||
+                Boolean(recipientName) ||
+                Boolean(orderNote)) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickPayError(null);
+                    if (cart.length > 0) {
+                      setShowClearConfirm(true);
+                    } else {
+                      clearCart();
+                      setShowOrderNoteInput(false);
+                      setOrderNoteDraft('');
+                    }
+                  }}
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer border border-transparent hover:border-rose-200"
+                  title={
+                    cart.length > 0
+                      ? 'Kosongkan Keranjang'
+                      : 'Reset Pelanggan & Catatan'
+                  }
+                  aria-label="Kosongkan Keranjang Belanja"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Ringkasan status tambahan hanya muncul bila ada yang aktif atau panel opsi dibuka */}
+          {!showSimpleOptions && hasExtraActive && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {customerName !== 'Pelanggan Umum' && (
+                <button
+                  type="button"
+                  onClick={onOpenCustomerModal}
+                  className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-slate-700 font-bold truncate max-w-[160px] cursor-pointer hover:border-[#0D9488]"
+                >
+                  Pelanggan: {customerName}
+                </button>
+              )}
+              {(discounts > 0 || pointsDiscount > 0) && (
+                <button
+                  type="button"
+                  onClick={onOpenDiscountModal}
+                  className="px-2 py-0.5 rounded-lg bg-lime-100 border border-lime-300 text-lime-900 font-bold tabular-nums cursor-pointer"
+                >
+                  Diskon: -Rp {(discounts + pointsDiscount).toLocaleString('id-ID')}
+                </button>
+              )}
+              {heldOrders.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setIsHeldOrdersModalOpen(true)}
+                  className="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 font-bold tabular-nums cursor-pointer"
+                >
+                  {heldOrders.length} Nota Ditahan
+                </button>
+              )}
+            </div>
+          )}
+
+          {showSimpleOptions && (
+            <div className="pt-2 border-t border-slate-200/70 space-y-2 animate-fade-in">
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="flex items-center min-h-[38px] bg-white border border-slate-200 hover:border-[#0D9488] rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={onOpenCustomerModal}
+                    className="flex items-center space-x-1.5 px-2.5 py-1.5 text-xs font-bold cursor-pointer min-w-0 flex-1 text-slate-700"
+                    title="Pilih Pelanggan (F3)"
+                  >
+                    <User className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+                    <span className="truncate">{customerName}</span>
+                  </button>
+                  {customerName !== 'Pelanggan Umum' && (
+                    <button
+                      type="button"
+                      onClick={removeCustomer}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      title="Hapus Pelanggan"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenDiscountModal}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+                    discounts > 0 || pointsDiscount > 0
+                      ? 'bg-lime-100 border-lime-300 text-lime-900'
+                      : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-700'
+                  }`}
+                  title="Diskon Transaksi (F4)"
+                >
+                  <Percent className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate tabular-nums">
+                    {discounts > 0 || pointsDiscount > 0
+                      ? `-Rp ${(discounts + pointsDiscount).toLocaleString('id-ID')}`
+                      : 'Diskon [F4]'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderNoteDraft(orderNote || '');
+                    setShowOrderNoteInput((prev) => !prev);
+                  }}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+                    orderNote
+                      ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
+                      : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-700'
+                  }`}
+                  title="Tambah Catatan Transaksi"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{orderNote ? 'Ubah Catatan' : 'Catatan'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsHeldOrdersModalOpen(true)}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-between cursor-pointer ${
+                    heldOrders.length > 0
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-white border-slate-200 hover:border-[#0D9488] text-slate-700'
+                  }`}
+                  title="Tahan Nota / Daftar Ditahan (F9)"
+                >
+                  <span className="flex items-center space-x-1.5 truncate">
+                    <PauseCircle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <span className="truncate">Tahan [F9]</span>
+                  </span>
+                  {heldOrders.length > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#0D9488] text-white text-[10px] flex items-center justify-center font-bold tabular-nums">
+                      {heldOrders.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {recipientMode !== 'off' && enableRecipients && (
+                <button
+                  type="button"
+                  onClick={onOpenRecipientModal}
+                  className={`w-full min-h-[36px] flex items-center space-x-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    recipientName
+                      ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
+                      : 'bg-white border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <UserCheck className="w-3.5 h-3.5 shrink-0 text-[#0D9488]" />
+                  <span className="truncate">
+                    {recipientName || (recipientMode === 'required' ? 'Pilih Penerima *' : 'Pilih Penerima')}
+                  </span>
+                </button>
+              )}
+
+              {customerPoints > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleRedeem}
+                  className={`w-full min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-bold border flex items-center justify-center space-x-1 cursor-pointer ${
+                    redeemedPoints > 0
+                      ? 'bg-amber-100 border-amber-300 text-amber-900'
+                      : 'bg-white border-amber-200 text-amber-700 hover:bg-amber-50'
+                  }`}
+                >
+                  <span>⭐ {redeemedPoints > 0 ? 'Batal Tukar Poin' : `Tukar Poin (${customerPoints})`}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {showOrderNoteInput ? (
+            <div className="flex items-center gap-1.5 pt-2 border-t border-slate-200/60">
+              <input
+                type="text"
+                value={orderNoteDraft}
+                onChange={(e) => setOrderNoteDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    setOrderNote(orderNoteDraft.trim());
+                    setShowOrderNoteInput(false);
+                  } else if (e.key === 'Escape') {
+                    setShowOrderNoteInput(false);
+                  }
+                }}
+                autoFocus
+                placeholder="Catatan nota..."
+                className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-teal-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderNote(orderNoteDraft.trim());
+                  setShowOrderNoteInput(false);
+                }}
+                className="px-3 py-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold rounded-xl cursor-pointer"
+              >
+                Simpan
+              </button>
+            </div>
+          ) : (
+            orderNote && (
+              <div
+                onClick={() => {
+                  setOrderNoteDraft(orderNote);
+                  setShowOrderNoteInput(true);
+                }}
+                className="px-2.5 py-1.5 bg-teal-50/80 border border-teal-200 rounded-xl text-[11px] text-[#0F766E] flex items-center justify-between gap-2 cursor-pointer"
+                title="Klik untuk ubah catatan nota"
+              >
+                <span className="truncate font-medium">Catatan: {orderNote}</span>
+              </div>
+            )
+          )}
+        </div>
+      ) : (
+      /* Business & Professional Header: Row 1 = Pelanggan & Penerima, Row 2 = Jumlah Item, Diskon, Catatan (ikon), Tahan (terpadu) */
       <div className="p-3.5 border-b border-slate-200 bg-slate-50/60 space-y-2.5">
         {/* Baris 1: Pelanggan & Penerima (jika diaktifkan) */}
         <div className="flex items-center justify-between gap-2">
@@ -564,13 +885,14 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* Cart Items List */}
       <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-3">
         {cart.map((item) => (
           <div
             key={item.product_variant_id}
-            className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-300 transition-all space-y-1 shadow-sm"
+            className="p-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white hover:border-slate-300 transition-all space-y-1.5 shadow-sm"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex-1 min-w-0">
@@ -594,19 +916,21 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
                 <p className="text-xs font-black text-slate-900 tabular-nums">
                   Rp {item.subtotal.toLocaleString('id-ID')}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => startEditingNote(item.product_variant_id, item.note)}
-                  className={`mt-1 inline-flex items-center justify-center p-1 rounded-lg transition-colors cursor-pointer ${
-                    item.note
-                      ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
-                      : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'
-                  }`}
-                  title={item.note ? `Ubah catatan: ${item.note}` : 'Tambah catatan item'}
-                  aria-label="Catatan item"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                </button>
+                {(!isSimpleMode || Boolean(item.note)) && (
+                  <button
+                    type="button"
+                    onClick={() => startEditingNote(item.product_variant_id, item.note)}
+                    className={`mt-1 inline-flex items-center justify-center p-1 rounded-lg transition-colors cursor-pointer ${
+                      item.note
+                        ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
+                        : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'
+                    }`}
+                    title={item.note ? `Ubah catatan: ${item.note}` : 'Tambah catatan item'}
+                    aria-label="Catatan item"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -644,10 +968,11 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
               </div>
             )}
 
-            {/* Multi-Satuan Selector Pills & 44px Quantity Controls */}
+            {/* Multi-Satuan Selector Pills & Quantity Controls */}
             <div className="pt-2 border-t border-slate-200/50 flex items-center justify-between gap-2">
               <div className="flex items-center space-x-1 flex-wrap gap-y-1">
-                {enableMultiUnit && item.available_units && item.available_units.length > 0 ? (
+                {(!isSimpleMode && enableMultiUnit && item.available_units && item.available_units.length > 0) ||
+                (isSimpleMode && enableMultiUnit && item.available_units && item.available_units.length > 1) ? (
                   item.available_units.map((u) => {
                     const isUnitActive = (item.unit_name || 'Pcs') === u.unit_name;
                     return (

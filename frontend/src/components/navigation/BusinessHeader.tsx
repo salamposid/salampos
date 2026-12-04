@@ -119,7 +119,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
   }, []);
 
   const refreshOnlineQueue = () => {
-    if (!currentUser) return;
+    if (!currentUser || activeBranchId <= 0) return;
     omnichannelService
       .getCashierQueue(activeBranchId)
       .then((q) => setOnlineQueue(q))
@@ -354,9 +354,9 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
   const isBranchSwitchLocked = hasOpenShiftOnPos || hasCartItemsOnPos;
 
   const brandAndBranchBlock = (
-    <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+    <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 w-full sm:w-auto">
       <div className="flex items-center space-x-2.5 shrink-0 group">
-        <div className="w-9 h-9 rounded-xl bg-teal-300 text-[#115E59] flex items-center justify-center font-black text-lg shadow-md overflow-hidden transition-transform duration-200 group-hover:scale-105">
+        <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-teal-300 text-[#115E59] flex items-center justify-center font-black text-base sm:text-lg shadow-md overflow-hidden transition-transform duration-200 group-hover:scale-105">
           {effectiveLogo ? (
             <img src={effectiveLogo} alt={effectiveStoreName} className="w-full h-full object-cover" />
           ) : (
@@ -378,7 +378,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
       </div>
 
       {/* Smart Branch Switcher Dropdown */}
-      <div className="relative" ref={branchMenuRef}>
+      <div className="relative min-w-0 flex-1 sm:flex-initial" ref={branchMenuRef}>
         <button
           type="button"
           onClick={() => {
@@ -390,10 +390,10 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               ? 'Tutup shift aktif dan kosongkan keranjang sebelum pindah cabang'
               : 'Pilih Outlet / Cabang'
           }
-          className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-xs font-bold text-white flex items-center space-x-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 max-w-[145px] sm:max-w-[205px] cursor-pointer"
+          className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[205px] h-9 px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-xs font-bold text-white flex items-center gap-1 sm:gap-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 overflow-hidden cursor-pointer"
         >
           <Store className="w-3.5 h-3.5 text-teal-200 shrink-0" />
-          <span className="truncate">{activeBranchName}</span>
+          <span className="truncate min-w-0">{activeBranchName}</span>
           {isBranchSwitchLocked && (
             <Lock className="w-3 h-3 text-amber-300 shrink-0" />
           )}
@@ -476,7 +476,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     <button
       type="button"
       onClick={() => onSelectTab('dashboard')}
-      className="w-9 h-9 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0"
+      className="w-9 h-9 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white hidden md:flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0"
       title="Buka Dashboard"
       aria-label="Buka Dashboard"
     >
@@ -488,7 +488,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     <button
       type="button"
       onClick={() => onSelectTab('sales_history')}
-      className="w-9 h-9 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0"
+      className="w-9 h-9 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white hidden md:flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0"
       title="Buka Riwayat Transaksi"
       aria-label="Buka Riwayat Transaksi"
     >
@@ -502,7 +502,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
       <button
         type="button"
         onClick={() => setIsOnlineOrdersModalOpen(true)}
-        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 border ${
+        className={`h-9 min-w-[36px] px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 border ${
           onlineQueue.pending_count > 0
             ? 'bg-amber-400/20 hover:bg-amber-400/30 border-amber-300/50 text-amber-100'
             : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
@@ -606,7 +606,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
       onClick={toggleFullscreen}
       title={isFullscreen ? 'Keluar Mode Layar Penuh' : 'Mode Layar Penuh (Fullscreen)'}
       aria-label={isFullscreen ? 'Keluar Mode Layar Penuh' : 'Mode Layar Penuh'}
-      className={`p-2 rounded-xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 ${
+      className={`hidden sm:flex items-center justify-center p-2 rounded-xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 ${
         isFullscreen
           ? 'bg-teal-300 text-[#115E59] border-teal-200 shadow-sm'
           : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
@@ -620,7 +620,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     <button
       type="button"
       onClick={() => setIsShiftModalOpen(true)}
-      className={`flex items-center space-x-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 ${
+      className={`h-9 min-w-[36px] flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full text-xs font-semibold border transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0 ${
         activeShift && activeShift.status === 'open'
           ? 'bg-emerald-400/20 border-emerald-300/40 text-emerald-50 hover:bg-emerald-400/30'
           : 'bg-amber-400/20 border-amber-300/40 text-amber-100 hover:bg-amber-400/30'
@@ -663,7 +663,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
       <button
         type="button"
         onClick={() => setIsNotifOpen(!isNotifOpen)}
-        className="p-1.5 sm:p-2 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white relative transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+        className="w-9 h-9 flex items-center justify-center bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-white relative transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
         title="Peringatan & Notifikasi Operasional"
       >
         <Bell className="w-4 h-4" />
@@ -787,7 +787,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
       <button
         type="button"
         onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-        className="flex items-center space-x-2 p-1 hover:bg-white/15 rounded-xl transition-all duration-200 cursor-pointer group"
+        className="flex items-center gap-1.5 sm:gap-2 p-0.5 sm:p-1 hover:bg-white/15 rounded-xl transition-all duration-200 cursor-pointer group"
         aria-label="Menu Akun Pengguna"
       >
         <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs transition-transform duration-200 group-hover:scale-105 shrink-0">
@@ -873,16 +873,16 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
   );
 
   return (
-    <div className="px-2.5 sm:px-3 pt-2.5 shrink-0 z-30">
+    <div className="px-2 sm:px-3 pt-2 sm:pt-2.5 shrink-0 z-30">
       <header className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#115E59] text-white rounded-2xl shadow-lg shadow-teal-950/15 border border-teal-400/20 select-none animate-fade-in transition-all duration-300">
-        <div className="w-full px-3 sm:px-5">
+        <div className="w-full px-2.5 sm:px-5">
           {isPosScreen ? (
-            <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
+            <div className="flex items-center justify-between h-14 sm:h-16 gap-1.5 sm:gap-2">
               {/* Kiri (POS): Logo, Nama Toko & Cabang */}
-              <div className="min-w-0">{brandAndBranchBlock}</div>
+              <div className="flex-1 min-w-0">{brandAndBranchBlock}</div>
 
               {/* Kanan (POS): dashboard, riwayat, order online, shift, fullscreen, sinyal, lonceng, jam, mode malam, platform, user */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                 {dashboardButton}
                 {historyButton}
                 {onlineOrdersButton}
@@ -897,9 +897,9 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               </div>
             </div>
           ) : (
-            <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
+            <div className="flex items-center justify-between h-14 sm:h-16 gap-1.5 sm:gap-2">
               {/* Left (Non-POS): Brand + Branch + Breadcrumb */}
-              <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+              <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
                 {brandAndBranchBlock}
                 <div className="hidden lg:flex items-center space-x-2 text-xs text-teal-200/70 truncate">
                   <span>/</span>
@@ -908,7 +908,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               </div>
 
               {/* Right (Non-POS) */}
-              <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                 {onlineOrdersButton}
                 {shiftButton}
                 {signalBadge}

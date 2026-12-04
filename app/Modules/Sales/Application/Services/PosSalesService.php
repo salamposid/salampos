@@ -20,7 +20,10 @@ use App\Modules\Sales\Domain\Models\PaymentMethod;
 use App\Modules\Sales\Domain\Models\Sale;
 use App\Modules\Sales\Domain\Models\SaleItem;
 use App\Modules\Tax\Application\Services\TransactionCalculationPipeline;
+use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -54,7 +57,24 @@ class PosSalesService
         $cashierShiftId = !empty($payload['cashier_shift_id']) ? (int) $payload['cashier_shift_id'] : null;
         $customerId = !empty($payload['customer_id']) ? (int) $payload['customer_id'] : null;
         $orderType = $payload['order_type'] ?? 'pos';
-        $offlineSaleUuid = $payload['offline_sale_uuid'] ?? null;
+        $rawOfflineUuid = $payload['offline_sale_uuid'] ?? null;
+        $offlineSaleUuid = null;
+        if (is_string($rawOfflineUuid) && trim($rawOfflineUuid) !== '') {
+            $trimmedUuid = strtolower(trim($rawOfflineUuid));
+            if (Str::isUuid($trimmedUuid)) {
+                $offlineSaleUuid = $trimmedUuid;
+            } else {
+                $hash = md5($tenantId . ':' . $trimmedUuid);
+                $offlineSaleUuid = sprintf(
+                    '%s-%s-4%s-8%s-%s',
+                    substr($hash, 0, 8),
+                    substr($hash, 8, 4),
+                    substr($hash, 13, 3),
+                    substr($hash, 17, 3),
+                    substr($hash, 20, 12)
+                );
+            }
+        }
         $itemsInput = $payload['items'] ?? [];
         $paymentsInput = $payload['payments'] ?? [];
         $notes = $payload['notes'] ?? null;
@@ -98,14 +118,14 @@ class PosSalesService
             }
         }
 
-        // 1. Idempotency Check untuk transaksi offline PWA
+        // 1. Idempotency Check untuk transaksi offline PWA / klik ganda checkout
         if (!empty($offlineSaleUuid)) {
             $existing = Sale::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('offline_sale_uuid', $offlineSaleUuid)
                 ->first();
             if ($existing) {
-                return $existing->load(['items', 'cashierShift']);
+                return $existing->load(['items', 'cashierShift', 'customer.loyaltyAccount', 'receivable']);
             }
         }
 
@@ -145,7 +165,7 @@ class PosSalesService
             disableRounding: !empty($payload['disable_rounding'])
         );
 
-        return DB::transaction(function () use (
+        $executeTransaction = function () use (
             $tenantId,
             $branchId,
             $warehouseId,
@@ -164,6 +184,18 @@ class PosSalesService
             $recipientName,
             $payload
         ) {
+            // 0. Idempotency lock di dalam transaksi DB untuk mencegah race condition klik ganda
+            if (!empty($offlineSaleUuid)) {
+                $existingLocked = Sale::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('offline_sale_uuid', $offlineSaleUuid)
+                    ->lockForUpdate()
+                    ->first();
+                if ($existingLocked) {
+                    return $existingLocked->load(['items', 'cashierShift', 'customer.loyaltyAccount', 'receivable']);
+                }
+            }
+
             // Validasi POS Terminal jika pos_terminal_id diberikan
             if ($posTerminalId) {
                 $terminalValid = DB::table('pos_terminals')
@@ -180,7 +212,8 @@ class PosSalesService
             // Validasi shift kasir secara menyeluruh jika cashier_shift_id diberikan,
             // atau tolak bila toko mewajibkan shift terbuka (require_open_shift = true) untuk transaksi POS online.
             $shift = null;
-            if (!$cashierShiftId && $orderType === 'pos' && empty($offlineSaleUuid)) {
+            $isOnlineCheckout = !empty($payload['is_online_checkout']);
+            if (!$cashierShiftId && $orderType === 'pos' && ($isOnlineCheckout || empty($offlineSaleUuid))) {
                 $shiftSettingRow = DB::table('tenant_settings')
                     ->where('tenant_id', $tenantId)
                     ->where('setting_key', 'store_shift_settings')
@@ -339,6 +372,7 @@ class PosSalesService
                 $variantId = (int) $calcItem['product_variant_id'];
                 $variant = ProductVariant::withoutGlobalScopes()
                     ->with(['product', 'baseUnit'])
+                    ->where('tenant_id', $tenantId)
                     ->where('id', $variantId)
                     ->firstOrFail();
 
@@ -521,7 +555,49 @@ class PosSalesService
             }
 
             return $loadedSale;
-        });
+        };
+
+        $runWithIdempotencyRecovery = function () use ($executeTransaction, $tenantId, $offlineSaleUuid): Sale {
+            if (!empty($offlineSaleUuid)) {
+                $existing = Sale::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('offline_sale_uuid', $offlineSaleUuid)
+                    ->first();
+                if ($existing) {
+                    return $existing->load(['items', 'cashierShift', 'customer.loyaltyAccount', 'receivable']);
+                }
+            }
+
+            try {
+                return DB::transaction($executeTransaction);
+            } catch (UniqueConstraintViolationException|QueryException $e) {
+                $sqlState = $e->errorInfo[0] ?? null;
+                $driverCode = (int) ($e->errorInfo[1] ?? 0);
+                $isDuplicateKey = $e instanceof UniqueConstraintViolationException
+                    || $sqlState === '23000'
+                    || $driverCode === 1062
+                    || str_contains(strtolower($e->getMessage()), 'uq_sales_tenant_offline_uuid');
+
+                if (!empty($offlineSaleUuid) && $isDuplicateKey) {
+                    $existingAfterRace = Sale::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('offline_sale_uuid', $offlineSaleUuid)
+                        ->first();
+                    if ($existingAfterRace) {
+                        return $existingAfterRace->load(['items', 'cashierShift', 'customer.loyaltyAccount', 'receivable']);
+                    }
+                }
+
+                throw $e;
+            }
+        };
+
+        if (!empty($offlineSaleUuid)) {
+            $lockKey = "pos_checkout_idempotency:{$tenantId}:{$offlineSaleUuid}";
+            return Cache::lock($lockKey, 15)->block(10, $runWithIdempotencyRecovery);
+        }
+
+        return $runWithIdempotencyRecovery();
     }
 
     protected function resolveTenantPaymentMethod(int $tenantId, int $requestedId): ?PaymentMethod
@@ -531,7 +607,7 @@ class PosSalesService
             ->where('id', $requestedId)
             ->first();
         if ($own) {
-            return $own;
+            return $own->is_active ? $own : null;
         }
 
         $codeMap = [
@@ -546,12 +622,13 @@ class PosSalesService
                 ->where('code', $codeMap[$requestedId])
                 ->first();
             if ($mapped) {
-                return $mapped;
+                return $mapped->is_active ? $mapped : null;
             }
         }
 
         return PaymentMethod::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
             ->orderBy('sort_order')
             ->first();
     }

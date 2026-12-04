@@ -389,6 +389,7 @@ export const App: React.FC = () => {
     catalogService.clearCache();
     usePosStore.getState().clearCart();
     usePosStore.getState().setCachedCustomers([]);
+    usePosStore.getState().setActiveBranch(0, 'Cabang Utama');
     useExperienceStore.getState().reset();
     setCurrentUser(null);
     setActiveShift(null);

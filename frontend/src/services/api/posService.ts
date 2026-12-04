@@ -36,6 +36,8 @@ export interface CashierShiftData {
 }
 
 export interface CheckoutPayload {
+  offline_sale_id?: string;
+  offline_sale_uuid?: string;
   branch_id?: number;
   warehouse_id?: number;
   cashier_shift_id?: number;
@@ -44,6 +46,8 @@ export interface CheckoutPayload {
   recipient_name?: string;
   recipient_phone?: string;
   recipient_notes?: string;
+  redeem_points?: number;
+  disable_rounding?: boolean;
   order_type?: string;
   table_id?: number;
   table_number?: string;
@@ -57,6 +61,7 @@ export interface CheckoutPayload {
     payment_method_id: number;
     tender_amount: number;
     reference_number?: string;
+    is_tempo?: boolean;
   }[];
   notes?: string;
 }
@@ -109,14 +114,34 @@ export const posService = {
     return res.data;
   },
 
-  // Ambil Metode Pembayaran Aktif
+  // Ambil Metode Pembayaran Aktif Tenant
   async getPaymentMethods(): Promise<ApiPaymentMethod[]> {
-    return [
+    const fallback: ApiPaymentMethod[] = [
       { id: 1, code: 'CASH', name: 'Tunai (Cash)', type: 'cash', is_cash: true },
-      { id: 2, code: 'TRANSFER', name: 'Transfer Bank BCA', type: 'bank_transfer', is_cash: false },
-      { id: 3, code: 'QRIS', name: 'QRIS Statis/Dinamis', type: 'qr', is_cash: false },
+      { id: 2, code: 'TRANSFER', name: 'Transfer Bank', type: 'bank_transfer', is_cash: false },
+      { id: 3, code: 'QRIS', name: 'QRIS', type: 'qr', is_cash: false },
       { id: 4, code: 'TEMPO', name: 'Tempo / Kredit B2B', type: 'credit_tempo', is_cash: false },
     ];
+    try {
+      const res: any = await apiClient.get('/pos/payment-methods');
+      const list = Array.isArray(res?.data?.data)
+        ? res.data.data
+        : Array.isArray(res?.data)
+        ? res.data
+        : [];
+      if (list.length > 0) {
+        return list.map((m: any) => ({
+          id: Number(m.id),
+          code: String(m.code || '').toUpperCase(),
+          name: String(m.name || m.code || 'Metode Bayar'),
+          type: String(m.type || 'cash'),
+          is_cash: Boolean(m.is_cash),
+        }));
+      }
+      return fallback;
+    } catch {
+      return fallback;
+    }
   },
 
   // F&B Resto: Denah Meja & Status

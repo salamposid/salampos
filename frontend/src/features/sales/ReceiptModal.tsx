@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { getEffectiveStoreInfo, getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import {
   generateReceiptImageBlob,
@@ -8,11 +9,13 @@ import {
   type ReceiptImagePayload,
 } from '../../utils/receiptImageGenerator';
 import { openDownloadableInvoiceA4 } from '../../utils/invoiceGenerator';
-import { Printer, Check, X, MessageCircle, Image as ImageIcon, FileText, Download, CheckCircle2 } from 'lucide-react';
+import { Printer, Check, X, MessageCircle, Image as ImageIcon, FileText, Download, CheckCircle2, Share2 } from 'lucide-react';
 
 export const ReceiptModal: React.FC = () => {
   const { lastSale, isReceiptModalOpen, setIsReceiptModalOpen, recipientMode, enableRecipients } =
     usePosStore();
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
   const [phoneNumber, setPhoneNumber] = useState('08');
   const [waMode, setWaMode] = useState<'image' | 'text'>('image');
   const [isWaPromptOpen, setIsWaPromptOpen] = useState(false);
@@ -107,6 +110,50 @@ export const ReceiptModal: React.FC = () => {
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleGenericShare = async () => {
+    setIsSendingWa(true);
+    setWaFeedback(null);
+    try {
+      const blob = await buildImageBlob();
+      const file = new File([blob], `struk-${lastSale.invoice_number}.png`, { type: 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `Struk ${lastSale.invoice_number}`,
+        });
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: `Struk ${lastSale.invoice_number}`,
+          text: formatWhatsAppReceiptText(buildReceiptPayload()),
+        });
+        return;
+      }
+
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setWaFeedback('Gambar struk disalin ke clipboard dan siap dibagikan.');
+        return;
+      }
+
+      await handleDownloadImage();
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        await handleDownloadImage();
+      }
+    } finally {
+      setIsSendingWa(false);
+    }
   };
 
   const handleSendWhatsApp = async (e: React.FormEvent) => {
@@ -431,8 +478,8 @@ export const ReceiptModal: React.FC = () => {
           </div>
         </div>
 
-        {/* WhatsApp Digital Receipt Popover / Form */}
-        {isWaPromptOpen ? (
+        {/* WhatsApp Digital Receipt Popover / Form (Khusus Business & Professional) */}
+        {!isSimpleMode && isWaPromptOpen ? (
           <form onSubmit={handleSendWhatsApp} className="p-3 bg-emerald-50 border-t border-emerald-100 space-y-2">
             {/* Mode Switcher: Gambar (PNG) vs Teks */}
             <div className="flex items-center justify-between gap-2">
@@ -515,15 +562,23 @@ export const ReceiptModal: React.FC = () => {
           </form>
         ) : null}
 
+        {isSimpleMode && waFeedback && (
+          <div className="px-4 py-2 bg-emerald-50 border-t border-emerald-100 flex items-center space-x-1.5 text-[11px] font-semibold text-emerald-800">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>{waFeedback}</span>
+          </div>
+        )}
+
         {/* Action Buttons */}
         <div className="shrink-0 p-3.5 bg-white border-t border-slate-100 flex flex-wrap items-center gap-2">
           <button
             onClick={handlePrint}
-            className="flex-1 min-w-[100px] py-2.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-md shadow-teal-600/20 flex items-center justify-center space-x-1.5 transition-all cursor-pointer"
+            className="flex-1 min-w-[100px] min-h-[44px] py-2.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-md shadow-teal-600/20 flex items-center justify-center space-x-1.5 transition-all cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             <span>Cetak Struk</span>
           </button>
+          {!isSimpleMode && (
           <button
             type="button"
             onClick={() => {
@@ -557,23 +612,51 @@ export const ReceiptModal: React.FC = () => {
                 receivable: lastSale.receivable,
               });
             }}
-            className="py-2.5 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
+            className="min-h-[44px] py-2.5 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
             title="Unduh / Cetak Faktur A4 (PDF)"
           >
             <FileText className="w-4 h-4 text-indigo-600" />
             <span>Faktur A4</span>
           </button>
-          <button
-            onClick={() => setIsWaPromptOpen(!isWaPromptOpen)}
-            className="py-2.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
-            title="Kirim Struk via WhatsApp"
-          >
-            <MessageCircle className="w-4 h-4 text-emerald-600" />
-            <span>WA</span>
-          </button>
+          )}
+          {isSimpleMode ? (
+            <>
+              <button
+                type="button"
+                onClick={handleGenericShare}
+                disabled={isSendingWa}
+                className="min-h-[44px] py-2.5 px-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
+                title="Bagikan Struk"
+                aria-label="Bagikan Struk"
+              >
+                <Share2 className="w-4 h-4 text-[#0D9488]" />
+                <span>Bagikan</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadImage}
+                disabled={isSendingWa}
+                className="min-h-[44px] py-2.5 px-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
+                title="Unduh Struk (.PNG)"
+                aria-label="Unduh Struk (.PNG)"
+              >
+                <Download className="w-4 h-4 text-sky-700" />
+                <span>PNG</span>
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => setIsWaPromptOpen(!isWaPromptOpen)}
+              className="min-h-[44px] py-2.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
+              title="Kirim Struk via WhatsApp"
+            >
+              <MessageCircle className="w-4 h-4 text-emerald-600" />
+              <span>WA</span>
+            </button>
+          )}
           <button
             onClick={() => setIsReceiptModalOpen(false)}
-            className="py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            className="min-h-[44px] py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
           >
             Baru
           </button>

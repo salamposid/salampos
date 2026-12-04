@@ -184,6 +184,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         usePosStore.getState().setCachedCustomers([]);
         if (branch?.id) {
           usePosStore.getState().setActiveBranch(branch.id, branch.name);
+        } else {
+          usePosStore.getState().setActiveBranch(0, 'Cabang Utama');
         }
       }
 

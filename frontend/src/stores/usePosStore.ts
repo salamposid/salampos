@@ -165,6 +165,48 @@ interface PosState {
   getGrandTotal: () => number;
 }
 
+const resolveInitialActiveBranch = (): { id: number; name: string } => {
+  if (typeof window === 'undefined') {
+    return { id: 0, name: 'Cabang Utama' };
+  }
+  try {
+    const saved = localStorage.getItem('salampos_active_branch');
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (parsed?.id && Number(parsed.id) > 0) {
+        return { id: Number(parsed.id), name: String(parsed.name || 'Cabang Utama') };
+      }
+    }
+    const userRaw = localStorage.getItem('salampos_user');
+    if (userRaw) {
+      const user = JSON.parse(userRaw);
+      if (user?.branch?.id && Number(user.branch.id) > 0) {
+        return { id: Number(user.branch.id), name: String(user.branch.name || 'Cabang Utama') };
+      }
+      if (user?.branch_id && Number(user.branch_id) > 0) {
+        return { id: Number(user.branch_id), name: String(user.branch_name || 'Cabang Utama') };
+      }
+    }
+    const settingsRaw = localStorage.getItem('salampos_store_settings');
+    if (settingsRaw) {
+      const bundle = JSON.parse(settingsRaw);
+      const branches = Array.isArray(bundle?.branches) ? bundle.branches : [];
+      const primary =
+        branches.find((b: any) => b?.is_main_branch && b?.status === 'active') ||
+        branches.find((b: any) => b?.status === 'active') ||
+        branches[0];
+      if (primary?.id && Number(primary.id) > 0) {
+        return { id: Number(primary.id), name: String(primary.name || 'Cabang Utama') };
+      }
+    }
+  } catch {
+    // Abaikan kesalahan parsing localStorage
+  }
+  return { id: 0, name: 'Cabang Utama' };
+};
+
+const initialActiveBranch = resolveInitialActiveBranch();
+
 export const usePosStore = create<PosState>((set, get) => ({
   cart: [],
   activeShift: null,
@@ -185,9 +227,22 @@ export const usePosStore = create<PosState>((set, get) => ({
   pointsDiscount: 0,
   disableRounding: false,
   setDisableRounding: (disable) => set({ disableRounding: disable }),
-  activeBranchId: 1,
-  activeBranchName: 'Cabang Utama',
-  setActiveBranch: (id, name) => set({ activeBranchId: id, activeBranchName: name }),
+  activeBranchId: initialActiveBranch.id,
+  activeBranchName: initialActiveBranch.name,
+  setActiveBranch: (id, name) => {
+    try {
+      if (typeof window !== 'undefined') {
+        if (id > 0) {
+          localStorage.setItem('salampos_active_branch', JSON.stringify({ id, name }));
+        } else {
+          localStorage.removeItem('salampos_active_branch');
+        }
+      }
+    } catch {
+      // Abaikan error kuota localStorage
+    }
+    set({ activeBranchId: id, activeBranchName: name });
+  },
   orderType: 'pos',
   selectedTable: null,
   lastSale: null,

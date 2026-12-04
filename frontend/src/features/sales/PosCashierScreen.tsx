@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import { crmService } from '../../services/api/crmService';
 import { ProductCatalogGrid } from './ProductCatalogGrid';
@@ -53,6 +54,8 @@ export const PosCashierScreen: React.FC = () => {
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
   const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
   const [, setSettingsTick] = useState(0);
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
 
   useEffect(() => {
     const handleSettingsUpdated = () => setSettingsTick((t) => t + 1);
@@ -217,13 +220,50 @@ export const PosCashierScreen: React.FC = () => {
           <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
             <div className="flex items-center space-x-2">
               <ShoppingBag className="w-5 h-5 text-[#0D9488]" />
-              <h3 className="font-extrabold text-slate-900 text-sm">Keranjang Belanja ({totalItemCount} Item)</h3>
+              <h3 className="font-extrabold text-slate-900 text-sm tabular-nums">
+                Keranjang Belanja ({totalItemCount} Item)
+              </h3>
             </div>
             <button
               onClick={() => setIsMobileCartOpen(false)}
               className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
             >
               <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setIsCustomerModalOpen(true)}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 flex items-center gap-1.5 shrink-0"
+            >
+              <User className="w-3.5 h-3.5 text-[#0D9488]" />
+              <span>{customerName}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsDiscountModalOpen(true)}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 ${
+                discounts > 0
+                  ? 'bg-lime-100 border-lime-300 text-lime-900'
+                  : 'bg-white border-slate-200 text-slate-700'
+              }`}
+            >
+              <Percent className="w-3.5 h-3.5 text-[#0D9488]" />
+              <span className="tabular-nums">
+                {discounts > 0 ? `-Rp ${discounts.toLocaleString('id-ID')}` : 'Diskon'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsHeldOrdersModalOpen(true)}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 flex items-center gap-1.5 shrink-0"
+            >
+              <Clock className="w-3.5 h-3.5 text-amber-600" />
+              <span className="tabular-nums">
+                Tahan{heldOrders.length > 0 ? ` (${heldOrders.length})` : ''}
+              </span>
             </button>
           </div>
 
@@ -235,8 +275,11 @@ export const PosCashierScreen: React.FC = () => {
               >
                 <div className="flex-1 min-w-0 pr-2">
                   <h4 className="text-xs font-bold text-slate-900 truncate">{item.product_name}</h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Rp {item.unit_price.toLocaleString('id-ID')}
+                  <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                    Rp {item.unit_price.toLocaleString('id-ID')} • Subtotal:{' '}
+                    <span className="font-bold text-slate-800">
+                      Rp {item.subtotal.toLocaleString('id-ID')}
+                    </span>
                   </p>
                 </div>
 
@@ -244,24 +287,27 @@ export const PosCashierScreen: React.FC = () => {
                   <div className="flex items-center bg-white border border-slate-200 rounded-xl shadow-2xs">
                     <button
                       onClick={() => updateQuantity(item.product_variant_id, -1)}
-                      className="w-7 h-7 flex items-center justify-center text-slate-500"
+                      aria-label={`Kurangi jumlah ${item.product_name}`}
+                      className="w-9 h-9 flex items-center justify-center text-slate-500"
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="w-7 text-center text-xs font-bold text-slate-900">
+                    <span className="w-8 text-center text-xs font-bold text-slate-900 tabular-nums">
                       {item.quantity}
                     </span>
                     <button
                       onClick={() => updateQuantity(item.product_variant_id, 1)}
-                      className="w-7 h-7 flex items-center justify-center text-[#0D9488]"
+                      aria-label={`Tambah jumlah ${item.product_name}`}
+                      className="w-9 h-9 flex items-center justify-center text-[#0D9488]"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
                   <button
                     onClick={() => removeItem(item.product_variant_id)}
-                    className="p-1 text-slate-400 hover:text-rose-600"
+                    aria-label={`Hapus ${item.product_name}`}
+                    className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -274,12 +320,12 @@ export const PosCashierScreen: React.FC = () => {
             <div className="space-y-1 text-xs">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
-                <span>Rp {subtotal.toLocaleString('id-ID')}</span>
+                <span className="tabular-nums font-semibold">Rp {subtotal.toLocaleString('id-ID')}</span>
               </div>
               {discounts > 0 && (
                 <div className="flex justify-between text-[#0D9488] font-bold">
                   <span>Diskon</span>
-                  <span>-Rp {discounts.toLocaleString('id-ID')}</span>
+                  <span className="tabular-nums">-Rp {discounts.toLocaleString('id-ID')}</span>
                 </div>
               )}
               {getEffectiveTaxConfig().taxEnabled && (
@@ -288,10 +334,10 @@ export const PosCashierScreen: React.FC = () => {
                     {getEffectiveTaxConfig().taxLabel}
                     {getEffectiveTaxConfig().taxInclusive ? ' (Termasuk Harga)' : ''}
                   </span>
-                  <span>Rp {tax.toLocaleString('id-ID')}</span>
+                  <span className="tabular-nums font-semibold">Rp {tax.toLocaleString('id-ID')}</span>
                 </div>
               )}
-              {(getEffectiveTaxConfig().roundingMode > 0 || rounding !== 0) && (
+              {!isSimpleMode && (getEffectiveTaxConfig().roundingMode > 0 || rounding !== 0) && (
                 <div className="flex justify-between items-center text-slate-600">
                   <div className="flex items-center gap-1.5">
                     <span>{getEffectiveTaxConfig().roundingLabel}</span>
@@ -314,7 +360,7 @@ export const PosCashierScreen: React.FC = () => {
               )}
               <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
                 <span className="text-sm font-bold text-slate-900">Total Pembayaran</span>
-                <span className="text-xl font-black text-[#0D9488]">
+                <span className="text-xl font-black text-[#0D9488] tabular-nums">
                   Rp {grandTotal.toLocaleString('id-ID')}
                 </span>
               </div>
@@ -330,10 +376,10 @@ export const PosCashierScreen: React.FC = () => {
                 setIsMobileCartOpen(false);
                 setIsPaymentModalOpen(true);
               }}
-              className="w-full py-3.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold text-sm flex items-center justify-center space-x-2 shadow-lg shadow-teal-900/20"
+              className="w-full min-h-[48px] py-3.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold text-sm flex items-center justify-center space-x-2 shadow-lg shadow-teal-900/20"
             >
               <CreditCard className="w-4 h-4" />
-              <span>Lanjut ke Pembayaran</span>
+              <span>{isSimpleMode ? 'Bayar' : 'Lanjut ke Pembayaran'}</span>
             </button>
           </div>
         </div>

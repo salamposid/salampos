@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import {
   Search,
   Barcode,
@@ -26,6 +27,8 @@ export const ProductCatalogGrid: React.FC = () => {
     lastSale,
     activeBranchId,
   } = usePosStore();
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
   const lastProcessedInvoiceRef = useRef<string | null>(null);
   const [products, setProducts] = useState<OfflineProduct[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,7 +56,9 @@ export const ProductCatalogGrid: React.FC = () => {
     }
 
     try {
-      const items = await catalogService.syncPosProducts(activeBranchId || 1);
+      const items = await catalogService.syncPosProducts(
+        activeBranchId && activeBranchId > 0 ? activeBranchId : undefined
+      );
       if (items && items.length > 0) {
         setProducts(items);
       } else if (!hasCached) {
@@ -134,7 +139,10 @@ export const ProductCatalogGrid: React.FC = () => {
     const startTime = performance.now();
 
     // Fast IndexedDB barcode lookup
-    const found = await catalogService.lookupLocalBarcode(query);
+    const found = await catalogService.lookupLocalBarcode(
+      query,
+      activeBranchId && activeBranchId > 0 ? activeBranchId : undefined
+    );
     const duration = (performance.now() - startTime).toFixed(1);
 
     if (found) {
@@ -212,7 +220,11 @@ export const ProductCatalogGrid: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Scan barcode scanner atau cari nama produk/SKU [F2]..."
+              placeholder={
+                isSimpleMode
+                  ? 'Cari nama barang atau scan barcode [F2]...'
+                  : 'Scan barcode scanner atau cari nama produk/SKU [F2]...'
+              }
               className={`w-full h-[46px] pl-11 ${
                 searchQuery ? 'pr-36' : 'pr-28'
               } bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0D9488] focus:border-[#0D9488] shadow-2xs font-medium`}
@@ -364,8 +376,12 @@ export const ProductCatalogGrid: React.FC = () => {
                           )}
                         </div>
                         <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500">
-                          <span className="font-mono">{product.sku}</span>
-                          <span>•</span>
+                          {!isSimpleMode && (
+                            <>
+                              <span className="font-mono">{product.sku}</span>
+                              <span>•</span>
+                            </>
+                          )}
                           <span className="truncate">{product.category || 'Umum'}</span>
                         </div>
                       </div>
@@ -446,7 +462,9 @@ export const ProductCatalogGrid: React.FC = () => {
                       {product.variant_name && (
                         <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-1">{product.variant_name}</p>
                       )}
-                      <p className="text-[10px] text-slate-400 font-mono mt-1">{product.sku}</p>
+                      {!isSimpleMode && (
+                        <p className="text-[10px] text-slate-400 font-mono mt-1">{product.sku}</p>
+                      )}
                     </div>
 
                     <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-1.5">

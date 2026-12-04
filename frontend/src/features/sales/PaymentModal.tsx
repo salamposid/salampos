@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
-import { posService } from '../../services/api/posService';
+import { posService, type ApiPaymentMethod } from '../../services/api/posService';
 import { syncService } from '../../services/api/syncService';
 import { calculatePointsEarned } from '../../utils/crmSettings';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
@@ -32,6 +33,7 @@ export const PaymentModal: React.FC = () => {
     activeBranchId,
     getSubtotal,
     getTierDiscountAmount,
+    getTotalDiscounts,
     getTaxAmount,
     getRoundingAmount,
     getGrandTotal,
@@ -54,9 +56,18 @@ export const PaymentModal: React.FC = () => {
     pointsDiscount,
   } = usePosStore();
 
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
+
   const [paymentMode, setPaymentMode] = useState<'single' | 'split'>('single');
   const [selectedMethod, setSelectedMethod] = useState<PaymentType>('cash');
   const [tenderAmount, setTenderAmount] = useState<number>(0);
+  const [paymentMethods, setPaymentMethods] = useState<ApiPaymentMethod[]>([
+    { id: 1, code: 'CASH', name: 'Uang Tunai', type: 'cash', is_cash: true },
+    { id: 2, code: 'TRANSFER', name: 'Transfer Bank', type: 'bank_transfer', is_cash: false },
+    { id: 3, code: 'QRIS', name: 'QRIS Instan', type: 'qr', is_cash: false },
+    { id: 4, code: 'TEMPO', name: 'Tempo / Kredit B2B', type: 'credit_tempo', is_cash: false },
+  ]);
 
   // Split Payment States
   const [splitMethod1, setSplitMethod1] = useState<PaymentType>('cash');
@@ -66,16 +77,48 @@ export const PaymentModal: React.FC = () => {
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const submitLockRef = useRef(false);
+  const attemptUuidRef = useRef<string | null>(null);
 
   const grandTotal = getGrandTotal();
 
-  // Reset tender & mode saat modal dibuka (nominal tunai kosong agar kasir mudah mengetik)
+  // Reset tender, UUID idempotensi & muat metode pembayaran aktif tenant saat modal dibuka
   useEffect(() => {
     if (isPaymentModalOpen) {
       setTenderAmount(0);
       setSelectedMethod('cash');
       setPaymentMode('single');
       setErrorMessage(null);
+      attemptUuidRef.current = null;
+
+      let active = true;
+      posService
+        .getPaymentMethods()
+        .then((methods) => {
+          if (!active || !Array.isArray(methods) || methods.length === 0) return;
+          setPaymentMethods(methods);
+          const hasCash = methods.some((m) => m.code === 'CASH' || m.type === 'cash' || m.is_cash);
+          if (!hasCash) {
+            const firstNonTempo = methods.find((m) => m.type !== 'credit_tempo' && m.code !== 'TEMPO');
+            if (firstNonTempo) {
+              const fallbackType: PaymentType =
+                firstNonTempo.code === 'QRIS' || firstNonTempo.type === 'qr'
+                  ? 'qris'
+                  : 'transfer';
+              setSelectedMethod(fallbackType);
+              setTenderAmount(grandTotal);
+            }
+          }
+        })
+        .catch(() => {
+          // Gunakan daftar metode default jika gagal memuat saat offline
+        });
+
+      return () => {
+        active = false;
+      };
+    } else {
+      attemptUuidRef.current = null;
     }
   }, [isPaymentModalOpen]);
 
@@ -92,12 +135,65 @@ export const PaymentModal: React.FC = () => {
   };
 
   const getMethodId = (type: PaymentType) => {
+    const codeTarget =
+      type === 'cash'
+        ? 'CASH'
+        : type === 'transfer'
+        ? 'TRANSFER'
+        : type === 'qris'
+        ? 'QRIS'
+        : 'TEMPO';
+    const typeTarget =
+      type === 'cash'
+        ? 'cash'
+        : type === 'transfer'
+        ? 'bank_transfer'
+        : type === 'qris'
+        ? 'qr'
+        : 'credit_tempo';
+
+    const matched = paymentMethods.find(
+      (m) => m.code?.toUpperCase() === codeTarget || m.type === typeTarget
+    );
+    if (matched) return matched.id;
     return type === 'cash' ? 1 : type === 'transfer' ? 2 : type === 'qris' ? 3 : 4;
+  };
+
+  const getMethodActive = (type: PaymentType) => {
+    const codeTarget =
+      type === 'cash'
+        ? 'CASH'
+        : type === 'transfer'
+        ? 'TRANSFER'
+        : type === 'qris'
+        ? 'QRIS'
+        : 'TEMPO';
+    const typeTarget =
+      type === 'cash'
+        ? 'cash'
+        : type === 'transfer'
+        ? 'bank_transfer'
+        : type === 'qris'
+        ? 'qr'
+        : 'credit_tempo';
+    return paymentMethods.some(
+      (m) => m.code?.toUpperCase() === codeTarget || m.type === typeTarget
+    );
+  };
+
+  const getCurrentCashierName = () => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('salampos_user') : null;
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed?.name || 'Kasir';
+    } catch {
+      return 'Kasir';
+    }
   };
 
   // Kalkulasi Single vs Split
   const totalPaid = paymentMode === 'single' ? tenderAmount : splitAmount1 + splitAmount2;
-  const changeAmount = Math.max(0, totalPaid - grandTotal);
+  const changeAmount = totalPaid - grandTotal;
   const isExactOrMore = totalPaid >= grandTotal;
 
   const handleQuickCash = (amount: number) => {
@@ -118,6 +214,8 @@ export const PaymentModal: React.FC = () => {
   };
 
   const handleProcessPayment = async () => {
+    if (isSubmitting || submitLockRef.current) return;
+
     if (recipientMode === 'required' && !recipientName.trim()) {
       setErrorMessage('Penerima barang wajib dipilih atau diisi sebelum menyelesaikan transaksi.');
       return;
@@ -142,10 +240,14 @@ export const PaymentModal: React.FC = () => {
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     setErrorMessage(null);
 
-    const offlineSaleId = uuidv4();
+    if (!attemptUuidRef.current) {
+      attemptUuidRef.current = uuidv4();
+    }
+    const offlineSaleId = attemptUuidRef.current;
     const paymentsList =
       paymentMode === 'single'
         ? [
@@ -173,8 +275,8 @@ export const PaymentModal: React.FC = () => {
 
     const payload = {
       offline_sale_id: offlineSaleId,
-      branch_id: activeBranchId || 1,
-      warehouse_id: 1,
+      offline_sale_uuid: offlineSaleId,
+      ...(activeBranchId && activeBranchId > 0 ? { branch_id: activeBranchId } : {}),
       cashier_shift_id: activeShift ? activeShift.id : undefined,
       customer_id: customerId || undefined,
       recipient_id: recipientMode !== 'off' ? recipientId || undefined : undefined,
@@ -214,12 +316,18 @@ export const PaymentModal: React.FC = () => {
       let invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
       let saleDate = new Date().toISOString();
       let receivableInfo: any = null;
+      let resolvedCashierName = getCurrentCashierName();
+      let serverSale: any = null;
 
       if (window.navigator.onLine) {
         try {
           const sale = await posService.checkout(payload);
+          serverSale = sale;
           invoiceNumber = sale.invoice_number;
           saleDate = sale.sale_date || saleDate;
+          if (sale?.cashier_name) {
+            resolvedCashierName = sale.cashier_name;
+          }
           if (sale?.receivable) {
             receivableInfo = sale.receivable;
           }
@@ -241,30 +349,50 @@ export const PaymentModal: React.FC = () => {
         invoiceNumber = `OFF-${offlineSaleId.slice(0, 8).toUpperCase()}`;
       }
 
-      const actualPaidAmount =
+      const finalGrandTotal =
+        serverSale?.grand_total != null ? Number(serverSale.grand_total) : grandTotal;
+      const finalDiscount =
+        serverSale?.discount_amount != null
+          ? Number(serverSale.discount_amount)
+          : getTotalDiscounts() + pointsDiscount;
+      const finalTax = serverSale?.tax_amount != null ? Number(serverSale.tax_amount) : getTaxAmount();
+      const finalRounding =
+        serverSale?.rounding_amount != null ? Number(serverSale.rounding_amount) : getRoundingAmount();
+
+      const fallbackPaidAmount =
         paymentMode === 'single'
           ? selectedMethod === 'tempo'
             ? 0
             : selectedMethod === 'cash'
             ? tenderAmount
-            : grandTotal
+            : finalGrandTotal
           : (splitMethod1 === 'tempo' ? 0 : splitAmount1) +
             (splitMethod2 === 'tempo' ? 0 : splitAmount2);
-      const actualChangeAmount = Math.max(0, actualPaidAmount - grandTotal);
-      const tempoDebtAmount = usesTempo ? Math.max(0, grandTotal - actualPaidAmount) : 0;
+      const actualPaidAmount =
+        serverSale?.paid_amount != null && !usesTempo
+          ? Number(serverSale.paid_amount)
+          : fallbackPaidAmount;
+      const actualChangeAmount =
+        serverSale?.change_amount != null
+          ? Number(serverSale.change_amount)
+          : Math.max(0, actualPaidAmount - finalGrandTotal);
+      const tempoDebtAmount = usesTempo ? Math.max(0, finalGrandTotal - actualPaidAmount) : 0;
 
       // Simpan data sale untuk cetak struk
       setLastSale({
         invoice_number: invoiceNumber,
         sale_date: saleDate,
         items: cart,
-        subtotal: getSubtotal(),
-        tax: getTaxAmount(),
-        tax_enabled: getEffectiveTaxConfig().taxEnabled,
+        subtotal: serverSale?.subtotal != null ? Number(serverSale.subtotal) : getSubtotal(),
+        discount: finalDiscount,
+        points_discount: pointsDiscount,
+        points_redeemed: redeemedPoints,
+        tax: finalTax,
+        tax_enabled: getEffectiveTaxConfig().taxEnabled || finalTax > 0,
         tax_label: getEffectiveTaxConfig().taxLabel,
-        rounding: getRoundingAmount(),
+        rounding: finalRounding,
         rounding_label: getEffectiveTaxConfig().roundingLabel,
-        grand_total: grandTotal,
+        grand_total: finalGrandTotal,
         paid_amount: actualPaidAmount,
         change_amount: actualChangeAmount,
         is_tempo: usesTempo,
@@ -278,7 +406,7 @@ export const PaymentModal: React.FC = () => {
           paymentMode === 'single'
             ? selectedMethod.toUpperCase()
             : `SPLIT (${splitMethod1.toUpperCase()} Rp ${splitAmount1.toLocaleString('id-ID')} + ${splitMethod2.toUpperCase()} Rp ${splitAmount2.toLocaleString('id-ID')})`,
-        cashier_name: 'Budi Santoso',
+        cashier_name: resolvedCashierName,
         customer_name: customerName,
         customer_phone: customerPhone || undefined,
         order_type: orderType,
@@ -288,12 +416,14 @@ export const PaymentModal: React.FC = () => {
       if (selectedTable) {
         setSelectedTable(null);
       }
+      attemptUuidRef.current = null;
       clearCart();
       setIsPaymentModalOpen(false);
       setIsReceiptModalOpen(true);
     } catch (err: any) {
       setErrorMessage(err.message || 'Gagal memproses pembayaran transaksi.');
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -305,7 +435,11 @@ export const PaymentModal: React.FC = () => {
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
           <div>
             <h3 className="text-base font-extrabold text-slate-800">Pembayaran Kasir POS</h3>
-            <p className="text-xs text-slate-500">Pilih metode bayar tunggal atau kombinasi (Split)</p>
+            <p className="text-xs text-slate-500">
+              {isSimpleMode
+                ? 'Pilih metode pembayaran yang digunakan'
+                : 'Pilih metode bayar tunggal atau kombinasi (Split)'}
+            </p>
           </div>
           <button
             onClick={() => setIsPaymentModalOpen(false)}
@@ -323,7 +457,7 @@ export const PaymentModal: React.FC = () => {
               <p className="text-xs font-semibold text-teal-800 uppercase tracking-wider">
                 Total Tagihan Belanja
               </p>
-              <h2 className="text-2xl font-black text-teal-900 mt-0.5">
+              <h2 className="text-2xl font-black text-teal-900 mt-0.5 tabular-nums">
                 Rp {grandTotal.toLocaleString('id-ID')}
               </h2>
             </div>
@@ -336,30 +470,43 @@ export const PaymentModal: React.FC = () => {
           </div>
 
           {/* Mode Switcher: Single vs Split Payment */}
-          <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
-            <button
-              type="button"
-              onClick={() => handleToggleSplit('single')}
-              className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                paymentMode === 'single'
-                  ? 'bg-white text-teal-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              1 Metode Bayar
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleSplit('split')}
-              className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center space-x-1.5 ${
-                paymentMode === 'split'
-                  ? 'bg-teal-600 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span>Split Payment (2 Metode)</span>
-            </button>
-          </div>
+          {!isSimpleMode ? (
+            <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
+              <button
+                type="button"
+                onClick={() => handleToggleSplit('single')}
+                className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+                  paymentMode === 'single'
+                    ? 'bg-white text-teal-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                1 Metode Bayar
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleSplit('split')}
+                className={`flex-1 py-2 text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center space-x-1.5 ${
+                  paymentMode === 'split'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>Split Payment (2 Metode)</span>
+              </button>
+            </div>
+          ) : paymentMode === 'split' ? (
+            <div className="flex items-center justify-between bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl text-xs">
+              <span className="font-bold text-slate-700">Pembayaran 2 Metode (Split)</span>
+              <button
+                type="button"
+                onClick={() => handleToggleSplit('single')}
+                className="font-bold text-[#0D9488] hover:underline cursor-pointer"
+              >
+                Kembali ke 1 Metode
+              </button>
+            </div>
+          ) : null}
 
           {errorMessage && (
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center space-x-2 text-xs text-rose-700 animate-shake">
@@ -372,57 +519,74 @@ export const PaymentModal: React.FC = () => {
           {paymentMode === 'single' ? (
             <div className="space-y-4">
               <div>
-                <label className="text-xs font-bold text-slate-600 uppercase tracking-wider block mb-2">
-                  Pilih Metode Pembayaran:
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+                    Pilih Metode Pembayaran:
+                  </label>
+                  {isSimpleMode && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSplit('split')}
+                      className="text-[11px] font-bold text-slate-500 hover:text-[#0D9488] cursor-pointer"
+                    >
+                      + Kombinasi 2 Metode
+                    </button>
+                  )}
+                </div>
                 <div className="grid grid-cols-3 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod('cash');
-                      setTenderAmount(0);
-                    }}
-                    className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-1.5 transition-all cursor-pointer ${
-                      selectedMethod === 'cash'
-                        ? 'border-teal-600 bg-teal-50 text-teal-800 font-bold shadow-xs'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-600'
-                    }`}
-                  >
-                    <Banknote className="w-5 h-5 text-teal-600" />
-                    <span className="text-xs">Uang Tunai</span>
-                  </button>
+                  {getMethodActive('cash') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMethod('cash');
+                        setTenderAmount(0);
+                      }}
+                      className={`p-3 rounded-xl border min-h-[68px] flex flex-col items-center justify-center space-y-1.5 transition-all cursor-pointer ${
+                        selectedMethod === 'cash'
+                          ? 'border-teal-600 bg-teal-50 text-teal-800 font-bold shadow-xs'
+                          : 'border-slate-200 hover:border-slate-300 text-slate-600'
+                      }`}
+                    >
+                      <Banknote className="w-5 h-5 text-teal-600" />
+                      <span className="text-xs">Uang Tunai</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod('transfer');
-                      setTenderAmount(grandTotal);
-                    }}
-                    className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-1.5 transition-all cursor-pointer ${
-                      selectedMethod === 'transfer'
-                        ? 'border-teal-600 bg-teal-50 text-teal-800 font-bold shadow-xs'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-600'
-                    }`}
-                  >
-                    <CreditCard className="w-5 h-5 text-blue-600" />
-                    <span className="text-xs">Transfer Bank</span>
-                  </button>
+                  {getMethodActive('transfer') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMethod('transfer');
+                        setTenderAmount(grandTotal);
+                      }}
+                      className={`p-3 rounded-xl border min-h-[68px] flex flex-col items-center justify-center space-y-1.5 transition-all cursor-pointer ${
+                        selectedMethod === 'transfer'
+                          ? 'border-teal-600 bg-teal-50 text-teal-800 font-bold shadow-xs'
+                          : 'border-slate-200 hover:border-slate-300 text-slate-600'
+                      }`}
+                    >
+                      <CreditCard className="w-5 h-5 text-blue-600" />
+                      <span className="text-xs">Transfer Bank</span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedMethod('qris');
-                      setTenderAmount(grandTotal);
-                    }}
-                    className={`p-3 rounded-xl border flex flex-col items-center justify-center space-y-1.5 transition-all cursor-pointer ${
-                      selectedMethod === 'qris'
-                        ? 'border-teal-600 bg-teal-50 text-teal-800 font-bold shadow-xs'
-                        : 'border-slate-200 hover:border-slate-300 text-slate-600'
-                    }`}
-                  >
-                    <QrCode className="w-5 h-5 text-purple-600" />
-                    <span className="text-xs">QRIS Instan</span>
-                  </button>
+                  {getMethodActive('qris') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMethod('qris');
+                        setTenderAmount(grandTotal);
+                      }}
+                      className={`p-3 rounded-xl border min-h-[68px] flex flex-col items-center justify-center space-y-1.5 transition-all cursor-pointer ${
+                        selectedMethod === 'qris'
+                          ? 'border-teal-600 bg-teal-50 text-teal-800 font-bold shadow-xs'
+                          : 'border-slate-200 hover:border-slate-300 text-slate-600'
+                      }`}
+                    >
+                      <QrCode className="w-5 h-5 text-purple-600" />
+                      <span className="text-xs">QRIS Instan</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -441,7 +605,7 @@ export const PaymentModal: React.FC = () => {
                         onChange={(val) => setTenderAmount(val)}
                         min={0}
                         placeholder="0"
-                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-lg font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:bg-white"
+                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-lg font-bold text-slate-800 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-500 focus:bg-white"
                         autoFocus
                       />
                     </div>
@@ -606,7 +770,7 @@ export const PaymentModal: React.FC = () => {
                 {isExactOrMore ? 'Kembalian Pelanggan' : 'Uang Kurang'}
               </span>
             </div>
-            <span className="text-base font-black">
+            <span className="text-base font-black tabular-nums">
               Rp {Math.abs(changeAmount).toLocaleString('id-ID')}
             </span>
           </div>
@@ -617,7 +781,7 @@ export const PaymentModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsPaymentModalOpen(false)}
-            className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+            className="min-h-[48px] px-4 py-2.5 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
           >
             Batal
           </button>
@@ -626,7 +790,7 @@ export const PaymentModal: React.FC = () => {
             type="button"
             onClick={handleProcessPayment}
             disabled={isSubmitting || !isExactOrMore}
-            className="px-5 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md shadow-teal-600/20 flex items-center space-x-2 transition-all cursor-pointer"
+            className="min-h-[48px] px-5 py-2.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-md shadow-teal-600/20 flex items-center space-x-2 transition-all cursor-pointer"
           >
             {isSubmitting ? (
               <>

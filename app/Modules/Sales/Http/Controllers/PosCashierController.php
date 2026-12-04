@@ -8,8 +8,11 @@ use App\Modules\Sales\Application\Services\CashierShiftService;
 use App\Modules\Sales\Application\Services\PosSalesService;
 use App\Modules\Sales\Domain\Models\RestaurantTable;
 use App\Modules\Sales\Domain\Models\Sale;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class PosCashierController extends Controller
 {
@@ -154,6 +157,30 @@ class PosCashierController extends Controller
     }
 
     /**
+     * Daftar Metode Pembayaran Aktif Tenant
+     */
+    public function paymentMethods(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $requestedBranchId = $request->query('branch_id')
+            ? (int) $request->query('branch_id')
+            : ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
+
+        if ($requestedBranchId !== null && $requestedBranchId > 0) {
+            $this->resolveBranchId($request, $tenantId, $requestedBranchId);
+        }
+
+        $methods = DB::table('payment_methods')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['id', 'code', 'name', 'type', 'is_cash']);
+
+        return ApiResponse::success($methods, 'Daftar metode pembayaran aktif.');
+    }
+
+    /**
      * Transaksi Kasir POS (Checkout & Pemotongan Stok Persediaan)
      */
     public function checkout(Request $request): JsonResponse
@@ -171,7 +198,9 @@ class PosCashierController extends Controller
             'recipient_notes' => 'sometimes|nullable|string|max:255',
             'redeem_points' => 'sometimes|nullable|numeric|min:0',
             'order_type' => 'sometimes|string',
-            'offline_sale_uuid' => 'sometimes|nullable|string',
+            'offline_sale_id' => 'sometimes|nullable|string|max:100',
+            'offline_sale_uuid' => 'sometimes|nullable|string|max:100',
+            'disable_rounding' => 'sometimes|boolean',
             'items' => 'required|array|min:1',
             'items.*.product_variant_id' => 'required|integer',
             'items.*.quantity' => 'required|numeric|gt:0',
@@ -185,25 +214,45 @@ class PosCashierController extends Controller
             'payments.*.payment_method_id' => 'required|integer',
             'payments.*.tender_amount' => 'required|numeric|gt:0',
             'payments.*.reference_number' => 'sometimes|nullable|string',
+            'payments.*.is_tempo' => 'sometimes|boolean',
             'notes' => 'sometimes|nullable|string',
             'table_id' => 'sometimes|nullable|integer',
             'table_number' => 'sometimes|nullable|string',
         ]);
 
         $tenantId = $this->resolveTenantId($request);
+        $rawOfflineUuid = $validated['offline_sale_uuid'] ?? $validated['offline_sale_id'] ?? null;
+        $offlineSaleUuid = null;
+        if (is_string($rawOfflineUuid) && trim($rawOfflineUuid) !== '') {
+            $trimmedUuid = strtolower(trim($rawOfflineUuid));
+            if (Str::isUuid($trimmedUuid)) {
+                $offlineSaleUuid = $trimmedUuid;
+            } else {
+                $hash = md5($tenantId . ':' . $trimmedUuid);
+                $offlineSaleUuid = sprintf(
+                    '%s-%s-4%s-8%s-%s',
+                    substr($hash, 0, 8),
+                    substr($hash, 8, 4),
+                    substr($hash, 13, 3),
+                    substr($hash, 17, 3),
+                    substr($hash, 20, 12)
+                );
+            }
+        }
+
         $branchId = $this->resolveBranchId($request, $tenantId, isset($validated['branch_id']) ? (int) $validated['branch_id'] : null);
         $requestedWarehouseId = (int) ($validated['warehouse_id'] ?? 0);
 
         // OFF-03: Gudang wajib aktif dan milik cabang aktif (tanpa fallback ke gudang cabang lain)
         if ($requestedWarehouseId > 0) {
-            $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
+            $warehouse = DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('id', $requestedWarehouseId)
                 ->where('status', 'active')
                 ->first();
         } else {
-            $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
+            $warehouse = DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
                 ->where('status', 'active')
@@ -228,6 +277,8 @@ class PosCashierController extends Controller
             'branch_id' => $branchId,
             'warehouse_id' => $warehouseId,
             'user_id' => $user->id,
+            'offline_sale_uuid' => $offlineSaleUuid,
+            'is_online_checkout' => true,
         ]);
 
         try {
@@ -273,9 +324,34 @@ class PosCashierController extends Controller
      */
     public function history(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $validated = $request->validate([
+            'branch_id' => 'sometimes|nullable|integer',
+            'date' => 'sometimes|nullable|date_format:Y-m-d',
+            'start_date' => 'sometimes|nullable|date_format:Y-m-d',
+            'end_date' => array_values(array_filter([
+                'sometimes',
+                'nullable',
+                'date_format:Y-m-d',
+                $request->filled('start_date') ? 'after_or_equal:start_date' : null,
+            ])),
+            'search' => 'sometimes|nullable|string|max:150',
+        ]);
+
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveBranchId($request, $tenantId, $request->query('branch_id') ? (int) $request->query('branch_id') : null);
+        $requestedBranchId = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+        $branchId = $this->resolveBranchId($request, $tenantId, $requestedBranchId);
+
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $rawTimezone = DB::table('tenants')->where('id', $tenantId)->value('timezone');
+        $tenantTz = $appTz;
+        if (is_string($rawTimezone) && trim($rawTimezone) !== '') {
+            try {
+                new \DateTimeZone($rawTimezone);
+                $tenantTz = $rawTimezone;
+            } catch (\Throwable) {
+                $tenantTz = $appTz;
+            }
+        }
 
         $query = Sale::where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
@@ -289,12 +365,57 @@ class PosCashierController extends Controller
             ])
             ->orderBy('id', 'desc');
 
-        if ($request->filled('date')) {
-            $query->whereDate('created_at', $request->query('date'));
+        if (!empty($validated['start_date']) || !empty($validated['end_date'])) {
+            $startBound = !empty($validated['start_date'])
+                ? Carbon::createFromFormat('!Y-m-d', $validated['start_date'], $tenantTz)
+                    ->startOfDay()
+                    ->setTimezone($appTz)
+                    ->format('Y-m-d H:i:s')
+                : null;
+            $exclusiveEndBound = !empty($validated['end_date'])
+                ? Carbon::createFromFormat('!Y-m-d', $validated['end_date'], $tenantTz)
+                    ->addDay()
+                    ->startOfDay()
+                    ->setTimezone($appTz)
+                    ->format('Y-m-d H:i:s')
+                : null;
+
+            $query->where(function ($dateQuery) use ($startBound, $exclusiveEndBound) {
+                $dateQuery->where(function ($q) use ($startBound, $exclusiveEndBound) {
+                    $q->whereNotNull('sale_date');
+                    if ($startBound !== null) {
+                        $q->where('sale_date', '>=', $startBound);
+                    }
+                    if ($exclusiveEndBound !== null) {
+                        $q->where('sale_date', '<', $exclusiveEndBound);
+                    }
+                })->orWhere(function ($q) use ($startBound, $exclusiveEndBound) {
+                    $q->whereNull('sale_date');
+                    if ($startBound !== null) {
+                        $q->where('created_at', '>=', $startBound);
+                    }
+                    if ($exclusiveEndBound !== null) {
+                        $q->where('created_at', '<', $exclusiveEndBound);
+                    }
+                });
+            });
+        } elseif (!empty($validated['date'])) {
+            $dateStartBound = Carbon::createFromFormat('!Y-m-d', $validated['date'], $tenantTz)
+                ->startOfDay()
+                ->setTimezone($appTz)
+                ->format('Y-m-d H:i:s');
+            $dateExclusiveEndBound = Carbon::createFromFormat('!Y-m-d', $validated['date'], $tenantTz)
+                ->addDay()
+                ->startOfDay()
+                ->setTimezone($appTz)
+                ->format('Y-m-d H:i:s');
+
+            $query->where('created_at', '>=', $dateStartBound)
+                ->where('created_at', '<', $dateExclusiveEndBound);
         }
 
-        if ($request->filled('search')) {
-            $search = trim((string) $request->query('search'));
+        if (!empty($validated['search'])) {
+            $search = trim((string) $validated['search']);
             $query->where(function ($q) use ($search) {
                 $q->where('invoice_number', 'like', "%{$search}%")
                   ->orWhere('id', 'like', "%{$search}%")
@@ -319,7 +440,7 @@ class PosCashierController extends Controller
             });
         }
 
-        $limit = $request->filled('search') ? 100 : 50;
+        $limit = (!empty($validated['search']) || !empty($validated['start_date']) || !empty($validated['end_date'])) ? 100 : 50;
         $sales = $query->limit($limit)->get()->map(function ($sale) {
             $methods = $sale->paymentAllocations
                 ->map(fn ($alloc) => $alloc->payment?->paymentMethod?->name)

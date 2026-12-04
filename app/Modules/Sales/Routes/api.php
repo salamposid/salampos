@@ -17,6 +17,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/shifts/current', [PosCashierController::class, 'currentShift']);
     Route::post('/checkout', [PosCashierController::class, 'checkout']);
     Route::get('/history', [PosCashierController::class, 'history']);
+    Route::get('/payment-methods', [PosCashierController::class, 'paymentMethods']);
 
     // F&B Resto Dine-In & Tables Layout
     Route::get('/tables', [RestaurantTableController::class, 'index']);

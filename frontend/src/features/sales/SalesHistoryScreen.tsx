@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../../services/api/apiClient';
 import { posService } from '../../services/api/posService';
+import { useExperience } from '../../hooks/useExperience';
+import { usePosStore } from '../../stores/usePosStore';
 import { getEffectiveStoreInfo, getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import { getEffectiveRecipientMode } from '../../utils/crmSettings';
 import {
@@ -76,12 +78,26 @@ interface SaleHistoryItem {
   }[];
 }
 
+const toLocalDateStr = (d: Date): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const SalesHistoryScreen: React.FC = () => {
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
+  const activeBranchId = usePosStore((s) => s.activeBranchId);
+
   const [activeTab, setActiveTab] = useState<'sales' | 'returns'>('sales');
   const [sales, setSales] = useState<SaleHistoryItem[]>([]);
   const [returnsList, setReturnsList] = useState<any[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [datePreset, setDatePreset] = useState<'all' | 'today' | 'last7' | 'custom'>('all');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedSale, setSelectedSale] = useState<SaleHistoryItem | null>(null);
@@ -100,15 +116,44 @@ export const SalesHistoryScreen: React.FC = () => {
   const [generalReason, setGeneralReason] = useState<string>('Barang cacat / komplain pelanggan');
   const [isSubmittingReturn, setIsSubmittingReturn] = useState(false);
 
+  useEffect(() => {
+    if (isSimpleMode && activeTab === 'returns') {
+      setActiveTab('sales');
+    }
+  }, [isSimpleMode, activeTab]);
+
   const loadSales = async (searchTerm?: string) => {
-    setIsLoading(true);
     setLoadError(null);
+
+    const params: Record<string, string> = {};
+    if (activeBranchId && activeBranchId > 0) {
+      params.branch_id = String(activeBranchId);
+    }
+    if (searchTerm && searchTerm.trim() !== '') {
+      params.search = searchTerm.trim();
+    }
+
+    if (datePreset === 'today') {
+      const today = toLocalDateStr(new Date());
+      params.start_date = today;
+      params.end_date = today;
+    } else if (datePreset === 'last7') {
+      const end = new Date();
+      const start = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6);
+      params.start_date = toLocalDateStr(start);
+      params.end_date = toLocalDateStr(end);
+    } else if (datePreset === 'custom') {
+      if (startDate && endDate && startDate > endDate) {
+        setLoadError('Tanggal mulai tidak boleh lebih besar daripada tanggal akhir.');
+        return;
+      }
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+    }
+
+    setIsLoading(true);
     try {
       // 1. Ambil riwayat penjualan dari API backend
-      const params: Record<string, string> = {};
-      if (searchTerm && searchTerm.trim() !== '') {
-        params.search = searchTerm.trim();
-      }
       const res: any = await apiClient.get('/pos/history', { params });
       const rawList = Array.isArray(res?.data?.data)
         ? res.data.data
@@ -158,9 +203,11 @@ export const SalesHistoryScreen: React.FC = () => {
       }));
       setSales(mapped);
 
-      // 2. Ambil riwayat retur penjualan
-      const rets = await posService.getSalesReturns();
-      setReturnsList(Array.isArray(rets) ? rets : []);
+      // 2. Ambil riwayat retur penjualan hanya jika bukan mode Simple
+      if (!isSimpleMode) {
+        const rets = await posService.getSalesReturns();
+        setReturnsList(Array.isArray(rets) ? rets : []);
+      }
     } catch (err: any) {
       setLoadError(err?.response?.data?.message || 'Gagal memuat riwayat transaksi dari server.');
       setSales([]);
@@ -174,7 +221,7 @@ export const SalesHistoryScreen: React.FC = () => {
       loadSales(search);
     }, search.trim() === '' ? 0 : 350);
     return () => window.clearTimeout(timer);
-  }, [search]);
+  }, [search, datePreset, startDate, endDate, activeBranchId, isSimpleMode]);
 
   const handleOpenReturnModal = async (sale: SaleHistoryItem) => {
     setIsLoading(true);
@@ -446,6 +493,48 @@ export const SalesHistoryScreen: React.FC = () => {
     window.open(`https://wa.me/?text=${encoded}`, '_blank');
   };
 
+  const handleShareReceiptGeneric = async (sale: SaleHistoryItem) => {
+    try {
+      const payload = buildReceiptPayloadFromHistory(sale, true);
+      const blob = await generateReceiptImageBlob(payload);
+      const file = new File([blob], `struk-${sale.invoice_number}.png`, { type: 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `Struk ${sale.invoice_number}`,
+        });
+        return;
+      }
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: `Struk ${sale.invoice_number}`,
+          text: formatWhatsAppReceiptText(payload),
+        });
+        return;
+      }
+
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        setNotification(`Gambar struk ${sale.invoice_number} disalin dan siap dibagikan.`);
+        setTimeout(() => setNotification(null), 3500);
+        return;
+      }
+
+      await handleDownloadReceipt(sale);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        await handleDownloadReceipt(sale);
+      }
+    }
+  };
+
   const handleDownloadReceipt = async (sale: SaleHistoryItem) => {
     try {
       const blob = await generateReceiptImageBlob(buildReceiptPayloadFromHistory(sale, true));
@@ -511,6 +600,42 @@ export const SalesHistoryScreen: React.FC = () => {
     setTimeout(() => setCopiedInvoice(null), 2000);
   };
 
+  const renderStatusBadge = (status: SaleHistoryItem['payment_status']) => {
+    if (status === 'paid') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
+          Lunas
+        </span>
+      );
+    }
+    if (status === 'unpaid') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
+          Tempo
+        </span>
+      );
+    }
+    if (status === 'partially_paid') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-sky-50 text-sky-800 border border-sky-200">
+          DP / Sebagian
+        </span>
+      );
+    }
+    if (status === 'cancelled') {
+      return (
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-600 border border-slate-200">
+          Dibatalkan
+        </span>
+      );
+    }
+    return (
+      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-800 border border-rose-200">
+        Diretur
+      </span>
+    );
+  };
+
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-50 p-4 sm:p-6 lg:p-8 overflow-y-auto">
       <div className="max-w-7xl mx-auto w-full space-y-6">
@@ -519,21 +644,25 @@ export const SalesHistoryScreen: React.FC = () => {
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center space-x-2">
               <Receipt className="w-6 h-6 text-[#0D9488]" />
-              <span>Penjualan, Riwayat Faktur & Retur Barang</span>
+              <span>{isSimpleMode ? 'Riwayat Transaksi' : 'Penjualan, Riwayat Faktur & Retur Barang'}</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Daftar seluruh nota penjualan kasir, retur barang otomatis dengan pengembalian stok, dan audit refund.
+              {isSimpleMode
+                ? 'Lihat daftar transaksi penjualan, rincian belanja, dan cetak ulang struk.'
+                : 'Daftar seluruh nota penjualan kasir, retur barang otomatis dengan pengembalian stok, dan audit refund.'}
             </p>
           </div>
 
           <div className="flex items-center space-x-2">
-            <button
-              onClick={() => setIsExportModalOpen(true)}
-              className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-all cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-white" />
-              <span>Ekspor Excel/CSV</span>
-            </button>
+            {!isSimpleMode && (
+              <button
+                onClick={() => setIsExportModalOpen(true)}
+                className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-all cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-white" />
+                <span>Ekspor Excel/CSV</span>
+              </button>
+            )}
 
             <button
               onClick={() => loadSales(search)}
@@ -559,14 +688,16 @@ export const SalesHistoryScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 3 KPI Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* KPI Summary Cards */}
+        <div className={`grid grid-cols-1 ${isSimpleMode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-4`}>
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center space-x-4">
             <div className="w-12 h-12 rounded-xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center font-bold">
               <TrendingUp className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Total Omset</span>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                {isSimpleMode ? 'Total Penjualan' : 'Total Omset'}
+              </span>
               <span className="text-lg sm:text-xl font-black text-slate-900 mt-0.5 block tabular-nums">
                 Rp {totalOmset.toLocaleString('id-ID')}
               </span>
@@ -585,112 +716,257 @@ export const SalesHistoryScreen: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center space-x-4">
-            <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center font-bold">
-              <RotateCcw className="w-6 h-6" />
-            </div>
-            <div>
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Dokumen Retur</span>
-              <span className="text-lg sm:text-xl font-black text-rose-700 mt-0.5 block tabular-nums">
-                {returnsList.length} Berkas
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Tab Switcher & Filter Toolbar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <button
-              onClick={() => setActiveTab('sales')}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
-                activeTab === 'sales'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Receipt className="w-3.5 h-3.5 text-teal-600" />
-              <span>Seluruh Faktur Penjualan</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('returns')}
-              className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
-                activeTab === 'returns'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
-              <span>Riwayat Retur & Refund</span>
-              {returnsList.length > 0 && (
-                <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[9px] font-bold">
-                  {returnsList.length}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {activeTab === 'sales' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-60 sm:w-80">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nota, pelanggan, penerima, catatan, kasir, produk..."
-                  className="w-full pl-8 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#0D9488] focus:bg-white outline-none"
-                />
-                {search !== '' && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    aria-label="Hapus pencarian"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+          {!isSimpleMode && (
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center space-x-4">
+              <div className="w-12 h-12 rounded-xl bg-rose-500/10 text-rose-600 flex items-center justify-center font-bold">
+                <RotateCcw className="w-6 h-6" />
               </div>
-
-              <select
-                value={paymentFilter}
-                onChange={(e) => setPaymentFilter(e.target.value)}
-                className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
-              >
-                <option value="all">Semua Metode</option>
-                <option value="tunai">Tunai</option>
-                <option value="qris">QRIS</option>
-                <option value="transfer">Transfer</option>
-                <option value="tempo">Tempo / Piutang</option>
-              </select>
-
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
-              >
-                <option value="all">Semua Status</option>
-                <option value="paid">Lunas (Paid)</option>
-                <option value="unpaid">Tempo (Belum Lunas)</option>
-                <option value="partially_paid">Bayar Sebagian (DP)</option>
-                <option value="refunded">Diretur (Refunded)</option>
-              </select>
+              <div>
+                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Dokumen Retur</span>
+                <span className="text-lg sm:text-xl font-black text-rose-700 mt-0.5 block tabular-nums">
+                  {returnsList.length} Berkas
+                </span>
+              </div>
             </div>
           )}
         </div>
 
-        {/* Tab 1: Sales Invoices Table */}
+        {/* Tab Switcher & Filter Toolbar */}
+        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            {!isSimpleMode && (
+              <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
+                <button
+                  onClick={() => setActiveTab('sales')}
+                  className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
+                    activeTab === 'sales'
+                      ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Receipt className="w-3.5 h-3.5 text-teal-600" />
+                  <span>Seluruh Faktur Penjualan</span>
+                </button>
+                <button
+                  onClick={() => setActiveTab('returns')}
+                  className={`px-4 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 cursor-pointer ${
+                    activeTab === 'returns'
+                      ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Riwayat Retur & Refund</span>
+                  {returnsList.length > 0 && (
+                    <span className="px-1.5 py-0.2 bg-rose-500 text-white rounded-full text-[9px] font-bold">
+                      {returnsList.length}
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'sales' && (
+              <div className="flex flex-wrap items-center gap-2 flex-1 justify-between lg:justify-end">
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={
+                      isSimpleMode
+                        ? 'Cari nomor transaksi atau barang...'
+                        : 'Cari nota, pelanggan, penerima, catatan, kasir, produk...'
+                    }
+                    className="w-full pl-8 pr-7 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:ring-2 focus:ring-[#0D9488] focus:bg-white outline-none"
+                  />
+                  {search !== '' && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch('')}
+                      aria-label="Hapus pencarian"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  value={paymentFilter}
+                  onChange={(e) => setPaymentFilter(e.target.value)}
+                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
+                >
+                  <option value="all">Semua Metode</option>
+                  <option value="tunai">Tunai</option>
+                  <option value="qris">QRIS</option>
+                  <option value="transfer">Transfer</option>
+                  <option value="tempo">Tempo / Piutang</option>
+                </select>
+
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
+                >
+                  <option value="all">Semua Status</option>
+                  <option value="paid">Lunas</option>
+                  <option value="unpaid">Tempo (Belum Lunas)</option>
+                  <option value="partially_paid">Bayar Sebagian (DP)</option>
+                  <option value="refunded">Diretur</option>
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* Filter Tanggal (Semua, Hari Ini, 7 Hari Terakhir, Rentang Tanggal) */}
+          {activeTab === 'sales' && (
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1 mr-1">
+                <Calendar className="w-3.5 h-3.5 text-[#0D9488]" />
+                <span>Periode:</span>
+              </span>
+
+              {(
+                [
+                  { id: 'all', label: 'Semua' },
+                  { id: 'today', label: 'Hari Ini' },
+                  { id: 'last7', label: '7 Hari Terakhir' },
+                  { id: 'custom', label: 'Rentang Tanggal' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setDatePreset(opt.id);
+                    if (opt.id === 'custom' && !startDate && !endDate) {
+                      const today = toLocalDateStr(new Date());
+                      setStartDate(today);
+                      setEndDate(today);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    datePreset === opt.id
+                      ? 'bg-[#0D9488] text-white border-[#0D9488] shadow-2xs'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-teal-400'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+
+              {datePreset === 'custom' && (
+                <div className="flex flex-wrap items-center gap-2 ml-0 sm:ml-2">
+                  <input
+                    type="date"
+                    aria-label="Tanggal Mulai"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="px-2.5 py-1.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-white focus:ring-2 focus:ring-[#0D9488] outline-none tabular-nums"
+                  />
+                  <span className="text-xs text-slate-400 font-bold">s/d</span>
+                  <input
+                    type="date"
+                    aria-label="Tanggal Akhir"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="px-2.5 py-1.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 bg-white focus:ring-2 focus:ring-[#0D9488] outline-none tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Tab 1: Sales Invoices List (Mobile Cards + Desktop Table) */}
         {activeTab === 'sales' ? (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Transaction Cards */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredSales.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-slate-400">
+                  Belum ada transaksi penjualan yang sesuai filter.
+                </div>
+              ) : (
+                filteredSales.map((sale) => (
+                  <div key={sale.id} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center space-x-1.5">
+                          <span className="font-mono font-bold text-xs text-slate-900 truncate">
+                            {sale.invoice_number}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyInvoice(sale.invoice_number)}
+                            className="text-slate-400 hover:text-teal-600 p-0.5 cursor-pointer"
+                            title="Salin No Nota"
+                          >
+                            {copiedInvoice === sale.invoice_number ? (
+                              <Check className="w-3.5 h-3.5 text-teal-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">{sale.created_at}</p>
+                      </div>
+                      {renderStatusBadge(sale.payment_status)}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-slate-100 text-slate-700">
+                          {sale.payment_method}
+                        </span>
+                        {!isSimpleMode && (
+                          <span className="text-[11px] font-semibold text-slate-600 truncate max-w-[140px]">
+                            • {sale.customer_name}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-sm font-black text-[#0D9488] tabular-nums">
+                        Rp {sale.grand_total.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSale(sale);
+                          setIsDetailOpen(true);
+                        }}
+                        className="min-h-[42px] px-3.5 py-2 bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Detail</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handlePrintReceipt(sale)}
+                        className="min-h-[42px] px-3.5 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak Struk</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
                   <tr>
-                    <th className="py-3.5 px-4">Nomor Nota</th>
-                    <th className="py-3.5 px-4">Tanggal & Jam</th>
-                    <th className="py-3.5 px-4">Pelanggan</th>
-                    <th className="py-3.5 px-4">Metode Bayar</th>
+                    <th className="py-3.5 px-4">{isSimpleMode ? 'Nomor Transaksi' : 'Nomor Nota'}</th>
+                    <th className="py-3.5 px-4">{isSimpleMode ? 'Tanggal & Waktu' : 'Tanggal & Jam'}</th>
+                    {!isSimpleMode && <th className="py-3.5 px-4">Pelanggan</th>}
+                    <th className="py-3.5 px-4">{isSimpleMode ? 'Metode Pembayaran' : 'Metode Bayar'}</th>
                     <th className="py-3.5 px-4 text-right">Total Transaksi</th>
                     <th className="py-3.5 px-4 text-center">Status</th>
                     <th className="py-3.5 px-4 text-center">Aksi</th>
@@ -699,7 +975,7 @@ export const SalesHistoryScreen: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {filteredSales.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                      <td colSpan={isSimpleMode ? 6 : 7} className="py-10 text-center text-slate-400">
                         Belum ada transaksi penjualan yang sesuai filter.
                       </td>
                     </tr>
@@ -720,8 +996,10 @@ export const SalesHistoryScreen: React.FC = () => {
                           )}
                         </button>
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 font-medium">{sale.created_at}</td>
-                      <td className="py-3.5 px-4 font-bold text-slate-800">{sale.customer_name}</td>
+                      <td className="py-3.5 px-4 text-slate-500 font-medium tabular-nums">{sale.created_at}</td>
+                      {!isSimpleMode && (
+                        <td className="py-3.5 px-4 font-bold text-slate-800">{sale.customer_name}</td>
+                      )}
                       <td className="py-3.5 px-4">
                         <span className="px-2 py-0.5 rounded-md font-extrabold text-[10px] bg-slate-100 text-slate-700">
                           {sale.payment_method}
@@ -731,27 +1009,7 @@ export const SalesHistoryScreen: React.FC = () => {
                         Rp {sale.grand_total.toLocaleString('id-ID')}
                       </td>
                       <td className="py-3.5 px-4 text-center">
-                        {sale.payment_status === 'paid' ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            Lunas
-                          </span>
-                        ) : sale.payment_status === 'unpaid' ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-800 border border-amber-200">
-                            Tempo
-                          </span>
-                        ) : sale.payment_status === 'partially_paid' ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-sky-50 text-sky-800 border border-sky-200">
-                            DP / Sebagian
-                          </span>
-                        ) : sale.payment_status === 'cancelled' ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-slate-100 text-slate-600 border border-slate-200">
-                            Dibatalkan
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-800 border border-rose-200">
-                            Diretur
-                          </span>
-                        )}
+                        {renderStatusBadge(sale.payment_status)}
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center space-x-1.5">
@@ -779,27 +1037,34 @@ export const SalesHistoryScreen: React.FC = () => {
                           >
                             <Download className="w-4 h-4" />
                           </button>
+                          {!isSimpleMode && (
+                            <button
+                              onClick={() => handleDownloadInvoiceA4(sale)}
+                              className="p-1.5 hover:bg-indigo-50 rounded-lg text-slate-500 hover:text-indigo-700 transition-colors cursor-pointer"
+                              title="Unduh / Cetak Faktur A4 (PDF)"
+                            >
+                              <FileText className="w-4 h-4" />
+                            </button>
+                          )}
                           <button
-                            onClick={() => handleDownloadInvoiceA4(sale)}
-                            className="p-1.5 hover:bg-indigo-50 rounded-lg text-slate-500 hover:text-indigo-700 transition-colors cursor-pointer"
-                            title="Unduh / Cetak Faktur A4 (PDF)"
-                          >
-                            <FileText className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => handleShareWhatsApp(sale)}
+                            onClick={() =>
+                              isSimpleMode ? handleShareReceiptGeneric(sale) : handleShareWhatsApp(sale)
+                            }
                             className="p-1.5 hover:bg-emerald-50 rounded-lg text-slate-500 hover:text-emerald-700 transition-colors cursor-pointer"
-                            title="Kirim Struk ke WhatsApp"
+                            title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk ke WhatsApp'}
+                            aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk ke WhatsApp'}
                           >
                             <Share2 className="w-4 h-4" />
                           </button>
-                          <button
-                            onClick={() => handleOpenReturnModal(sale)}
-                            className="p-1.5 hover:bg-rose-50 rounded-lg text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
-                            title="Retur Transaksi Ini"
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                          </button>
+                          {!isSimpleMode && (
+                            <button
+                              onClick={() => handleOpenReturnModal(sale)}
+                              className="p-1.5 hover:bg-rose-50 rounded-lg text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
+                              title="Retur Transaksi Ini"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -881,8 +1146,13 @@ export const SalesHistoryScreen: React.FC = () => {
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
               <div>
-                <h3 className="text-base font-extrabold text-slate-900">Rincian Faktur Penjualan</h3>
-                <span className="font-mono text-xs font-bold text-teal-800">{selectedSale.invoice_number}</span>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  {isSimpleMode ? 'Detail Transaksi' : 'Rincian Faktur Penjualan'}
+                </h3>
+                <div className="flex items-center gap-2 mt-0.5">
+                  <span className="font-mono text-xs font-bold text-teal-800">{selectedSale.invoice_number}</span>
+                  {renderStatusBadge(selectedSale.payment_status)}
+                </div>
               </div>
               <button
                 onClick={() => setIsDetailOpen(false)}
@@ -894,10 +1164,12 @@ export const SalesHistoryScreen: React.FC = () => {
 
             <div className="p-6 overflow-y-auto space-y-4 text-xs">
               <div className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-2xl border border-slate-100 text-slate-600">
-                <div>Waktu: <span className="font-bold text-slate-800">{selectedSale.created_at}</span></div>
-                <div>Kasir: <span className="font-bold text-slate-800">{selectedSale.cashier_name}</span></div>
-                <div>Pelanggan: <span className="font-bold text-slate-800">{selectedSale.customer_name}</span></div>
+                <div>Waktu: <span className="font-bold text-slate-800 tabular-nums">{selectedSale.created_at}</span></div>
                 <div>Metode: <span className="font-bold text-slate-800">{selectedSale.payment_method}</span></div>
+                <div>Kasir: <span className="font-bold text-slate-800">{selectedSale.cashier_name}</span></div>
+                {(!isSimpleMode || selectedSale.customer_name !== 'Pelanggan Umum') && (
+                  <div>Pelanggan: <span className="font-bold text-slate-800">{selectedSale.customer_name}</span></div>
+                )}
                 {getEffectiveRecipientMode() !== 'off' && selectedSale.recipient_name && (
                   <div className="col-span-2">
                     Penerima:{' '}
@@ -1012,13 +1284,17 @@ export const SalesHistoryScreen: React.FC = () => {
             </div>
 
             <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
-              <button
-                onClick={() => handleOpenReturnModal(selectedSale)}
-                className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Retur</span>
-              </button>
+              {!isSimpleMode ? (
+                <button
+                  onClick={() => handleOpenReturnModal(selectedSale)}
+                  className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Retur</span>
+                </button>
+              ) : (
+                <div />
+              )}
 
               <div className="flex items-center gap-2">
                 <button
@@ -1030,20 +1306,26 @@ export const SalesHistoryScreen: React.FC = () => {
                 >
                   <Download className="w-4 h-4" />
                 </button>
+                {!isSimpleMode && (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadInvoiceA4(selectedSale)}
+                    title="Unduh / Cetak Faktur A4 (PDF)"
+                    aria-label="Unduh / Cetak Faktur A4 (PDF)"
+                    className="p-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => handleDownloadInvoiceA4(selectedSale)}
-                  title="Unduh / Cetak Faktur A4 (PDF)"
-                  aria-label="Unduh / Cetak Faktur A4 (PDF)"
-                  className="p-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <FileText className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleShareWhatsApp(selectedSale)}
-                  title="Kirim Struk via WhatsApp"
-                  aria-label="Kirim Struk via WhatsApp"
+                  onClick={() =>
+                    isSimpleMode
+                      ? handleShareReceiptGeneric(selectedSale)
+                      : handleShareWhatsApp(selectedSale)
+                  }
+                  title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
+                  aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
                   className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <Share2 className="w-4 h-4" />
