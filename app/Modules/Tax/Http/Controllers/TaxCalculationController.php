@@ -34,8 +34,19 @@ class TaxCalculationController
             'payment_method' => ['nullable', 'string'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+
         $branchId = $request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null;
+        if ($branchId !== null && $user && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke cabang ini.');
+        }
 
         $result = $this->pipeline->calculate(
             tenantId: $tenantId,

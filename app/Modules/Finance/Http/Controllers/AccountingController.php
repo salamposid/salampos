@@ -93,13 +93,15 @@ class AccountingController extends Controller
     public function getJournalEntries(Request $request): JsonResponse
     {
         $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
         $query = JournalEntry::withoutGlobalScopes()
             ->with(['lines.account'])
-            ->where('tenant_id', $user->tenant_id)
+            ->where('tenant_id', $tenantId)
             ->latest('entry_date');
 
-        if ($request->has('branch_id')) {
-            $query->where('branch_id', $request->query('branch_id'));
+        if ($branchId !== null) {
+            $query->where('branch_id', $branchId);
         }
 
         $entries = $query->paginate(20);
@@ -113,12 +115,13 @@ class AccountingController extends Controller
     public function getProfitAndLoss(Request $request): JsonResponse
     {
         $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
         $startDate = $request->query('start_date');
         $endDate = $request->query('end_date');
-        $branchId = $request->query('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
 
         $pl = $this->reportService->getProfitAndLoss(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             startDate: $startDate,
             endDate: $endDate,
             branchId: $branchId
@@ -133,11 +136,12 @@ class AccountingController extends Controller
     public function getBalanceSheet(Request $request): JsonResponse
     {
         $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
         $asOfDate = $request->query('as_of_date');
-        $branchId = $request->query('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
 
         $bs = $this->reportService->getBalanceSheet(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             asOfDate: $asOfDate,
             branchId: $branchId
         );
@@ -151,16 +155,33 @@ class AccountingController extends Controller
     public function getTrialBalance(Request $request): JsonResponse
     {
         $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
         $asOfDate = $request->query('as_of_date');
-        $branchId = $request->query('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
 
         $tb = $this->reportService->getTrialBalance(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             asOfDate: $asOfDate,
             branchId: $branchId
         );
 
         return ApiResponse::success($tb, 'Laporan Neraca Saldo (Trial Balance).');
+    }
+
+    private function resolveValidatedBranchId(Request $request, int $tenantId, mixed $rawBranch): ?int
+    {
+        if ($rawBranch === null || $rawBranch === '' || $rawBranch === 'all') {
+            return null;
+        }
+        $branchId = (int) $rawBranch;
+        if ($branchId <= 0) {
+            return null;
+        }
+        $user = $request->user();
+        if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
+        }
+        return $branchId;
     }
 
     /**

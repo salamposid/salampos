@@ -193,23 +193,37 @@ class GeneralLedgerService
             $nextSeq = $lastNumber ? ((int) substr((string) $lastNumber, strlen($prefix)) + 1) : 1;
             $entryNumber = $prefix . sprintf('%05d', $nextSeq);
 
-            // 4. Buat Header Jurnal (JournalEntry)
-            $entry = JournalEntry::withoutGlobalScopes()->create([
-                'tenant_id' => $tenantId,
-                'branch_id' => $branchId,
-                'accounting_period_id' => $period ? $period->id : null,
-                'entry_number' => $entryNumber,
-                'entry_date' => $date->toDateString(),
-                'entry_type' => $entryType,
-                'source_type' => $sourceType,
-                'source_id' => $sourceId,
-                'reference_number' => $referenceNumber,
-                'description' => $description,
-                'total_debit' => $totalDebit,
-                'total_credit' => $totalCredit,
-                'status' => 'posted',
-                'created_by_user_id' => $userId,
-            ]);
+            // 4. Buat Header Jurnal (JournalEntry) — dengan recovery duplicate-key untuk request konkuren (FIN-02)
+            try {
+                $entry = JournalEntry::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'accounting_period_id' => $period ? $period->id : null,
+                    'entry_number' => $entryNumber,
+                    'entry_date' => $date->toDateString(),
+                    'entry_type' => $entryType,
+                    'source_type' => $sourceType,
+                    'source_id' => $sourceId,
+                    'reference_number' => $referenceNumber,
+                    'description' => $description,
+                    'total_debit' => $totalDebit,
+                    'total_credit' => $totalCredit,
+                    'status' => 'posted',
+                    'created_by_user_id' => $userId,
+                ]);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ($sourceType !== null && $sourceId !== null) {
+                    $existing = JournalEntry::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('source_type', $sourceType)
+                        ->where('source_id', $sourceId)
+                        ->first();
+                    if ($existing) {
+                        return $existing->load('lines.account');
+                    }
+                }
+                throw $e;
+            }
 
             // 5. Buat Baris Jurnal (JournalEntryLine)
             foreach ($lines as $line) {
@@ -465,6 +479,32 @@ class GeneralLedgerService
                 'created_by_user_id' => $userId,
             ]);
         });
+    }
+
+    /**
+     * Resolusi COA Kas/Bank yang konsisten dengan tipe FinancialAccount fisik yang dipilih (FIN-07).
+     */
+    public function resolveSettlementCoaId(int $tenantId, int $financialAccountId, ?array $mappings = null): ?int
+    {
+        $mappings = $mappings ?? AccountMapping::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->pluck('account_id', 'event_type')
+            ->toArray();
+
+        $finAccount = FinancialAccount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $financialAccountId)
+            ->first(['id', 'account_type']);
+
+        if ($finAccount && in_array($finAccount->account_type, ['bank', 'ewallet', 'clearing'], true)) {
+            $bankId = $mappings['bank_account'] ?? null;
+            if ($bankId) {
+                return (int) $bankId;
+            }
+        }
+
+        $cashId = $mappings['cash_account'] ?? $mappings['bank_account'] ?? null;
+        return $cashId ? (int) $cashId : null;
     }
 
     /**

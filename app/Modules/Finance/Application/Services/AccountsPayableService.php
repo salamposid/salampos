@@ -131,52 +131,55 @@ class AccountsPayableService
                 financialAccountId: $financialAccountId,
                 direction: 'out',
                 amount: $amount,
-                sourceType: 'payment',
+                sourceType: 'payable_payment',
                 sourceId: $payable->id,
                 notes: "Pembayaran Utang Pemasok {$payable->payable_number}",
                 userId: $userId
             );
 
-            // 2. Jurnal Double-Entry Otomatis:
+            // 2. Jurnal Double-Entry Otomatis (WAJIB berhasil secara atomik — FIN-01, FIN-03, FIN-07):
             // Debit: Utang Usaha (accounts_payable)
-            // Kredit: Kas / Bank (cash_account / bank_account)
+            // Kredit: Kas / Bank sesuai tipe rekening fisik (financial_accounts)
             $mappings = AccountMapping::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->pluck('account_id', 'event_type')
                 ->toArray();
 
-            $cashAccId = $mappings['cash_account'] ?? null;
-            $apAccId = $mappings['accounts_payable'] ?? null;
+            $settlementAccId = $this->glService->resolveSettlementCoaId($tenantId, $financialAccountId, $mappings);
+            $apAccId = !empty($mappings['accounts_payable']) ? (int) $mappings['accounts_payable'] : null;
 
-            $journal = null;
-            if ($cashAccId && $apAccId) {
-                $lines = [
-                    [
-                        'account_id' => $apAccId,
-                        'debit' => $amount,
-                        'credit' => 0.0,
-                        'description' => "Pengurangan Utang Usaha Pemasok {$payable->payable_number}",
-                    ],
-                    [
-                        'account_id' => $cashAccId,
-                        'debit' => 0.0,
-                        'credit' => $amount,
-                        'description' => "Pengeluaran Kas Pembayaran Utang {$payable->payable_number}",
-                    ],
-                ];
-
-                $journal = $this->glService->postJournal(
-                    tenantId: $tenantId,
-                    lines: $lines,
-                    entryType: 'auto',
-                    sourceType: 'payment',
-                    sourceId: $payable->id,
-                    referenceNumber: $payable->payable_number,
-                    description: "Jurnal Pembayaran Utang Pemasok {$payable->payable_number}",
-                    branchId: $payable->branch_id,
-                    userId: $userId
+            if (!$settlementAccId || !$apAccId) {
+                throw new RuntimeException(
+                    "Pemetaan akun Utang Usaha atau Kas/Bank belum lengkap untuk tenant #{$tenantId}. Pembayaran utang dibatalkan."
                 );
             }
+
+            $lines = [
+                [
+                    'account_id' => $apAccId,
+                    'debit' => $amount,
+                    'credit' => 0.0,
+                    'description' => "Pengurangan Utang Usaha Pemasok {$payable->payable_number}",
+                ],
+                [
+                    'account_id' => $settlementAccId,
+                    'debit' => 0.0,
+                    'credit' => $amount,
+                    'description' => "Pengeluaran Kas/Bank Pembayaran Utang {$payable->payable_number}",
+                ],
+            ];
+
+            $journal = $this->glService->postJournal(
+                tenantId: $tenantId,
+                lines: $lines,
+                entryType: 'auto',
+                sourceType: 'payable_payment',
+                sourceId: $finTrx->id,
+                referenceNumber: $payable->payable_number,
+                description: "Jurnal Pembayaran Utang Pemasok {$payable->payable_number}",
+                branchId: $payable->branch_id,
+                userId: $userId
+            );
 
             // 3. Domain Event
             $envelope = EventEnvelope::create(

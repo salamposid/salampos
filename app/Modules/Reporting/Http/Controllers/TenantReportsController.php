@@ -14,7 +14,13 @@ class TenantReportsController extends Controller
     public function center(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
 
         $group = trim((string) $request->query('group', 'sales'));
         $report = trim((string) $request->query('report', 'sales_summary'));
@@ -27,6 +33,9 @@ class TenantReportsController extends Controller
 
         $rawBranch = $request->query('branch_id');
         $branchId = ($rawBranch && $rawBranch !== 'all') ? (int) $rawBranch : null;
+        if ($branchId !== null && $user && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
+        }
 
         $rawWh = $request->query('warehouse_id');
         $warehouseId = ($rawWh && $rawWh !== 'all') ? (int) $rawWh : null;

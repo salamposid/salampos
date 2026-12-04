@@ -28,14 +28,13 @@ class AnalyticsDashboardController extends Controller
      */
     public function getDashboard(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
         $date = $request->query('date');
         $period = (string) $request->query('period', 'today');
-        $rawBranchId = $request->query('branch_id');
-        $branchId = ($rawBranchId && $rawBranchId !== 'all') ? (int) $rawBranchId : null;
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
 
         $dashboard = $this->analyticsService->getExecutiveDashboard(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             branchId: $branchId,
             targetDate: $date,
             period: $period
@@ -49,13 +48,14 @@ class AnalyticsDashboardController extends Controller
      */
     public function getDailySales(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
         $query = AnalyticsDailySales::withoutGlobalScopes()
-            ->where('tenant_id', $user->tenant_id)
+            ->where('tenant_id', $tenantId)
             ->latest('date');
 
-        if ($request->has('branch_id')) {
-            $query->where('branch_id', $request->query('branch_id'));
+        if ($branchId !== null) {
+            $query->where('branch_id', $branchId);
         }
 
         return ApiResponse::success($query->paginate(30), 'Data analitik penjualan harian.');
@@ -66,14 +66,15 @@ class AnalyticsDashboardController extends Controller
      */
     public function getDailyProducts(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
         $query = AnalyticsDailyProduct::withoutGlobalScopes()
             ->with(['variant.product'])
-            ->where('tenant_id', $user->tenant_id)
+            ->where('tenant_id', $tenantId)
             ->latest('date');
 
-        if ($request->has('branch_id')) {
-            $query->where('branch_id', $request->query('branch_id'));
+        if ($branchId !== null) {
+            $query->where('branch_id', $branchId);
         }
 
         return ApiResponse::success($query->paginate(30), 'Data analitik produk harian.');
@@ -84,12 +85,12 @@ class AnalyticsDashboardController extends Controller
      */
     public function triggerAggregation(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
         $date = $request->input('date', now()->toDateString());
-        $branchId = $request->input('branch_id') ? (int) $request->input('branch_id') : null;
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->input('branch_id'));
 
-        $sales = $this->analyticsService->aggregateDailySales($user->tenant_id, $date, $branchId);
-        $products = $this->analyticsService->aggregateDailyProducts($user->tenant_id, $date, $branchId);
+        $sales = $this->analyticsService->aggregateDailySales($tenantId, $date, $branchId);
+        $products = $this->analyticsService->aggregateDailyProducts($tenantId, $date, $branchId);
 
         return ApiResponse::success([
             'sales_aggregated' => count($sales),
@@ -105,13 +106,14 @@ class AnalyticsDashboardController extends Controller
     public function streamExport(Request $request): StreamedResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
         $type = $request->query('type', 'sales');
 
         $filters = [
             'start_date' => $request->query('start_date'),
             'end_date' => $request->query('end_date'),
-            'branch_id' => $request->query('branch_id'),
+            'branch_id' => $branchId,
         ];
 
         return $this->exporterService->streamExport(
@@ -128,8 +130,7 @@ class AnalyticsDashboardController extends Controller
      */
     public function exportHistory(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $exports = ReportExport::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -145,10 +146,9 @@ class AnalyticsDashboardController extends Controller
      */
     public function getDailySummaryPreview(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $date = $request->query('date');
-        $branchId = $request->query('branch_id') ? (int) $request->query('branch_id') : null;
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
 
         $summary = $this->summaryService->generateSummary($tenantId, $date, $branchId);
 
@@ -169,18 +169,48 @@ class AnalyticsDashboardController extends Controller
         ]);
 
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $validated['branch_id'] ?? null);
 
         $result = $this->summaryService->dispatchSummary(
             tenantId: $tenantId,
             targetDate: $validated['date'] ?? null,
-            branchId: isset($validated['branch_id']) ? (int) $validated['branch_id'] : null,
+            branchId: $branchId,
             channel: $validated['channel'] ?? 'all',
             customTarget: $validated['target'] ?? null,
             userId: $user?->id
         );
 
         return ApiResponse::success($result, 'Ringkasan eksekutif berhasil dikirimkan.');
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+        return $tenantId;
+    }
+
+    private function resolveOptionalBranchId(Request $request, int $tenantId, mixed $rawBranch): ?int
+    {
+        if ($rawBranch === null || $rawBranch === '' || $rawBranch === 'all') {
+            return null;
+        }
+        $branchId = (int) $rawBranch;
+        if ($branchId <= 0) {
+            return null;
+        }
+        $user = $request->user();
+        if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
+        }
+        return $branchId;
     }
 
     /**
