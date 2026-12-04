@@ -193,22 +193,35 @@ class PosCashierController extends Controller
         $tenantId = $this->resolveTenantId($request);
         $branchId = $this->resolveBranchId($request, $tenantId, isset($validated['branch_id']) ? (int) $validated['branch_id'] : null);
         $requestedWarehouseId = (int) ($validated['warehouse_id'] ?? 0);
-        $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
-            ->where('tenant_id', $tenantId)
-            ->where('id', $requestedWarehouseId)
-            ->first();
-        if (!$warehouse) {
+
+        // OFF-03: Gudang wajib aktif dan milik cabang aktif (tanpa fallback ke gudang cabang lain)
+        if ($requestedWarehouseId > 0) {
             $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)
-                ->where('is_default', true)
-                ->first()
-                ?? \Illuminate\Support\Facades\DB::table('warehouses')
-                    ->where('tenant_id', $tenantId)
-                    ->orderBy('id')
-                    ->first();
+                ->where('id', $requestedWarehouseId)
+                ->where('status', 'active')
+                ->first();
+        } else {
+            $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->where('status', 'active')
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->first();
         }
-        $warehouseId = $warehouse ? (int) $warehouse->id : $requestedWarehouseId;
+
+        if (!$warehouse) {
+            return ApiResponse::error(
+                title: 'Gudang Cabang Tidak Tersedia',
+                message: 'Gudang tidak valid atau tidak ada gudang aktif pada cabang ini.',
+                statusCode: 422,
+                errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
+            );
+        }
+
+        $warehouseId = (int) $warehouse->id;
 
         $payload = array_merge($validated, [
             'tenant_id' => $tenantId,

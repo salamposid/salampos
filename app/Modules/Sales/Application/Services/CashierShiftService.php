@@ -35,6 +35,24 @@ class CashierShiftService
             $openingCash,
             $notes
         ) {
+            // POS-01: Kunci baris parent (cash_register & user) lebih dulu agar dua request openShift paralel
+            // tetap terserialisasi meski belum ada baris cashier_shifts berstatus 'open'.
+            $register = DB::table('cash_registers')
+                ->where('id', $cashRegisterId)
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$register) {
+                throw new RuntimeException('Laci/Register kasir tidak ditemukan pada cabang aktif.');
+            }
+
+            DB::table('users')
+                ->where('id', $userId)
+                ->lockForUpdate()
+                ->first();
+
             // Cek apakah user atau register sudah memiliki shift yang berstatus 'open' dengan row lock
             $existingShift = CashierShift::where('tenant_id', $tenantId)
                 ->where('branch_id', $branchId)

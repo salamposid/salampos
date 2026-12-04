@@ -113,19 +113,14 @@ class PosOfflineSyncController
         }
         $terminalId = (int) $terminal->id;
 
-        // 2. Resolusi Warehouse aktif milik cabang/tenant (jangan auto-create gudang)
+        // 2. Resolusi Warehouse aktif milik cabang aktif saja (OFF-03: jangan fallback ke gudang cabang lain)
         $warehouse = DB::table('warehouses')
             ->where('tenant_id', $tenantId)
             ->where('branch_id', $branchId)
             ->where('status', 'active')
             ->orderByDesc('is_default')
-            ->first()
-            ?? DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->orderByDesc('is_default')
-                ->orderBy('id')
-                ->first();
+            ->orderBy('id')
+            ->first();
 
         if (!$warehouse) {
             return ApiResponse::error(
