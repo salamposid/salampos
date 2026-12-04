@@ -84,7 +84,7 @@ class PublicResellerRegistrationTest extends TestCase
         ]);
 
         // 3. Kasir tidak boleh approve
-        $cashier = User::factory()->create(['role' => 'cashier']);
+        $cashier = User::where('email', 'kasir@salampos.id')->firstOrFail();
         $this->actingAs($cashier, 'sanctum')
             ->postJson("/api/v2/crm/customers/{$customer->id}/approve-reseller", [
                 'credit_limit' => 5000000,

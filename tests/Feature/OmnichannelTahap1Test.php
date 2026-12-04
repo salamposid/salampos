@@ -99,7 +99,9 @@ class OmnichannelTahap1Test extends TestCase
 
     public function test_confirm_online_order_creates_payment_record_when_payment_method_provided(): void
     {
-        $variant = DB::table('product_variants')->first();
+        $variant = DB::table('product_variants')
+            ->where('tenant_id', $this->admin->tenant_id)
+            ->first();
         $warehouse = DB::table('warehouses')->where('tenant_id', $this->admin->tenant_id)->first();
         $paymentMethod = DB::table('payment_methods')->first();
 
@@ -157,7 +159,9 @@ class OmnichannelTahap1Test extends TestCase
 
     public function test_cashier_queue_respects_designated_handler_and_webhook_creates_order(): void
     {
-        $variant = DB::table('product_variants')->first();
+        $variant = DB::table('product_variants')
+            ->where('tenant_id', $this->admin->tenant_id)
+            ->first();
         $warehouse = DB::table('warehouses')->where('tenant_id', $this->admin->tenant_id)->first();
 
         if (!$variant || !$warehouse) {
@@ -179,25 +183,60 @@ class OmnichannelTahap1Test extends TestCase
             ]
         );
 
-        // Pastikan saluran shopee aktif
-        $this->actingAs($this->admin, 'sanctum')
+        // Pastikan saluran shopee aktif & punya akun webhook terverifikasi
+        $channelsRes = $this->actingAs($this->admin, 'sanctum')
             ->getJson('/api/v2/omnichannel/channels')
             ->assertStatus(200);
 
+        $shopee = collect($channelsRes->json('data'))->firstWhere('code', 'shopee');
+        $this->assertNotNull($shopee);
+
+        $webhookSecret = 'test-shopee-secret-123';
+        $shopExternalId = 'SHP-TEST-SHOP-1';
+        $existingAcc = DB::table('sales_channel_accounts')
+            ->where('tenant_id', $this->admin->tenant_id)
+            ->where('sales_channel_id', $shopee['id'])
+            ->where('is_active', true)
+            ->first();
+
+        if ($existingAcc) {
+            if (trim((string) $existingAcc->auth_token) === '') {
+                DB::table('sales_channel_accounts')
+                    ->where('id', $existingAcc->id)
+                    ->update(['auth_token' => $webhookSecret, 'updated_at' => now()]);
+            } else {
+                $webhookSecret = (string) $existingAcc->auth_token;
+            }
+            $shopExternalId = (string) ($existingAcc->external_shop_id ?: $shopExternalId);
+        } else {
+            DB::table('sales_channel_accounts')->insert([
+                'tenant_id' => $this->admin->tenant_id,
+                'sales_channel_id' => $shopee['id'],
+                'account_name' => 'Shopee Test Store',
+                'external_shop_id' => $shopExternalId,
+                'auth_token' => $webhookSecret,
+                'is_active' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         // Simulasi webhook masuk dari Shopee
-        $webhookRes = $this->postJson('/api/v2/omnichannel/webhooks/shopee', [
-            'tenant_id' => $this->admin->tenant_id,
-            'customer_name' => 'Pembeli Webhook Shopee',
-            'customer_phone' => '081233344455',
-            'shipping_address' => 'Jl. Ahmad Yani No. 10',
-            'items' => [
-                [
-                    'product_variant_id' => $variant->id,
-                    'quantity' => 1,
-                    'unit_price' => 20000,
+        $webhookRes = $this->withHeader('X-Webhook-Secret', $webhookSecret)
+            ->postJson('/api/v2/omnichannel/webhooks/shopee', [
+                'tenant_id' => $this->admin->tenant_id,
+                'external_shop_id' => $shopExternalId,
+                'customer_name' => 'Pembeli Webhook Shopee',
+                'customer_phone' => '081233344455',
+                'shipping_address' => 'Jl. Ahmad Yani No. 10',
+                'items' => [
+                    [
+                        'product_variant_id' => $variant->id,
+                        'quantity' => 1,
+                        'unit_price' => 20000,
+                    ],
                 ],
-            ],
-        ])->assertStatus(201);
+            ])->assertStatus(201);
 
         $orderNumber = $webhookRes->json('data.order_number');
         $this->assertNotEmpty($orderNumber);
@@ -289,7 +328,9 @@ class OmnichannelTahap1Test extends TestCase
             ->assertStatus(200)
             ->assertJsonPath('data.tax_mode', 'withheld_by_marketplace');
 
-        $variant = DB::table('product_variants')->first();
+        $variant = DB::table('product_variants')
+            ->where('tenant_id', $this->admin->tenant_id)
+            ->first();
         $warehouse = DB::table('warehouses')->where('tenant_id', $this->admin->tenant_id)->first();
         if (!$variant || !$warehouse) {
             $this->markTestSkipped('Data master varian atau gudang belum tersedia.');
@@ -395,23 +436,57 @@ class OmnichannelTahap1Test extends TestCase
             ])
             ->assertStatus(200);
 
+        $webhookSecret = 'test-shopee-secret-123';
+        $shopExternalId = 'SHP-TEST-SHOP-1';
+        $existingAcc = DB::table('sales_channel_accounts')
+            ->where('tenant_id', $this->admin->tenant_id)
+            ->where('sales_channel_id', $shopee['id'])
+            ->where('is_active', true)
+            ->first();
+
+        if ($existingAcc) {
+            if (trim((string) $existingAcc->auth_token) === '') {
+                DB::table('sales_channel_accounts')
+                    ->where('id', $existingAcc->id)
+                    ->update(['auth_token' => $webhookSecret, 'updated_at' => now()]);
+            } else {
+                $webhookSecret = (string) $existingAcc->auth_token;
+            }
+            $shopExternalId = (string) ($existingAcc->external_shop_id ?: $shopExternalId);
+        } else {
+            DB::table('sales_channel_accounts')->insert([
+                'tenant_id' => $this->admin->tenant_id,
+                'sales_channel_id' => $shopee['id'],
+                'account_name' => 'Shopee Test Store',
+                'external_shop_id' => $shopExternalId,
+                'auth_token' => $webhookSecret,
+                'is_active' => true,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         // 2. Webhook kirim external_sku (tanpa product_variant_id) -> harus sukses
-        $this->postJson('/api/v2/omnichannel/webhooks/shopee', [
-            'tenant_id' => $this->admin->tenant_id,
-            'customer_name' => 'Pembeli External SKU',
-            'items' => [
-                [
-                    'external_sku' => 'SHP-CUSTOM-SKU-99',
-                    'quantity' => 1,
-                    'unit_price' => 25000,
+        $this->withHeader('X-Webhook-Secret', $webhookSecret)
+            ->postJson('/api/v2/omnichannel/webhooks/shopee', [
+                'tenant_id' => $this->admin->tenant_id,
+                'external_shop_id' => $shopExternalId,
+                'customer_name' => 'Pembeli External SKU',
+                'items' => [
+                    [
+                        'external_sku' => 'SHP-CUSTOM-SKU-99',
+                        'quantity' => 1,
+                        'unit_price' => 25000,
+                    ],
                 ],
-            ],
-        ])->assertStatus(201);
+            ])->assertStatus(201);
 
         // 3. Webhook kirim SKU internal langsung -> harus sukses
-        $this->postJson('/api/v2/omnichannel/webhooks/shopee', [
-            'tenant_id' => $this->admin->tenant_id,
-            'customer_name' => 'Pembeli Direct SKU',
+        $this->withHeader('X-Webhook-Secret', $webhookSecret)
+            ->postJson('/api/v2/omnichannel/webhooks/shopee', [
+                'tenant_id' => $this->admin->tenant_id,
+                'external_shop_id' => $shopExternalId,
+                'customer_name' => 'Pembeli Direct SKU',
             'items' => [
                 [
                     'sku' => $variant->sku,

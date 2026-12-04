@@ -15,9 +15,9 @@ class ExpenseVoucherAndBankReconciliationTest extends TestCase
     {
         parent::setUp();
 
-        // Autentikasi kasir / tenant admin
+        // Autentikasi owner / tenant admin
         $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'kasir@salampos.id',
+            'email' => 'owner@salampos.id',
             'password' => 'password123',
         ]);
 

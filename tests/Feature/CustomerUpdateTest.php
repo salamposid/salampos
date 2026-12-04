@@ -74,11 +74,12 @@ class CustomerUpdateTest extends TestCase
             'is_active' => true,
         ]);
 
+        $suffix = (string) random_int(10000000, 99999999);
         $response = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->putJson("/api/v2/crm/customers/{$customer->id}", [
                 'name' => 'Budi Santoso',
                 'customer_type' => 'individual',
-                'phone' => '081234567890',
+                'phone' => '0812' . $suffix,
                 'credit_limit' => 0,
                 'is_active' => true,
             ]);
@@ -86,7 +87,7 @@ class CustomerUpdateTest extends TestCase
         $response->assertStatus(200)
             ->assertJsonPath('status', 'success')
             ->assertJsonPath('data.name', 'Budi Santoso')
-            ->assertJsonPath('data.phone', '+6281234567890');
+            ->assertJsonPath('data.phone', '+62812' . $suffix);
     }
 
     public function test_phone_normalization_handles_whatsapp_copy_paste_and_international_numbers(): void

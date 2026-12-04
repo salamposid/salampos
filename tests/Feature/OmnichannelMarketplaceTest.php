@@ -64,11 +64,17 @@ class OmnichannelMarketplaceTest extends TestCase
      */
     public function test_can_create_online_order_and_reserve_stock(): void
     {
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // Pastikan stok awal di gudang 1 tersedia
         DB::table('inventory_balances')
             ->where('tenant_id', $this->tenantId)
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->update([
                 'on_hand_qty' => 50,
                 'reserved_qty' => 0,
@@ -87,7 +93,7 @@ class OmnichannelMarketplaceTest extends TestCase
                 'payment_method' => 'qris_static',
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 2,
                         'unit_price' => 74000.0,
                     ],
@@ -107,7 +113,7 @@ class OmnichannelMarketplaceTest extends TestCase
         $balance = DB::table('inventory_balances')
             ->where('tenant_id', $this->tenantId)
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->first();
 
         $this->assertEquals(2, (float) $balance->reserved_qty);
@@ -119,6 +125,12 @@ class OmnichannelMarketplaceTest extends TestCase
      */
     public function test_can_confirm_online_order_and_deduct_inventory(): void
     {
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // 1. Buat order baru
         $orderRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->postJson('/api/v2/omnichannel/orders', [
@@ -127,7 +139,7 @@ class OmnichannelMarketplaceTest extends TestCase
                 'shipping_address' => 'Jl. Gatot Subroto No. 55',
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 3,
                         'unit_price' => 74000.0,
                     ],
@@ -140,7 +152,7 @@ class OmnichannelMarketplaceTest extends TestCase
         $initialOnHand = (float) DB::table('inventory_balances')
             ->where('tenant_id', $this->tenantId)
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->value('on_hand_qty');
 
         // 2. Konfirmasi order
@@ -157,7 +169,7 @@ class OmnichannelMarketplaceTest extends TestCase
         $updatedOnHand = (float) DB::table('inventory_balances')
             ->where('tenant_id', $this->tenantId)
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->value('on_hand_qty');
 
         $this->assertEquals($initialOnHand - 3, $updatedOnHand);

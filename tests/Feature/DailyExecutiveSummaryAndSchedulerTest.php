@@ -122,6 +122,12 @@ class DailyExecutiveSummaryAndSchedulerTest extends TestCase
      */
     public function test_report_center_all_four_groups_return_valid_structure(): void
     {
+        $ownerLogin = $this->postJson('/api/v2/auth/login', [
+            'email' => 'owner@salampos.id',
+            'password' => 'password123',
+        ])->assertStatus(200);
+        $ownerToken = (string) $ownerLogin->json('data.token');
+
         $cases = [
             ['group' => 'sales', 'report' => 'sales_summary'],
             ['group' => 'sales', 'report' => 'sales_by_payment'],
@@ -137,22 +143,35 @@ class DailyExecutiveSummaryAndSchedulerTest extends TestCase
             ['group' => 'finance', 'report' => 'finance_tax'],
         ];
 
-        foreach ($cases as $c) {
-            $res = $this->withHeader('Authorization', "Bearer {$this->token}")
-                ->getJson('/api/v2/reporting/center?group=' . $c['group'] . '&report=' . $c['report']);
+        DB::beginTransaction();
+        try {
+            $moduleIds = DB::table('modules')->pluck('id')->all();
+            foreach ($moduleIds as $modId) {
+                DB::table('tenant_modules')->updateOrInsert(
+                    ['tenant_id' => $this->tenantId, 'module_id' => $modId],
+                    ['is_enabled' => true, 'updated_at' => now()]
+                );
+            }
 
-            $res->assertStatus(200)
-                ->assertJsonStructure([
-                    'data' => [
-                        'title',
-                        'subtitle',
-                        'kpis',
-                        'columns',
-                        'rows',
-                        'branches',
-                        'warehouses',
-                    ],
-                ]);
+            foreach ($cases as $c) {
+                $res = $this->withHeader('Authorization', "Bearer {$ownerToken}")
+                    ->getJson('/api/v2/reporting/center?group=' . $c['group'] . '&report=' . $c['report']);
+
+                $res->assertStatus(200)
+                    ->assertJsonStructure([
+                        'data' => [
+                            'title',
+                            'subtitle',
+                            'kpis',
+                            'columns',
+                            'rows',
+                            'branches',
+                            'warehouses',
+                        ],
+                    ]);
+            }
+        } finally {
+            DB::rollBack();
         }
     }
 }

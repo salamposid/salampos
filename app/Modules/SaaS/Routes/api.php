@@ -18,6 +18,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/entitlements', [StoreSettingsController::class, 'entitlements']);
     Route::get('/experience/configuration', [TenantExperienceController::class, 'show']);
     Route::put('/experience/settings', [TenantExperienceController::class, 'update']);
+    Route::put('/experience/preferences', [TenantExperienceController::class, 'updatePreferences']);
+    Route::delete('/experience/preferences', [TenantExperienceController::class, 'resetPreferences']);
     Route::get('/audit-trail', [TenantAuditController::class, 'index']);
     Route::get('/support-tickets', [TenantSupportTicketController::class, 'index']);
     Route::post('/support-tickets', [TenantSupportTicketController::class, 'store']);
@@ -36,4 +38,5 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/store-settings/shift', [StoreSettingsController::class, 'updateShiftSettings']);
     Route::put('/store-settings/pos', [StoreSettingsController::class, 'updatePosSettings']);
     Route::put('/store-settings/tax', [StoreSettingsController::class, 'updateTaxSettings']);
+    Route::put('/store-settings/payment-methods/{id}', [StoreSettingsController::class, 'updatePaymentMethodStatus']);
 });

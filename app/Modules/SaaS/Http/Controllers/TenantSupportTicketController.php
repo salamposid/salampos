@@ -17,7 +17,15 @@ class TenantSupportTicketController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0 || !$user || !$user->canAccessTenant($tenantId)) {
+            return ApiResponse::error(
+                title: 'Akses Tenant Ditolak',
+                message: 'Tenant tidak teridentifikasi atau Anda tidak memiliki akses.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_TENANT_ACCESS'
+            );
+        }
 
         $rows = DB::table('system_notifications as n')
             ->leftJoin('users as creator', 'creator.id', '=', 'n.user_id')
@@ -67,7 +75,15 @@ class TenantSupportTicketController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0 || !$user || !$user->canAccessTenant($tenantId)) {
+            return ApiResponse::error(
+                title: 'Akses Tenant Ditolak',
+                message: 'Tenant tidak teridentifikasi atau Anda tidak memiliki akses.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_TENANT_ACCESS'
+            );
+        }
 
         $validated = $request->validate([
             'subject' => ['required', 'string', 'max:150'],

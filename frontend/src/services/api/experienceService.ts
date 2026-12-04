@@ -41,6 +41,24 @@ export interface ExperienceWorkflowConfig {
   show_multi_warehouse?: boolean;
 }
 
+export interface UserPreferences {
+  favorite_menus: string[];
+  effective_favorite_menus: string[];
+  menu_order: string[];
+  effective_menu_order: string[];
+  hidden_dashboard_widgets: string[];
+  dashboard_widget_order: string[];
+  effective_dashboard_widgets: string[];
+  theme: 'light' | 'dark';
+  font_scale: 'sm' | 'base' | 'lg';
+  ui_density: 'comfortable' | 'compact';
+  default_tab: string | null;
+  effective_default_tab: string | null;
+  show_product_photos: boolean;
+  catalog_view_mode: 'card' | 'list';
+  sidebar_collapsed: boolean;
+}
+
 export interface ExperienceConfiguration {
   tenant: {
     id: number;
@@ -66,6 +84,7 @@ export interface ExperienceConfiguration {
   hidden_by_mode: BusinessTab[];
   mobile_primary_tabs: BusinessTab[];
   dashboard: ExperienceDashboardConfig;
+  reports?: string[];
   workflows: ExperienceWorkflowConfig;
   entitlements: {
     lifecycle_state: string;
@@ -79,7 +98,25 @@ export interface ExperienceConfiguration {
     effective_role: string;
     can_manage_experience: boolean;
   };
+  user_preferences?: UserPreferences;
 }
+
+export type UpdateUserPreferencesPayload = Partial<
+  Pick<
+    UserPreferences,
+    | 'favorite_menus'
+    | 'menu_order'
+    | 'hidden_dashboard_widgets'
+    | 'dashboard_widget_order'
+    | 'theme'
+    | 'font_scale'
+    | 'ui_density'
+    | 'default_tab'
+    | 'show_product_photos'
+    | 'catalog_view_mode'
+    | 'sidebar_collapsed'
+  >
+>;
 
 export const experienceService = {
   async getConfiguration(): Promise<ExperienceConfiguration> {
@@ -91,6 +128,16 @@ export const experienceService = {
     const res: any = await apiClient.put('/experience/settings', {
       experience_mode: mode,
     });
+    return res?.data as ExperienceConfiguration;
+  },
+
+  async updatePreferences(payload: UpdateUserPreferencesPayload): Promise<ExperienceConfiguration> {
+    const res: any = await apiClient.put('/experience/preferences', payload);
+    return res?.data as ExperienceConfiguration;
+  },
+
+  async resetPreferences(): Promise<ExperienceConfiguration> {
+    const res: any = await apiClient.delete('/experience/preferences');
     return res?.data as ExperienceConfiguration;
   },
 };

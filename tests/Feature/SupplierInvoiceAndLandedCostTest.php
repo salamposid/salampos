@@ -17,7 +17,7 @@ class SupplierInvoiceAndLandedCostTest extends TestCase
         parent::setUp();
 
         $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'kasir@salampos.id',
+            'email' => 'owner@salampos.id',
             'password' => 'password123',
         ]);
 
@@ -44,6 +44,12 @@ class SupplierInvoiceAndLandedCostTest extends TestCase
             $supplierId = $supplier->id;
         }
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // 2. Buat PO
         $poRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->postJson('/api/v2/procurement/orders', [
@@ -51,7 +57,7 @@ class SupplierInvoiceAndLandedCostTest extends TestCase
                 'notes' => 'PO untuk pengujian landed cost',
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'ordered_qty' => 10,
                         'unit_price' => 50000.0, // total 500,000
                     ],
@@ -112,6 +118,12 @@ class SupplierInvoiceAndLandedCostTest extends TestCase
         $supplier = DB::table('suppliers')->where('tenant_id', $this->tenantId)->first();
         $supplierId = $supplier->id;
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // 2. Buat PO & GRN
         $poRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->postJson('/api/v2/procurement/orders', [
@@ -119,7 +131,7 @@ class SupplierInvoiceAndLandedCostTest extends TestCase
                 'notes' => 'PO untuk invoice matching test',
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'ordered_qty' => 20,
                         'unit_price' => 25000.0, // 500,000
                     ],
@@ -159,7 +171,7 @@ class SupplierInvoiceAndLandedCostTest extends TestCase
                 'items' => [
                     [
                         'goods_receipt_item_id' => $grItemId,
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 20,
                         'unit_price' => 25000.0,
                     ],

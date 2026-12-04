@@ -125,10 +125,16 @@ class RestaurantTableAndDineInTest extends TestCase
             $shiftId = $open->json('data.id');
         }
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // Top up stok jika kurang
         DB::table('inventory_balances')
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->update(['available_qty' => 50, 'on_hand_qty' => 50, 'reserved_qty' => 0]);
 
         // 3. Checkout dengan table_id: 4 dan order_type: dine_in
@@ -139,7 +145,7 @@ class RestaurantTableAndDineInTest extends TestCase
                 'table_id' => 4,
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 1,
                         'unit_price' => 50000.0,
                     ],
@@ -147,7 +153,7 @@ class RestaurantTableAndDineInTest extends TestCase
                 'payments' => [
                     [
                         'payment_method_id' => 1,
-                        'tender_amount' => 60000.0,
+                        'tender_amount' => 100000.0,
                     ],
                 ],
             ]);

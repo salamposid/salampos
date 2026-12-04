@@ -153,6 +153,20 @@ class PosSalesService
 
         $totalTransactionDiscountAmount = (float) ($payload['transaction_discount_amount'] ?? 0.0) + $pointDiscountAmount;
 
+        // 1b. Enforce authoritative catalog unit_price from price_list_items (prevent client-side price tampering)
+        foreach ($itemsInput as &$itemRow) {
+            $variantId = (int) ($itemRow['product_variant_id'] ?? 0);
+            $qty = (float) ($itemRow['quantity'] ?? 1.0);
+            $unitId = !empty($itemRow['unit_id']) ? (int) $itemRow['unit_id'] : null;
+            if ($variantId > 0) {
+                $catalogPrice = $this->resolveAuthoritativeUnitPrice($tenantId, $branchId, $variantId, $qty, $unitId);
+                if ($catalogPrice !== null) {
+                    $itemRow['unit_price'] = $catalogPrice;
+                }
+            }
+        }
+        unset($itemRow);
+
         // 2. Kalkulasi Presisi Pajak & Diskon via Pipeline Modul 9
         $calcResult = $this->calculationPipeline->calculate(
             tenantId: $tenantId,
@@ -631,6 +645,76 @@ class PosSalesService
             ->where('is_active', true)
             ->orderBy('sort_order')
             ->first();
+    }
+
+    /**
+     * Resolve authoritative catalog unit price from branch or default price list.
+     */
+    protected function resolveAuthoritativeUnitPrice(
+        int $tenantId,
+        int $branchId,
+        int $variantId,
+        float $qty,
+        ?int $unitId = null
+    ): ?float {
+        $branchPriceListId = DB::table('price_list_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->orderBy('id')
+            ->value('price_list_id');
+
+        if (!$branchPriceListId) {
+            $branchPriceListId = DB::table('price_lists')
+                ->where('tenant_id', $tenantId)
+                ->where('code', "BRANCH-{$branchId}")
+                ->where('is_active', true)
+                ->value('id');
+        }
+
+        if ($branchPriceListId) {
+            $branchPrice = DB::table('price_list_items')
+                ->where('tenant_id', $tenantId)
+                ->where('price_list_id', $branchPriceListId)
+                ->where('product_variant_id', $variantId)
+                ->when($unitId, fn ($q) => $q->where('unit_id', $unitId))
+                ->where('min_quantity', '<=', max(1.0, $qty))
+                ->orderByDesc('min_quantity')
+                ->value('unit_price');
+
+            if ($branchPrice !== null) {
+                return (float) $branchPrice;
+            }
+        }
+
+        $assignedBranchPriceListIds = DB::table('price_list_assignments')
+            ->where('tenant_id', $tenantId)
+            ->whereNotNull('branch_id')
+            ->pluck('price_list_id')
+            ->toArray();
+
+        $defaultPriceListId = DB::table('price_lists')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->when(!empty($assignedBranchPriceListIds), fn ($q) => $q->whereNotIn('id', $assignedBranchPriceListIds))
+            ->orderBy('id')
+            ->value('id');
+
+        if ($defaultPriceListId) {
+            $basePrice = DB::table('price_list_items')
+                ->where('tenant_id', $tenantId)
+                ->where('price_list_id', $defaultPriceListId)
+                ->where('product_variant_id', $variantId)
+                ->when($unitId, fn ($q) => $q->where('unit_id', $unitId))
+                ->where('min_quantity', '<=', max(1.0, $qty))
+                ->orderByDesc('min_quantity')
+                ->value('unit_price');
+
+            if ($basePrice !== null) {
+                return (float) $basePrice;
+            }
+        }
+
+        return null;
     }
 
     /**

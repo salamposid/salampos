@@ -23,7 +23,10 @@ import { MyPreferencesScreen } from './features/settings/MyPreferencesScreen';
 import { StoreSettingsScreen } from './features/settings/StoreSettingsScreen';
 import { TenantAuditScreen } from './features/settings/TenantAuditScreen';
 import { TenantSupportTicketsScreen } from './features/saas/TenantSupportTicketsScreen';
-import { ReportCenterScreen } from './features/reporting/ReportCenterScreen';
+import {
+  ReportCenterScreen,
+  type ReportCenterNavigationTarget,
+} from './features/reporting/ReportCenterScreen';
 
 // Navigation & Layout Components
 import { BusinessSidebar } from './components/navigation/BusinessSidebar';
@@ -100,6 +103,7 @@ export const App: React.FC = () => {
 
   // Command Palette State (Ctrl + K)
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [reportNavTarget, setReportNavTarget] = useState<ReportCenterNavigationTarget | null>(null);
 
   // Auth Modals State
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
@@ -131,6 +135,18 @@ export const App: React.FC = () => {
   const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
   const experienceConfig = useExperienceStore((s) => s.config);
   const fetchExperienceConfig = useExperienceStore((s) => s.fetchConfiguration);
+  const hasAppliedDefaultTabRef = React.useRef(false);
+
+  useEffect(() => {
+    if (hasAppliedDefaultTabRef.current || !experienceConfig) return;
+    const rawHash = typeof window !== 'undefined' ? window.location.hash : '';
+    const hasExplicitDeepLink = rawHash && rawHash !== '#' && rawHash !== '#/';
+    const preferredStart = experienceConfig.user_preferences?.effective_default_tab as BusinessTab | null | undefined;
+    hasAppliedDefaultTabRef.current = true;
+    if (!hasExplicitDeepLink && preferredStart && canAccessBusinessTab(userRole, preferredStart)) {
+      setActiveTabState(preferredStart);
+    }
+  }, [experienceConfig, userRole]);
 
   const unifiedNavItems = useMemo(
     () => getUnifiedNavigationItems(experienceConfig, userRole),
@@ -391,6 +407,7 @@ export const App: React.FC = () => {
     usePosStore.getState().setCachedCustomers([]);
     usePosStore.getState().setActiveBranch(0, 'Cabang Utama');
     useExperienceStore.getState().reset();
+    hasAppliedDefaultTabRef.current = false;
     setCurrentUser(null);
     setActiveShift(null);
     setAppContext('tenant');
@@ -561,8 +578,15 @@ export const App: React.FC = () => {
               {activeTab === 'pos' && <PosCashierScreen />}
               {activeTab === 'sales_history' && <SalesHistoryScreen />}
               {activeTab === 'omnichannel' && <OmnichannelScreen />}
-              {activeTab === 'dashboard' && <ExecutiveDashboardScreen />}
-              {activeTab === 'reports' && <ReportCenterScreen />}
+              {activeTab === 'dashboard' && (
+                <ExecutiveDashboardScreen
+                  onNavigateToReport={(opts) => {
+                    setReportNavTarget({ ...(opts || {}), nonce: Date.now() });
+                    navigateToBusinessTab('reports');
+                  }}
+                />
+              )}
+              {activeTab === 'reports' && <ReportCenterScreen initialTarget={reportNavTarget} />}
               {activeTab === 'catalog' && <CatalogManagementScreen />}
               {activeTab === 'inventory' && <InventoryScreen />}
               {activeTab === 'procurement' && <ProcurementScreen />}

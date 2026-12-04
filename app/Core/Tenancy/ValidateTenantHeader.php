@@ -21,15 +21,23 @@ class ValidateTenantHeader
 {
     public function handle(Request $request, Closure $next): Response
     {
+        // Resolusi user lewat guard sanctum agar tetap bekerja pada middleware grup (sebelum auth:sanctum)
+        $user = $request->user() ?? auth('sanctum')->user();
+
+        if ($user instanceof User && $user->status !== 'active') {
+            return $this->deny(
+                'Akun Pengguna Tidak Aktif',
+                'Akun Anda sedang dinonaktifkan atau ditangguhkan.',
+                'ERR_USER_INACTIVE'
+            );
+        }
+
         $headerTenantId = (int) ($request->header('X-Tenant-ID') ?? 0);
         $headerBranchId = (int) ($request->header('X-Branch-ID') ?? 0);
 
         if ($headerTenantId <= 0 && $headerBranchId <= 0) {
             return $next($request);
         }
-
-        // Resolusi user lewat guard sanctum agar tetap bekerja pada middleware grup (sebelum auth:sanctum)
-        $user = $request->user() ?? auth('sanctum')->user();
 
         if (!$user instanceof User) {
             return $next($request);

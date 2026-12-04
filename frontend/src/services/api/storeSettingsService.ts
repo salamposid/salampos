@@ -38,6 +38,7 @@ export interface StoreEmployee {
   status: 'active' | 'inactive';
   branch_id?: number | null;
   last_login_at?: string | null;
+  joined_at?: string | null;
 }
 
 export interface StoreShiftRule {
@@ -69,6 +70,17 @@ export interface StorePosSettings {
   enable_fnb_mode: boolean;
   enable_multi_unit: boolean;
   recipient_mode: 'off' | 'optional' | 'required';
+  allow_negative_stock?: boolean;
+}
+
+export interface StorePaymentMethod {
+  id: number;
+  code: string;
+  name: string;
+  type: string;
+  is_cash: boolean;
+  is_active: boolean;
+  sort_order: number;
 }
 
 export interface StoreSettingsBundle {
@@ -78,6 +90,7 @@ export interface StoreSettingsBundle {
   shift_settings: StoreShiftSettings;
   tax_settings: StoreTaxSettings;
   pos_settings?: StorePosSettings;
+  payment_methods?: StorePaymentMethod[];
 }
 
 const CACHE_KEY = 'salampos_store_settings';
@@ -249,6 +262,13 @@ export const storeSettingsService = {
 
   async updatePosSettings(payload: StorePosSettings): Promise<StorePosSettings> {
     const res: any = await apiClient.put('/saas/store-settings/pos', payload);
+    return res.data?.data || res.data;
+  },
+
+  async updatePaymentMethodStatus(id: number, isActive: boolean): Promise<StorePaymentMethod> {
+    const res: any = await apiClient.put(`/saas/store-settings/payment-methods/${id}`, {
+      is_active: isActive,
+    });
     return res.data?.data || res.data;
   },
 };

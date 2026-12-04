@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Star } from 'lucide-react';
 import { normalizeUserRole } from '../../utils/navigation';
 import { BusinessTab } from '../../App';
 import { useExperience } from '../../hooks/useExperience';
@@ -25,21 +25,37 @@ export const BusinessSidebar: React.FC<BusinessSidebarProps> = ({
     return localStorage.getItem('salampos_sidebar_collapsed') === 'true';
   });
 
+  const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
+  const { config: experienceConfig, userPreferences, updatePreferences } = useExperience();
+
+  useEffect(() => {
+    if (typeof userPreferences?.sidebar_collapsed === 'boolean') {
+      setIsCollapsed(userPreferences.sidebar_collapsed);
+      localStorage.setItem('salampos_sidebar_collapsed', String(userPreferences.sidebar_collapsed));
+    }
+  }, [userPreferences?.sidebar_collapsed]);
+
   const toggleSidebar = () => {
     setIsCollapsed((prev) => {
       const next = !prev;
       localStorage.setItem('salampos_sidebar_collapsed', String(next));
+      updatePreferences({ sidebar_collapsed: next }).catch(() => {});
       return next;
     });
   };
 
-  const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
-  const { config: experienceConfig } = useExperience();
-
-  const visibleGroups = useMemo(() => {
+  const { visibleGroups, favoriteItems } = useMemo(() => {
     const items = getUnifiedNavigationItems(experienceConfig, userRole);
-    return groupUnifiedNavigation(items);
-  }, [experienceConfig, userRole]);
+    const favIds = userPreferences?.effective_favorite_menus ?? [];
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const favs = favIds
+      .map((id) => byId.get(id as BusinessTab))
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    return {
+      visibleGroups: groupUnifiedNavigation(items),
+      favoriteItems: favs,
+    };
+  }, [experienceConfig, userRole, userPreferences?.effective_favorite_menus]);
 
   return (
     <aside
@@ -50,6 +66,43 @@ export const BusinessSidebar: React.FC<BusinessSidebarProps> = ({
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
         {/* Menu Items */}
         <div className="py-3 pl-2 pr-0 space-y-3">
+          {favoriteItems.length > 0 && (
+            <div>
+              {!isCollapsed && (
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-200/90 px-2.5 pr-3 mb-1 flex items-center gap-1">
+                  <Star className="w-3 h-3 fill-amber-300 text-amber-300" />
+                  <span>Favorit</span>
+                </p>
+              )}
+              <div className="space-y-0.5">
+                {favoriteItems.map((item) => {
+                  const Icon = item.IconComponent;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <div key={`fav-${item.id}`} className="relative group">
+                      <button
+                        onClick={() => setActiveTab(item.id as BusinessTab)}
+                        className={`relative w-full flex items-center text-[12.5px] rounded-l-xl rounded-r-none transition-[background-color,color] duration-200 ease-out cursor-pointer ${
+                          isCollapsed ? 'justify-center py-2.5 px-2' : 'pl-3 pr-3 py-2 space-x-2.5'
+                        } ${
+                          isActive
+                            ? 'bg-[#F8FAFC] text-[#0F766E] font-bold'
+                            : 'text-teal-50/90 hover:bg-white/10 hover:text-white font-semibold'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 transition-colors duration-200 ${
+                            isActive ? 'text-[#0D9488]' : 'text-amber-300/90 group-hover:text-amber-200'
+                          }`}
+                        />
+                        {!isCollapsed && <span className="truncate">{item.label}</span>}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {visibleGroups.map((group) => (
             <div key={group.title}>
               {!isCollapsed && (

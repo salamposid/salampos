@@ -4,6 +4,8 @@ namespace App\Modules\Reporting\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,6 +13,11 @@ use Illuminate\Support\Facades\DB;
 
 class TenantReportsController extends Controller
 {
+    public function __construct(
+        protected TenantEntitlementService $entitlementService,
+        protected ExperienceConfigurationService $experienceService
+    ) {}
+
     public function center(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -22,106 +29,424 @@ class TenantReportsController extends Controller
             abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
         }
 
-        $group = trim((string) $request->query('group', 'sales'));
         $report = trim((string) $request->query('report', 'sales_summary'));
-        $startDate = $request->query('start_date')
-            ? Carbon::parse((string) $request->query('start_date'))->toDateString()
-            : Carbon::now()->startOfMonth()->toDateString();
-        $endDate = $request->query('end_date')
-            ? Carbon::parse((string) $request->query('end_date'))->toDateString()
-            : Carbon::now()->toDateString();
-
-        $rawBranch = $request->query('branch_id');
-        $branchId = ($rawBranch && $rawBranch !== 'all') ? (int) $rawBranch : null;
-        if ($branchId !== null && $user && !$user->canAccessBranch($branchId, $tenantId)) {
-            abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
+        if ($report === '') {
+            $report = 'sales_summary';
         }
 
-        $rawWh = $request->query('warehouse_id');
-        $warehouseId = ($rawWh && $rawWh !== 'all') ? (int) $rawWh : null;
+        $reportCatalog = (array) config('experience.report_catalog', []);
+        $reportMeta = $reportCatalog[$report] ?? null;
+        if (!is_array($reportMeta)) {
+            abort(422, 'Jenis laporan tidak dikenali.');
+        }
+
+        $group = trim((string) $request->query('group', (string) ($reportMeta['group'] ?? 'sales')));
+        if ($group === '') {
+            $group = (string) ($reportMeta['group'] ?? 'sales');
+        }
+
+        // 1. Resolusi cakupan cabang sebelum pemeriksaan role efektif
+        $branchScope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
+        $effectiveBranchIds = $branchScope['allowed_branch_ids'];
+        $roleBranchId = $branchScope['branch_id']
+            ?? (!empty($effectiveBranchIds) ? (int) $effectiveBranchIds[0] : null);
+
+        // 2. Otorisasi backend wajib: role & entitlement modul
+        if ($user) {
+            $effectiveRole = $this->experienceService->resolveEffectiveRole($user, $tenantId, $roleBranchId);
+            $allowedRoles = (array) ($reportMeta['allowed_roles'] ?? []);
+            if (!empty($allowedRoles) && !in_array($effectiveRole, $allowedRoles, true)) {
+                abort(403, 'Peran akun Anda tidak memiliki akses ke laporan ini.');
+            }
+        }
+
+        $entitlements = $this->entitlementService->getEffectiveEntitlements($tenantId);
+        $modulesMap = (array) ($entitlements['modules'] ?? []);
+        $reqEntitlement = $reportMeta['required_entitlement'] ?? null;
+        if ($reqEntitlement && empty($modulesMap[$reqEntitlement])) {
+            abort(403, "Paket langganan Anda belum mencakup modul untuk laporan ini ({$reqEntitlement}).");
+        }
+
+        // 3. Resolusi & validasi gudang terhadap tenant + akses cabang pengguna
+        $warehouseScope = $this->resolveWarehouseScope(
+            $request,
+            $tenantId,
+            $request->query('warehouse_id'),
+            $effectiveBranchIds
+        );
+        $effectiveWarehouseIds = $warehouseScope['allowed_warehouse_ids'];
+
+        // 4. Rentang tanggal berbasis zona waktu tenant -> konversi ke batas app timezone
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $tenantTz = $this->resolveTenantTimezone($tenantId);
+        $todayTenant = Carbon::now($tenantTz)->startOfDay();
+        $startObj = $this->parseTenantDate($request->query('start_date'), $tenantTz, $todayTenant->copy()->startOfMonth());
+        $endObj = $this->parseTenantDate($request->query('end_date'), $tenantTz, $todayTenant->copy());
+
+        if ($endObj->lt($startObj)) {
+            abort(422, 'Tanggal akhir tidak boleh lebih kecil dari tanggal awal.');
+        }
+
+        $startDate = $startObj->toDateString();
+        $endDate = $endObj->toDateString();
+        [$startBound, $exclusiveEndBound] = $this->toAppDateBounds($startObj, $endObj, $appTz);
 
         $search = strtolower(trim((string) $request->query('search', '')));
 
-        $branches = DB::table('branches')
+        $branchesQuery = DB::table('branches')
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->orderByDesc('is_main_branch')
-            ->orderBy('id')
-            ->get(['id', 'name']);
+            ->orderBy('id');
+        if ($effectiveBranchIds !== null) {
+            $branchesQuery->whereIn('id', $effectiveBranchIds);
+        }
+        $branches = $branchesQuery->get(['id', 'name']);
 
-        $warehouses = DB::table('warehouses')
+        $warehousesQuery = DB::table('warehouses')
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->orderByDesc('is_default')
-            ->orderBy('id')
-            ->get(['id', 'name', 'warehouse_code']);
+            ->orderBy('id');
+        if ($effectiveBranchIds !== null) {
+            $warehousesQuery->whereIn('branch_id', $effectiveBranchIds);
+        }
+        $warehouses = $warehousesQuery->get(['id', 'name', 'warehouse_code']);
 
         $payload = match ($report) {
             // 1. PENJUALAN
-            'sales_by_payment' => $this->salesByPayment($tenantId, $startDate, $endDate, $branchId, $search),
-            'sales_by_cashier' => $this->salesByCashier($tenantId, $startDate, $endDate, $branchId, $search),
-            'sales_by_product' => $this->salesByProduct($tenantId, $startDate, $endDate, $branchId, $search),
-            'sales_by_customer' => $this->salesByCustomer($tenantId, $startDate, $endDate, $branchId, $search),
-            'sales_discounts_returns' => $this->salesDiscountsTax($tenantId, $startDate, $endDate, $branchId, $search),
+            'sales_by_payment' => $this->salesByPayment($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
+            'sales_by_cashier' => $this->salesByCashier($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
+            'sales_by_product' => $this->salesByProduct($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
+            'sales_by_customer' => $this->salesByCustomer($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
+            'sales_discounts_returns' => $this->salesDiscountsTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
 
             // 2. STOK & GUDANG
-            'inventory_valuation' => $this->inventoryValuation($tenantId, $warehouseId, $search),
-            'inventory_stock_card' => $this->inventoryStockCard($tenantId, $startDate, $endDate, $warehouseId, $search),
-            'inventory_turnover' => $this->inventoryTurnover($tenantId, $startDate, $endDate, $warehouseId, $search),
-            'inventory_critical' => $this->inventoryCritical($tenantId, $warehouseId, $search),
-            'inventory_opname' => $this->inventoryOpname($tenantId, $startDate, $endDate, $warehouseId, $search),
+            'inventory_valuation' => $this->inventoryValuation($tenantId, $effectiveWarehouseIds, $search),
+            'inventory_stock_card' => $this->inventoryStockCard($tenantId, $startBound, $exclusiveEndBound, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
+            'inventory_turnover' => $this->inventoryTurnover($tenantId, $startBound, $exclusiveEndBound, $effectiveWarehouseIds, $search),
+            'inventory_critical' => $this->inventoryCritical($tenantId, $effectiveWarehouseIds, $search),
+            'inventory_opname' => $this->inventoryOpname($tenantId, $startDate, $endDate, $effectiveWarehouseIds, $search),
 
             // 3. PEMBELIAN & SUPPLIER
-            'procurement_orders' => $this->procurementOrders($tenantId, $startDate, $endDate, $branchId, $search),
-            'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $branchId, $search),
+            'procurement_orders' => $this->procurementOrders($tenantId, $startDate, $endDate, $effectiveBranchIds, $search),
+            'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $effectiveBranchIds, $search),
 
             // 4. KEUANGAN & PAJAK
-            'finance_pnl' => $this->financePnl($tenantId, $startDate, $endDate, $branchId),
-            'finance_cashflow' => $this->financeCashflow($tenantId, $startDate, $endDate, $branchId, $search),
-            'finance_ar_ap' => $this->financeArAp($tenantId, $branchId, $search),
-            'finance_tax' => $this->financeTax($tenantId, $startDate, $endDate, $branchId, $search),
+            'finance_pnl' => $this->financePnl($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds),
+            'finance_cashflow' => $this->financeCashflow($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
+            'finance_ar_ap' => $this->financeArAp($tenantId, $effectiveBranchIds, $search),
+            'finance_tax' => $this->financeTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
 
-            default => $this->salesSummary($tenantId, $startDate, $endDate, $branchId, $search),
+            default => $this->salesSummary($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
         };
 
         $payload['group'] = $group;
         $payload['report'] = $report;
         $payload['start_date'] = $startDate;
         $payload['end_date'] = $endDate;
+        $payload['timezone'] = $tenantTz;
         $payload['branches'] = $branches;
         $payload['warehouses'] = $warehouses;
 
         return ApiResponse::success($payload, 'Laporan berhasil dimuat.');
     }
 
-    private function salesSummary(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
+    /**
+     * Resolusi cakupan cabang untuk pengguna (memblokir kebocoran via parameter kosong / 'all').
+     *
+     * @return array{branch_id: int|null, allowed_branch_ids: array<int, int>|null}
+     */
+    private function resolveBranchScope(Request $request, int $tenantId, mixed $rawBranch): array
     {
+        $user = $request->user();
+
+        if ($rawBranch !== null && $rawBranch !== '' && $rawBranch !== 'all') {
+            $branchId = (int) $rawBranch;
+            if ($branchId <= 0) {
+                abort(403, 'Cabang tidak valid.');
+            }
+            if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+                abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
+            }
+
+            return [
+                'branch_id' => $branchId,
+                'allowed_branch_ids' => [$branchId],
+            ];
+        }
+
+        $allowed = $user ? $user->accessibleBranchIds($tenantId) : null;
+        if ($allowed === null) {
+            return [
+                'branch_id' => null,
+                'allowed_branch_ids' => null,
+            ];
+        }
+
+        if (empty($allowed)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke cabang aktif pada tenant ini.');
+        }
+
+        return [
+            'branch_id' => count($allowed) === 1 ? $allowed[0] : null,
+            'allowed_branch_ids' => $allowed,
+        ];
+    }
+
+    /**
+     * Resolusi dan validasi cakupan gudang terhadap tenant & akses cabang pengguna.
+     *
+     * @param array<int, int>|null $effectiveBranchIds
+     * @return array{warehouse_id: int|null, allowed_warehouse_ids: array<int, int>|null}
+     */
+    private function resolveWarehouseScope(
+        Request $request,
+        int $tenantId,
+        mixed $rawWarehouse,
+        ?array $effectiveBranchIds
+    ): array {
+        $user = $request->user();
+
+        if ($rawWarehouse !== null && $rawWarehouse !== '' && $rawWarehouse !== 'all') {
+            $warehouseId = (int) $rawWarehouse;
+            if ($warehouseId <= 0) {
+                abort(403, 'Gudang tidak valid.');
+            }
+
+            $warehouse = DB::table('warehouses')
+                ->where('id', $warehouseId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first(['id', 'branch_id']);
+
+            if (!$warehouse) {
+                abort(403, 'Gudang tidak ditemukan atau bukan milik tenant aktif.');
+            }
+
+            if ($warehouse->branch_id !== null) {
+                $whBranchId = (int) $warehouse->branch_id;
+                if ($user && !$user->canAccessBranch($whBranchId, $tenantId)) {
+                    abort(403, 'Akun Anda tidak memiliki akses ke gudang cabang ini.');
+                }
+                if ($effectiveBranchIds !== null && !in_array($whBranchId, $effectiveBranchIds, true)) {
+                    abort(403, 'Gudang tidak berada dalam cakupan cabang yang dipilih.');
+                }
+            } else {
+                $userAllowedBranches = $user ? $user->accessibleBranchIds($tenantId) : null;
+                if ($userAllowedBranches !== null) {
+                    abort(403, 'Akun Anda tidak memiliki akses ke gudang lintas cabang ini.');
+                }
+            }
+
+            return [
+                'warehouse_id' => $warehouseId,
+                'allowed_warehouse_ids' => [$warehouseId],
+            ];
+        }
+
+        if ($effectiveBranchIds !== null) {
+            $allowedWarehouseIds = DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->whereIn('branch_id', $effectiveBranchIds)
+                ->pluck('id')
+                ->map(static fn ($id): int => (int) $id)
+                ->values()
+                ->all();
+
+            return [
+                'warehouse_id' => null,
+                'allowed_warehouse_ids' => $allowedWarehouseIds,
+            ];
+        }
+
+        return [
+            'warehouse_id' => null,
+            'allowed_warehouse_ids' => null,
+        ];
+    }
+
+    private function resolveTenantTimezone(int $tenantId): string
+    {
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $rawTimezone = DB::table('tenants')->where('id', $tenantId)->value('timezone');
+
+        if (is_string($rawTimezone) && trim($rawTimezone) !== '') {
+            try {
+                new \DateTimeZone($rawTimezone);
+                return $rawTimezone;
+            } catch (\Throwable) {
+                return $appTz;
+            }
+        }
+
+        return $appTz;
+    }
+
+    private function parseTenantDate(mixed $rawDate, string $tenantTz, Carbon $fallback): Carbon
+    {
+        if (!is_string($rawDate) || trim($rawDate) === '') {
+            return $fallback->copy()->startOfDay();
+        }
+
+        $clean = trim($rawDate);
+        try {
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $clean) === 1) {
+                $parsed = Carbon::createFromFormat('!Y-m-d', $clean, $tenantTz);
+                if ($parsed !== false) {
+                    return $parsed->startOfDay();
+                }
+            }
+
+            return Carbon::parse($clean, $tenantTz)->startOfDay();
+        } catch (\Throwable) {
+            abort(422, 'Format tanggal filter tidak valid.');
+        }
+    }
+
+    /**
+     * @return array{0: string, 1: string}
+     */
+    private function toAppDateBounds(Carbon $startTenantDate, Carbon $endTenantDate, string $appTz): array
+    {
+        $startBound = $startTenantDate->copy()
+            ->startOfDay()
+            ->setTimezone($appTz)
+            ->format('Y-m-d H:i:s');
+
+        $exclusiveEndBound = $endTenantDate->copy()
+            ->addDay()
+            ->startOfDay()
+            ->setTimezone($appTz)
+            ->format('Y-m-d H:i:s');
+
+        return [$startBound, $exclusiveEndBound];
+    }
+
+    private function applyTimestampBounds(
+        object $query,
+        string $startBound,
+        string $exclusiveEndBound,
+        string $primaryColumn,
+        ?string $fallbackColumn = null
+    ): void {
+        if ($fallbackColumn === null) {
+            $query->where($primaryColumn, '>=', $startBound)
+                ->where($primaryColumn, '<', $exclusiveEndBound);
+            return;
+        }
+
+        $query->where(function ($dateQuery) use ($primaryColumn, $fallbackColumn, $startBound, $exclusiveEndBound) {
+            $dateQuery->where(function ($q) use ($primaryColumn, $startBound, $exclusiveEndBound) {
+                $q->whereNotNull($primaryColumn)
+                    ->where($primaryColumn, '>=', $startBound)
+                    ->where($primaryColumn, '<', $exclusiveEndBound);
+            })->orWhere(function ($q) use ($primaryColumn, $fallbackColumn, $startBound, $exclusiveEndBound) {
+                $q->whereNull($primaryColumn)
+                    ->where($fallbackColumn, '>=', $startBound)
+                    ->where($fallbackColumn, '<', $exclusiveEndBound);
+            });
+        });
+    }
+
+    /**
+     * @param array<int, int>|null $ids
+     */
+    private function applyIdScope(object $query, string $column, ?array $ids): void
+    {
+        if ($ids === null) {
+            return;
+        }
+        if (empty($ids)) {
+            $query->whereRaw('1 = 0');
+            return;
+        }
+        $query->whereIn($column, $ids);
+    }
+
+    private function toTenantDateString(mixed $rawTimestamp, string $tenantTz, string $appTz): string
+    {
+        if (!$rawTimestamp) {
+            return '-';
+        }
+
+        return Carbon::parse((string) $rawTimestamp, $appTz)
+            ->setTimezone($tenantTz)
+            ->toDateString();
+    }
+
+    private function salesSummary(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
         $q = DB::table('sales as s')
             ->leftJoin('branches as b', 'b.id', '=', 's.branch_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end]);
+            ->where('s.status', 'completed');
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where('b.name', 'like', "%{$search}%");
         }
 
-        $rows = $q->selectRaw('DATE(s.sale_date) as sale_day, COALESCE(b.name, "-") as branch_name, COUNT(*) as orders, SUM(s.subtotal) as gross_sales, SUM(s.discount_amount) as discounts, SUM(s.tax_amount) as taxes, SUM(s.grand_total) as net_sales')
-            ->groupBy(DB::raw('DATE(s.sale_date)'), 'b.name')
-            ->orderByDesc('sale_day')
-            ->get()
-            ->map(fn ($r) => [
-                'sale_day' => $r->sale_day,
-                'branch_name' => $r->branch_name,
-                'orders' => (int) $r->orders,
-                'gross_sales' => round((float) $r->gross_sales, 2),
-                'discounts' => round((float) $r->discounts, 2),
-                'taxes' => round((float) $r->taxes, 2),
-                'net_sales' => round((float) $r->net_sales, 2),
-            ])->values()->all();
+        $rawRows = $q->get([
+            's.sale_date',
+            's.created_at',
+            DB::raw('COALESCE(b.name, "-") as branch_name'),
+            's.subtotal',
+            's.discount_amount',
+            's.tax_amount',
+            's.grand_total',
+        ]);
+
+        $grouped = [];
+        foreach ($rawRows as $r) {
+            $saleDay = $this->toTenantDateString($r->sale_date ?: $r->created_at, $tenantTz, $appTz);
+            $branchName = (string) ($r->branch_name ?? '-');
+            $key = $saleDay . '|' . $branchName;
+
+            if (!isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'sale_day' => $saleDay,
+                    'branch_name' => $branchName,
+                    'orders' => 0,
+                    'gross_sales' => 0.0,
+                    'discounts' => 0.0,
+                    'taxes' => 0.0,
+                    'net_sales' => 0.0,
+                ];
+            }
+
+            $grouped[$key]['orders'] += 1;
+            $grouped[$key]['gross_sales'] += (float) $r->subtotal;
+            $grouped[$key]['discounts'] += (float) $r->discount_amount;
+            $grouped[$key]['taxes'] += (float) $r->tax_amount;
+            $grouped[$key]['net_sales'] += max(0.0, (float) $r->subtotal - (float) $r->discount_amount);
+        }
+
+        $rows = array_map(static function (array $g): array {
+            return [
+                'sale_day' => $g['sale_day'],
+                'branch_name' => $g['branch_name'],
+                'orders' => (int) $g['orders'],
+                'gross_sales' => round((float) $g['gross_sales'], 2),
+                'discounts' => round((float) $g['discounts'], 2),
+                'taxes' => round((float) $g['taxes'], 2),
+                'net_sales' => round((float) $g['net_sales'], 2),
+            ];
+        }, array_values($grouped));
+
+        usort($rows, static function (array $a, array $b): int {
+            $cmp = strcmp($b['sale_day'], $a['sale_day']);
+            return $cmp !== 0 ? $cmp : strcmp($a['branch_name'], $b['branch_name']);
+        });
 
         $totalOrders = array_sum(array_column($rows, 'orders'));
         $totalGross = array_sum(array_column($rows, 'gross_sales'));
@@ -150,20 +475,23 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function salesByPayment(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
+    private function salesByPayment(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search
+    ): array {
         $q = DB::table('payment_allocations as pa')
             ->join('payments as p', 'p.id', '=', 'pa.payment_id')
             ->join('payment_methods as pm', 'pm.id', '=', 'p.payment_method_id')
             ->join('sales as s', 's.id', '=', 'pa.allocatable_id')
             ->where('pa.allocatable_type', 'like', '%Sale%')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end]);
+            ->where('s.status', 'completed');
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where('pm.name', 'like', "%{$search}%");
         }
@@ -202,18 +530,21 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function salesByCashier(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
+    private function salesByCashier(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search
+    ): array {
         $q = DB::table('sales as s')
             ->leftJoin('users as u', 'u.id', '=', 's.user_id')
             ->leftJoin('branches as b', 'b.id', '=', 's.branch_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end]);
+            ->where('s.status', 'completed');
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where('u.name', 'like', "%{$search}%");
         }
@@ -252,29 +583,52 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function salesByProduct(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
-        $q = DB::table('sale_items as si')
+    private function salesByProduct(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search
+    ): array {
+        $baseQ = DB::table('sale_items as si')
             ->join('sales as s', 's.id', '=', 'si.sale_id')
             ->leftJoin('product_variants as pv', 'pv.id', '=', 'si.product_variant_id')
             ->leftJoin('products as p', 'p.id', '=', 'pv.product_id')
             ->leftJoin('product_categories as pc', 'pc.id', '=', 'p.product_category_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end]);
+            ->where('s.status', 'completed');
+        $this->applyTimestampBounds($baseQ, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($baseQ, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
-            $q->where(function ($sub) use ($search) {
+            $baseQ->where(function ($sub) use ($search) {
                 $sub->where('si.product_name', 'like', "%{$search}%")
                     ->orWhere('pv.sku', 'like', "%{$search}%")
                     ->orWhere('pc.name', 'like', "%{$search}%");
             });
         }
 
-        $rows = $q->selectRaw('COALESCE(pv.sku, "-") as sku, si.product_name, COALESCE(pc.name, "Umum") as category_name, SUM(si.quantity) as qty_sold, SUM(GREATEST(0, si.subtotal - si.discount_amount)) as net_sales, SUM(si.quantity * si.unit_cost) as cogs')
+        // Hitung agregat KPI dari SELURUH produk/baris yang cocok sebelum LIMIT 200
+        $totalVariants = DB::query()
+            ->fromSub(
+                (clone $baseQ)
+                    ->select('pv.sku', 'si.product_name', 'pc.name')
+                    ->groupBy('pv.sku', 'si.product_name', 'pc.name'),
+                'prod_agg'
+            )
+            ->count();
+
+        $totals = (clone $baseQ)
+            ->selectRaw('COALESCE(SUM(si.quantity), 0) as total_qty, COALESCE(SUM(GREATEST(0, si.subtotal - si.discount_amount)), 0) as total_net, COALESCE(SUM(si.quantity * si.unit_cost), 0) as total_cogs')
+            ->first();
+
+        $totalQty = round((float) ($totals->total_qty ?? 0), 2);
+        $totalNet = round((float) ($totals->total_net ?? 0), 2);
+        $totalCogs = (float) ($totals->total_cogs ?? 0);
+        $totalProfit = round($totalNet - $totalCogs, 2);
+
+        $rows = (clone $baseQ)
+            ->selectRaw('COALESCE(pv.sku, "-") as sku, si.product_name, COALESCE(pc.name, "Umum") as category_name, SUM(si.quantity) as qty_sold, SUM(GREATEST(0, si.subtotal - si.discount_amount)) as net_sales, SUM(si.quantity * si.unit_cost) as cogs')
             ->groupBy('pv.sku', 'si.product_name', 'pc.name')
             ->orderByDesc('net_sales')
             ->limit(200)
@@ -295,15 +649,12 @@ class TenantReportsController extends Controller
                 ];
             })->values()->all();
 
-        $totalQty = array_sum(array_column($rows, 'qty_sold'));
-        $totalNet = array_sum(array_column($rows, 'net_sales'));
-        $totalProfit = array_sum(array_column($rows, 'gross_profit'));
-
         return [
             'title' => 'Penjualan per Produk & Laba Kotor',
             'subtitle' => 'Volume penjualan, omzet, HPP (FIFO), dan margin kotor per produk',
+            'total_rows' => $totalVariants,
             'kpis' => [
-                ['label' => 'Varian Terjual', 'value' => count($rows), 'format' => 'number'],
+                ['label' => 'Varian Terjual', 'value' => $totalVariants, 'format' => 'number'],
                 ['label' => 'Total Unit Terjual', 'value' => $totalQty, 'format' => 'number'],
                 ['label' => 'Total Omzet Produk', 'value' => $totalNet, 'format' => 'currency'],
                 ['label' => 'Total Laba Kotor', 'value' => $totalProfit, 'format' => 'currency'],
@@ -322,17 +673,20 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function salesByCustomer(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
+    private function salesByCustomer(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search
+    ): array {
         $q = DB::table('sales as s')
             ->join('customers as c', 'c.id', '=', 's.customer_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end]);
+            ->where('s.status', 'completed');
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('c.name', 'like', "%{$search}%")
@@ -373,20 +727,25 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function salesDiscountsTax(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
+    private function salesDiscountsTax(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
         $q = DB::table('sales as s')
             ->leftJoin('customers as c', 'c.id', '=', 's.customer_id')
             ->where('s.tenant_id', $tenantId)
             ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end])
             ->where(function ($w) {
                 $w->where('s.discount_amount', '>', 0)->orWhere('s.tax_amount', '>', 0);
             });
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('s.invoice_number', 'like', "%{$search}%")
@@ -397,7 +756,8 @@ class TenantReportsController extends Controller
         $rows = $q->orderByDesc('s.id')
             ->limit(200)
             ->get([
-                DB::raw('DATE(s.sale_date) as sale_day'),
+                's.sale_date',
+                's.created_at',
                 's.invoice_number',
                 DB::raw('COALESCE(c.name, "Pelanggan Umum") as customer_name'),
                 's.subtotal',
@@ -406,7 +766,7 @@ class TenantReportsController extends Controller
                 's.grand_total',
             ])
             ->map(fn ($r) => [
-                'sale_day' => $r->sale_day,
+                'sale_day' => $this->toTenantDateString($r->sale_date ?: $r->created_at, $tenantTz, $appTz),
                 'invoice_number' => $r->invoice_number,
                 'customer_name' => $r->customer_name,
                 'subtotal' => round((float) $r->subtotal, 2),
@@ -436,17 +796,17 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function inventoryValuation(int $tenantId, ?int $warehouseId, string $search): array
+    private function inventoryValuation(int $tenantId, ?array $warehouseIds, string $search): array
     {
         $q = DB::table('inventory_balances as ib')
             ->join('warehouses as w', 'w.id', '=', 'ib.warehouse_id')
             ->join('product_variants as pv', 'pv.id', '=', 'ib.product_variant_id')
             ->join('products as p', 'p.id', '=', 'pv.product_id')
-            ->where('ib.tenant_id', $tenantId);
+            ->where('ib.tenant_id', $tenantId)
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active');
+        $this->applyIdScope($q, 'ib.warehouse_id', $warehouseIds);
 
-        if ($warehouseId) {
-            $q->where('ib.warehouse_id', $warehouseId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('p.product_name', 'like', "%{$search}%")
@@ -455,9 +815,12 @@ class TenantReportsController extends Controller
             });
         }
 
-        $fifoValues = DB::table('inventory_cost_balances')
+        $fifoValuesQuery = DB::table('inventory_cost_balances')
             ->where('tenant_id', $tenantId)
-            ->where('total_quantity', '>', 0)
+            ->where('total_quantity', '>', 0);
+        $this->applyIdScope($fifoValuesQuery, 'warehouse_id', $warehouseIds);
+
+        $fifoValues = $fifoValuesQuery
             ->get(['warehouse_id', 'product_variant_id', 'total_value', 'total_quantity', 'moving_average_cost'])
             ->keyBy(fn ($r) => $r->warehouse_id . '_' . $r->product_variant_id);
 
@@ -511,19 +874,26 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function inventoryStockCard(int $tenantId, string $start, string $end, ?int $warehouseId, string $search): array
-    {
+    private function inventoryStockCard(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $warehouseIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
         $q = DB::table('inventory_transaction_items as iti')
             ->join('inventory_transactions as it', 'it.id', '=', 'iti.inventory_transaction_id')
             ->join('warehouses as w', 'w.id', '=', 'it.warehouse_id')
             ->join('product_variants as pv', 'pv.id', '=', 'iti.product_variant_id')
             ->join('products as p', 'p.id', '=', 'pv.product_id')
             ->where('it.tenant_id', $tenantId)
-            ->whereBetween(DB::raw('DATE(it.transaction_date)'), [$start, $end]);
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active');
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 'it.transaction_date', 'it.created_at');
+        $this->applyIdScope($q, 'it.warehouse_id', $warehouseIds);
 
-        if ($warehouseId) {
-            $q->where('it.warehouse_id', $warehouseId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('p.product_name', 'like', "%{$search}%")
@@ -535,7 +905,8 @@ class TenantReportsController extends Controller
         $rows = $q->orderByDesc('it.id')
             ->limit(250)
             ->get([
-                DB::raw('DATE(it.transaction_date) as tx_date'),
+                'it.transaction_date',
+                'it.created_at',
                 'it.transaction_number',
                 'w.name as warehouse_name',
                 'pv.sku',
@@ -546,7 +917,7 @@ class TenantReportsController extends Controller
                 'it.notes',
             ])
             ->map(fn ($r) => [
-                'tx_date' => $r->tx_date,
+                'tx_date' => $this->toTenantDateString($r->transaction_date ?: $r->created_at, $tenantTz, $appTz),
                 'transaction_number' => $r->transaction_number,
                 'warehouse_name' => $r->warehouse_name,
                 'product_name' => ($r->sku ? "[{$r->sku}] " : '') . $r->product_name,
@@ -575,25 +946,34 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function inventoryTurnover(int $tenantId, string $start, string $end, ?int $warehouseId, string $search): array
-    {
-        $soldByVariant = DB::table('sale_items as si')
+    private function inventoryTurnover(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $warehouseIds,
+        string $search
+    ): array {
+        $soldQuery = DB::table('sale_items as si')
             ->join('sales as s', 's.id', '=', 'si.sale_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end])
+            ->where('s.status', 'completed');
+        $this->applyTimestampBounds($soldQuery, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($soldQuery, 's.warehouse_id', $warehouseIds);
+
+        $soldByVariant = $soldQuery
             ->groupBy('si.product_variant_id')
             ->selectRaw('si.product_variant_id, SUM(si.quantity) as qty_sold')
             ->pluck('qty_sold', 'product_variant_id');
 
         $q = DB::table('inventory_balances as ib')
+            ->join('warehouses as w', 'w.id', '=', 'ib.warehouse_id')
             ->join('product_variants as pv', 'pv.id', '=', 'ib.product_variant_id')
             ->join('products as p', 'p.id', '=', 'pv.product_id')
-            ->where('ib.tenant_id', $tenantId);
+            ->where('ib.tenant_id', $tenantId)
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active');
+        $this->applyIdScope($q, 'ib.warehouse_id', $warehouseIds);
 
-        if ($warehouseId) {
-            $q->where('ib.warehouse_id', $warehouseId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('p.product_name', 'like', "%{$search}%")
@@ -601,8 +981,11 @@ class TenantReportsController extends Controller
             });
         }
 
-        $avgCostByVariant = DB::table('inventory_cost_balances')
-            ->where('tenant_id', $tenantId)
+        $avgCostQuery = DB::table('inventory_cost_balances')
+            ->where('tenant_id', $tenantId);
+        $this->applyIdScope($avgCostQuery, 'warehouse_id', $warehouseIds);
+
+        $avgCostByVariant = $avgCostQuery
             ->groupBy('product_variant_id')
             ->selectRaw('product_variant_id, AVG(moving_average_cost) as avg_cost')
             ->pluck('avg_cost', 'product_variant_id');
@@ -650,18 +1033,30 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function inventoryCritical(int $tenantId, ?int $warehouseId, string $search): array
+    private function inventoryCritical(int $tenantId, ?array $warehouseIds, string $search): array
     {
         $q = DB::table('inventory_balances as ib')
             ->join('warehouses as w', 'w.id', '=', 'ib.warehouse_id')
             ->join('product_variants as pv', 'pv.id', '=', 'ib.product_variant_id')
             ->join('products as p', 'p.id', '=', 'pv.product_id')
             ->where('ib.tenant_id', $tenantId)
-            ->whereRaw('ib.available_qty <= ib.reorder_point_qty');
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active')
+            ->where(function ($thresholdQuery) {
+                $thresholdQuery->where(function ($q1) {
+                    $q1->where('ib.reorder_point_qty', '>', 0)
+                        ->whereColumn('ib.available_qty', '<=', 'ib.reorder_point_qty');
+                })->orWhere(function ($q2) {
+                    $q2->where('ib.min_stock_qty', '>', 0)
+                        ->whereColumn('ib.available_qty', '<=', 'ib.min_stock_qty');
+                })->orWhere(function ($q3) {
+                    $q3->where('ib.reorder_point_qty', '<=', 0)
+                        ->where('ib.min_stock_qty', '<=', 0)
+                        ->where('ib.available_qty', '<=', 0);
+                });
+            });
+        $this->applyIdScope($q, 'ib.warehouse_id', $warehouseIds);
 
-        if ($warehouseId) {
-            $q->where('ib.warehouse_id', $warehouseId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('p.product_name', 'like', "%{$search}%")
@@ -669,8 +1064,11 @@ class TenantReportsController extends Controller
             });
         }
 
-        $costByWhVar = DB::table('inventory_cost_balances')
-            ->where('tenant_id', $tenantId)
+        $costQuery = DB::table('inventory_cost_balances')
+            ->where('tenant_id', $tenantId);
+        $this->applyIdScope($costQuery, 'warehouse_id', $warehouseIds);
+
+        $costByWhVar = $costQuery
             ->get(['warehouse_id', 'product_variant_id', 'moving_average_cost'])
             ->keyBy(fn ($r) => $r->warehouse_id . '_' . $r->product_variant_id);
 
@@ -681,11 +1079,12 @@ class TenantReportsController extends Controller
             'pv.sku',
             'p.product_name',
             'ib.available_qty',
+            'ib.min_stock_qty',
             'ib.reorder_point_qty',
             'ib.max_stock_qty',
         ])->map(function ($r) use ($costByWhVar) {
             $avail = (float) $r->available_qty;
-            $rop = (float) $r->reorder_point_qty;
+            $rop = max((float) $r->reorder_point_qty, (float) $r->min_stock_qty);
             $target = max($rop * 2, (float) ($r->max_stock_qty ?? 0), $rop + 5);
             $shortage = max(1, ceil($target - $avail));
             $cost = (float) ($costByWhVar->get($r->warehouse_id . '_' . $r->product_variant_id)?->moving_average_cost ?? 0);
@@ -720,17 +1119,17 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function inventoryOpname(int $tenantId, string $start, string $end, ?int $warehouseId, string $search): array
+    private function inventoryOpname(int $tenantId, string $start, string $end, ?array $warehouseIds, string $search): array
     {
         $q = DB::table('stock_counts as sc')
             ->join('warehouses as w', 'w.id', '=', 'sc.warehouse_id')
             ->leftJoin('stock_count_items as sci', 'sci.stock_count_id', '=', 'sc.id')
             ->where('sc.tenant_id', $tenantId)
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active')
             ->whereBetween(DB::raw('DATE(sc.scheduled_date)'), [$start, $end]);
+        $this->applyIdScope($q, 'sc.warehouse_id', $warehouseIds);
 
-        if ($warehouseId) {
-            $q->where('sc.warehouse_id', $warehouseId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('sc.count_number', 'like', "%{$search}%")
@@ -779,17 +1178,15 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function procurementOrders(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
+    private function procurementOrders(int $tenantId, string $start, string $end, ?array $branchIds, string $search): array
     {
         $q = DB::table('purchase_orders as po')
             ->leftJoin('suppliers as s', 's.id', '=', 'po.supplier_id')
             ->leftJoin('branches as b', 'b.id', '=', 'po.branch_id')
             ->where('po.tenant_id', $tenantId)
             ->whereBetween(DB::raw('DATE(po.po_date)'), [$start, $end]);
+        $this->applyIdScope($q, 'po.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('po.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('po.po_number', 'like', "%{$search}%")
@@ -835,22 +1232,23 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function procurementBySupplier(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
+    private function procurementBySupplier(int $tenantId, string $start, string $end, ?array $branchIds, string $search): array
     {
         $poQ = DB::table('purchase_orders as po')
             ->join('suppliers as s', 's.id', '=', 'po.supplier_id')
             ->where('po.tenant_id', $tenantId)
             ->whereBetween(DB::raw('DATE(po.po_date)'), [$start, $end]);
-        if ($branchId) {
-            $poQ->where('po.branch_id', $branchId);
-        }
+        $this->applyIdScope($poQ, 'po.branch_id', $branchIds);
         if ($search !== '') {
             $poQ->where('s.name', 'like', "%{$search}%");
         }
 
-        $payablesBySup = DB::table('payables')
+        $payablesQ = DB::table('payables')
             ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['unpaid', 'partially_paid'])
+            ->whereIn('status', ['unpaid', 'partially_paid']);
+        $this->applyIdScope($payablesQ, 'branch_id', $branchIds);
+
+        $payablesBySup = $payablesQ
             ->groupBy('supplier_id')
             ->selectRaw('supplier_id, SUM(remaining_amount) as remaining')
             ->pluck('remaining', 'supplier_id');
@@ -886,15 +1284,19 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function financePnl(int $tenantId, string $start, string $end, ?int $branchId): array
-    {
+    private function financePnl(
+        int $tenantId,
+        string $start,
+        string $end,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds
+    ): array {
         $salesQ = DB::table('sales')
             ->where('tenant_id', $tenantId)
-            ->where('status', 'completed')
-            ->whereBetween(DB::raw('DATE(sale_date)'), [$start, $end]);
-        if ($branchId) {
-            $salesQ->where('branch_id', $branchId);
-        }
+            ->where('status', 'completed');
+        $this->applyTimestampBounds($salesQ, $startBound, $exclusiveEndBound, 'sale_date', 'created_at');
+        $this->applyIdScope($salesQ, 'branch_id', $branchIds);
 
         $grossSales = (float) (clone $salesQ)->sum('subtotal');
         $discounts = (float) (clone $salesQ)->sum('discount_amount');
@@ -909,10 +1311,11 @@ class TenantReportsController extends Controller
 
         $expQ = DB::table('expenses')
             ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->whereIn('status', ['paid', 'approved'])
             ->whereBetween(DB::raw('DATE(expense_date)'), [$start, $end]);
-        if ($branchId) {
-            $expQ->where('branch_id', $branchId);
-        }
+        $this->applyIdScope($expQ, 'branch_id', $branchIds);
+
         $opex = (float) $expQ->sum('total_amount');
         $netProfit = $grossProfit - $opex;
 
@@ -944,14 +1347,24 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function financeCashflow(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
+    private function financeCashflow(
+        int $tenantId,
+        string $start,
+        string $end,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
         $expQ = DB::table('expenses')
             ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->whereIn('status', ['paid', 'approved'])
             ->whereBetween(DB::raw('DATE(expense_date)'), [$start, $end]);
-        if ($branchId) {
-            $expQ->where('branch_id', $branchId);
-        }
+        $this->applyIdScope($expQ, 'branch_id', $branchIds);
+
         if ($search !== '') {
             $expQ->where(function ($sub) use ($search) {
                 $sub->where('expense_number', 'like', "%{$search}%")
@@ -973,11 +1386,10 @@ class TenantReportsController extends Controller
 
         $salesQ = DB::table('sales')
             ->where('tenant_id', $tenantId)
-            ->where('status', 'completed')
-            ->whereBetween(DB::raw('DATE(sale_date)'), [$start, $end]);
-        if ($branchId) {
-            $salesQ->where('branch_id', $branchId);
-        }
+            ->where('status', 'completed');
+        $this->applyTimestampBounds($salesQ, $startBound, $exclusiveEndBound, 'sale_date', 'created_at');
+        $this->applyIdScope($salesQ, 'branch_id', $branchIds);
+
         if ($search !== '') {
             $salesQ->where('invoice_number', 'like', "%{$search}%");
         }
@@ -986,7 +1398,7 @@ class TenantReportsController extends Controller
             ->limit(150)
             ->get()
             ->map(fn ($s) => [
-                'tx_date' => Carbon::parse($s->sale_date)->toDateString(),
+                'tx_date' => $this->toTenantDateString($s->sale_date ?: $s->created_at, $tenantTz, $appTz),
                 'ref_number' => $s->invoice_number,
                 'tx_type' => 'Kas Masuk (Penjualan)',
                 'description' => 'Pelunasan penjualan kasir',
@@ -1018,15 +1430,14 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function financeArAp(int $tenantId, ?int $branchId, string $search): array
+    private function financeArAp(int $tenantId, ?array $branchIds, string $search): array
     {
         $arQ = DB::table('receivables as r')
             ->leftJoin('customers as c', 'c.id', '=', 'r.customer_id')
             ->where('r.tenant_id', $tenantId)
             ->whereIn('r.status', ['unpaid', 'partially_paid']);
-        if ($branchId) {
-            $arQ->where('r.branch_id', $branchId);
-        }
+        $this->applyIdScope($arQ, 'r.branch_id', $branchIds);
+
         if ($search !== '') {
             $arQ->where(function ($sub) use ($search) {
                 $sub->where('r.receivable_number', 'like', "%{$search}%")
@@ -1047,9 +1458,8 @@ class TenantReportsController extends Controller
             ->leftJoin('suppliers as s', 's.id', '=', 'p.supplier_id')
             ->where('p.tenant_id', $tenantId)
             ->whereIn('p.status', ['unpaid', 'partially_paid']);
-        if ($branchId) {
-            $apQ->where('p.branch_id', $branchId);
-        }
+        $this->applyIdScope($apQ, 'p.branch_id', $branchIds);
+
         if ($search !== '') {
             $apQ->where(function ($sub) use ($search) {
                 $sub->where('p.payable_number', 'like', "%{$search}%")
@@ -1089,18 +1499,23 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function financeTax(int $tenantId, string $start, string $end, ?int $branchId, string $search): array
-    {
+    private function financeTax(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
         $q = DB::table('sales as s')
             ->leftJoin('customers as c', 'c.id', '=', 's.customer_id')
             ->where('s.tenant_id', $tenantId)
             ->where('s.status', 'completed')
-            ->where('s.tax_amount', '>', 0)
-            ->whereBetween(DB::raw('DATE(s.sale_date)'), [$start, $end]);
+            ->where('s.tax_amount', '>', 0);
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
 
-        if ($branchId) {
-            $q->where('s.branch_id', $branchId);
-        }
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
                 $sub->where('s.invoice_number', 'like', "%{$search}%")
@@ -1111,14 +1526,15 @@ class TenantReportsController extends Controller
         $rows = $q->orderByDesc('s.id')
             ->limit(250)
             ->get([
-                DB::raw('DATE(s.sale_date) as sale_day'),
+                's.sale_date',
+                's.created_at',
                 's.invoice_number',
                 DB::raw('COALESCE(c.name, "Pelanggan Umum") as customer_name'),
                 DB::raw('GREATEST(0, s.subtotal - s.discount_amount) as dpp'),
                 's.tax_amount',
             ])
             ->map(fn ($r) => [
-                'sale_day' => $r->sale_day,
+                'sale_day' => $this->toTenantDateString($r->sale_date ?: $r->created_at, $tenantTz, $appTz),
                 'invoice_number' => $r->invoice_number,
                 'customer_name' => $r->customer_name,
                 'dpp' => round((float) $r->dpp, 2),

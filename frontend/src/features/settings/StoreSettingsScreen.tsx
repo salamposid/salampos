@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Store,
   Building2,
@@ -20,6 +20,7 @@ import {
   Package,
   UserCheck,
   Ban,
+  Wallet,
 } from 'lucide-react';
 import { TenantSubscriptionTab } from './TenantSubscriptionTab';
 import { ExperienceSettingsTab } from './ExperienceSettingsTab';
@@ -31,16 +32,31 @@ import {
   type StoreShiftSettings,
   type StoreTaxSettings,
   type StorePosSettings,
+  type StorePaymentMethod,
 } from '../../services/api/storeSettingsService';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 
-type SettingsTab = 'profile' | 'branches' | 'employees' | 'pos' | 'shift' | 'tax' | 'experience' | 'subscription';
+type SettingsTab =
+  | 'profile'
+  | 'branches'
+  | 'employees'
+  | 'payments'
+  | 'pos'
+  | 'shift'
+  | 'tax'
+  | 'experience'
+  | 'subscription';
 
 export const StoreSettingsScreen: React.FC = () => {
+  const { mode: experienceMode } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
+
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [togglingPaymentId, setTogglingPaymentId] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<StoreProfile | null>(null);
@@ -51,6 +67,7 @@ export const StoreSettingsScreen: React.FC = () => {
 
   const [branches, setBranches] = useState<StoreBranch[]>([]);
   const [employees, setEmployees] = useState<StoreEmployee[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<StorePaymentMethod[]>([]);
   const [shiftSettings, setShiftSettings] = useState<StoreShiftSettings>({
     require_open_shift: true,
     default_opening_cash: 200000,
@@ -75,6 +92,7 @@ export const StoreSettingsScreen: React.FC = () => {
     enable_fnb_mode: usePosStore.getState().enableFnbMode,
     enable_multi_unit: usePosStore.getState().enableMultiUnit,
     recipient_mode: usePosStore.getState().recipientMode,
+    allow_negative_stock: false,
   });
 
   // Branch Modal
@@ -120,6 +138,7 @@ export const StoreSettingsScreen: React.FC = () => {
       setLogoPreview(data.profile.logo || null);
       setBranches(data.branches || []);
       setEmployees(data.employees || []);
+      setPaymentMethods(data.payment_methods || []);
       if (data.shift_settings) setShiftSettings(data.shift_settings);
       if (data.tax_settings) setTaxSettings(data.tax_settings);
       if (data.pos_settings) {
@@ -130,6 +149,22 @@ export const StoreSettingsScreen: React.FC = () => {
       // keep fallback state
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleTogglePaymentMethod = async (pm: StorePaymentMethod) => {
+    setTogglingPaymentId(pm.id);
+    try {
+      const updated = await storeSettingsService.updatePaymentMethodStatus(pm.id, !pm.is_active);
+      setPaymentMethods((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      await storeSettingsService.getAll();
+      showToast(
+        `${updated.name} berhasil ${updated.is_active ? 'diaktifkan' : 'dinonaktifkan'} untuk transaksi kasir.`
+      );
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal memperbarui metode pembayaran.');
+    } finally {
+      setTogglingPaymentId(null);
     }
   };
 
@@ -318,6 +353,67 @@ export const StoreSettingsScreen: React.FC = () => {
     }
   };
 
+  const handleToggleEmployeeStatus = async (emp: StoreEmployee) => {
+    const nextStatus = emp.status === 'active' ? 'inactive' : 'active';
+    if (
+      nextStatus === 'inactive' &&
+      !window.confirm(`Nonaktifkan akun "${emp.name}"? Sesi login aktif akun ini akan dicabut.`)
+    ) {
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      await storeSettingsService.updateEmployee(emp.id, {
+        name: emp.name,
+        email: emp.email,
+        phone: emp.phone || undefined,
+        role: emp.role,
+        status: nextStatus,
+        branch_id: emp.branch_id ?? null,
+      });
+      showToast(
+        nextStatus === 'inactive'
+          ? `Akun ${emp.name} berhasil dinonaktifkan.`
+          : `Akun ${emp.name} berhasil diaktifkan kembali.`
+      );
+      await loadAll();
+    } catch (err: any) {
+      alert(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal mengubah status akun.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const formatEmployeeRoleLabel = (role: StoreEmployee['role']) => {
+    if (isSimpleMode) {
+      return role === 'owner' || role === 'admin' ? 'Pemilik' : 'Kasir';
+    }
+    if (experienceMode === 'business') {
+      const map: Record<StoreEmployee['role'], string> = {
+        owner: 'Pemilik',
+        admin: 'Admin Toko',
+        supervisor: 'Kepala Kasir',
+        cashier: 'Kasir',
+      };
+      return map[role] || role;
+    }
+    const proMap: Record<StoreEmployee['role'], string> = {
+      owner: 'Owner',
+      admin: 'Admin Toko',
+      supervisor: 'Supervisor',
+      cashier: 'Kasir',
+    };
+    return proMap[role] || role;
+  };
+
+  const formatJoinedDate = (dateStr?: string | null) => {
+    if (!dateStr) return '-';
+    const dt = new Date(dateStr);
+    if (Number.isNaN(dt.getTime())) return '-';
+    return dt.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  };
+
   const handleSaveShift = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -371,36 +467,83 @@ export const StoreSettingsScreen: React.FC = () => {
     full?: boolean;
   }> = profile
     ? [
-        { label: 'Nama Legal / Badan Usaha', value: profile.legal_name },
-        { label: 'NPWP Toko', value: profile.tax_number, mono: true },
+        ...(!isSimpleMode
+          ? [
+              { label: 'Nama Legal / Badan Usaha', value: profile.legal_name },
+              { label: 'NPWP Toko', value: profile.tax_number, mono: true },
+            ]
+          : []),
         { label: 'No. Telepon / WhatsApp Toko', value: profile.phone, mono: true },
         { label: 'Email Resmi Toko', value: profile.email },
-        { label: 'Alamat Lengkap Toko Pusat', value: profile.address, full: true },
-        { label: 'Catatan Footer Struk Belanja', value: profile.receipt_footer, full: true },
+        {
+          label: isSimpleMode ? 'Alamat Toko' : 'Alamat Lengkap Toko Pusat',
+          value: profile.address,
+          full: true,
+        },
+        {
+          label: isSimpleMode ? 'Catatan Footer Struk' : 'Catatan Footer Struk Belanja',
+          value: profile.receipt_footer,
+          full: true,
+        },
       ]
     : [];
 
-  const tabs: Array<{ id: SettingsTab; label: string; icon: any }> = [
-    { id: 'profile', label: 'Identitas Toko', icon: Store },
-    { id: 'branches', label: 'Cabang & Outlet', icon: Building2 },
-    { id: 'employees', label: 'Karyawan & Kasir', icon: Users },
-    { id: 'pos', label: 'Operasional Kasir', icon: ShoppingBag },
-    { id: 'shift', label: 'Pengaturan Shift', icon: Clock },
-    { id: 'tax', label: 'Pajak & Pembulatan', icon: Percent },
-    { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers },
-    { id: 'subscription', label: 'Langganan & Kuota', icon: CreditCard },
-  ];
+  const tabs: Array<{ id: SettingsTab; label: string; icon: any }> = useMemo(() => {
+    if (isSimpleMode) {
+      const simpleTabs: Array<{ id: SettingsTab; label: string; icon: any }> = [
+        { id: 'profile', label: 'Profil & Struk', icon: Store },
+      ];
+      if (branches.length > 1) {
+        simpleTabs.push({ id: 'branches', label: 'Cabang', icon: Building2 });
+      }
+      simpleTabs.push(
+        { id: 'employees', label: 'Karyawan', icon: Users },
+        { id: 'payments', label: 'Metode Pembayaran', icon: Wallet },
+        { id: 'tax', label: 'Pajak Sederhana', icon: Percent },
+        { id: 'pos', label: 'Stok & Kasir', icon: ShoppingBag },
+        { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers }
+      );
+      return simpleTabs;
+    }
+
+    return [
+      { id: 'profile', label: 'Identitas Toko', icon: Store },
+      { id: 'branches', label: 'Cabang & Outlet', icon: Building2 },
+      { id: 'employees', label: 'Karyawan & Kasir', icon: Users },
+      { id: 'payments', label: 'Metode Pembayaran', icon: Wallet },
+      { id: 'pos', label: 'Operasional Kasir', icon: ShoppingBag },
+      { id: 'shift', label: 'Pengaturan Shift', icon: Clock },
+      { id: 'tax', label: 'Pajak & Pembulatan', icon: Percent },
+      { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers },
+      { id: 'subscription', label: 'Langganan & Kuota', icon: CreditCard },
+    ];
+  }, [isSimpleMode, branches.length]);
+
+  useEffect(() => {
+    if (!tabs.some((t) => t.id === activeTab)) {
+      setActiveTab('profile');
+    }
+  }, [tabs, activeTab]);
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[#F8FAFC] p-4 sm:p-6 lg:p-8 overflow-y-auto">
       <div className="max-w-6xl mx-auto w-full space-y-6">
         <div className="pb-4 border-b border-slate-200">
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-            <Store className="w-6 h-6 text-[#0D9488]" />
-            <span>Pengaturan Toko &amp; Operasional</span>
-          </h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+              <Store className="w-6 h-6 text-[#0D9488]" />
+              <span>{isSimpleMode ? 'Pengaturan Toko' : 'Pengaturan Toko & Operasional'}</span>
+            </h1>
+            {isSimpleMode && (
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-teal-50 text-[#0F766E] border border-teal-200">
+                Mode Simple
+              </span>
+            )}
+          </div>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Pusat pengaturan identitas toko, logo, cabang, akun kasir/karyawan, aturan shift, dan pajak.
+            {isSimpleMode
+              ? 'Atur identitas toko, struk belanja, metode pembayaran, pajak sederhana, dan aturan stok dasar.'
+              : 'Pusat pengaturan identitas toko, logo, cabang, akun kasir/karyawan, aturan shift, dan pajak.'}
           </p>
         </div>
 
@@ -411,7 +554,7 @@ export const StoreSettingsScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 5-Tab Switcher */}
+        {/* Tab Switcher */}
         <div className="flex flex-wrap gap-1.5 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-2xs">
           {tabs.map((t) => {
             const Icon = t.icon;
@@ -421,11 +564,11 @@ export const StoreSettingsScreen: React.FC = () => {
                 key={t.id}
                 type="button"
                 onClick={() => setActiveTab(t.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
+                className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all cursor-pointer ${
                   active ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-4 h-4 shrink-0" />
                 <span>{t.label}</span>
               </button>
             );
@@ -540,25 +683,29 @@ export const StoreSettingsScreen: React.FC = () => {
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#0D9488] outline-none"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Nama Legal / Badan Usaha</label>
-                    <input
-                      type="text"
-                      value={profile.legal_name || ''}
-                      onChange={(e) => setProfile({ ...profile, legal_name: e.target.value })}
-                      placeholder="Contoh: PT Salam Retail Nusantara"
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#0D9488] outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">NPWP Toko</label>
-                    <input
-                      type="text"
-                      value={profile.tax_number || ''}
-                      onChange={(e) => setProfile({ ...profile, tax_number: e.target.value })}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs tabular-nums focus:ring-2 focus:ring-[#0D9488] outline-none"
-                    />
-                  </div>
+                  {!isSimpleMode && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Nama Legal / Badan Usaha</label>
+                        <input
+                          type="text"
+                          value={profile.legal_name || ''}
+                          onChange={(e) => setProfile({ ...profile, legal_name: e.target.value })}
+                          placeholder="Contoh: PT Salam Retail Nusantara"
+                          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#0D9488] outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">NPWP Toko</label>
+                        <input
+                          type="text"
+                          value={profile.tax_number || ''}
+                          onChange={(e) => setProfile({ ...profile, tax_number: e.target.value })}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs tabular-nums focus:ring-2 focus:ring-[#0D9488] outline-none"
+                        />
+                      </div>
+                    </>
+                  )}
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">No. Telepon / WhatsApp Toko *</label>
                     <input
@@ -624,19 +771,21 @@ export const StoreSettingsScreen: React.FC = () => {
             {/* TAB 2: CABANG & OUTLET */}
             {activeTab === 'branches' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between bg-white p-4 rounded-3xl border border-slate-200 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-3xl border border-slate-200 shadow-xs">
                   <div>
                     <h2 className="text-sm font-black text-slate-900">Daftar Cabang / Outlet</h2>
                     <p className="text-xs text-slate-500">Cabang aktif akan langsung muncul pada pemilih cabang di header kasir.</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => openBranchModal()}
-                    className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Tambah Cabang</span>
-                  </button>
+                  {!isSimpleMode && (
+                    <button
+                      type="button"
+                      onClick={() => openBranchModal()}
+                      className="min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Tambah Cabang</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -678,78 +827,332 @@ export const StoreSettingsScreen: React.FC = () => {
             {/* TAB 3: KARYAWAN & AKUN KASIR */}
             {activeTab === 'employees' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between bg-white p-4 rounded-3xl border border-slate-200 shadow-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:p-5 rounded-3xl border border-slate-200 shadow-xs">
                   <div>
-                    <h2 className="text-sm font-black text-slate-900">Data Karyawan &amp; Akun Kasir</h2>
-                    <p className="text-xs text-slate-500">Atur akun login, hak akses (role), penempatan cabang, dan status aktif staf.</p>
+                    <h2 className="text-base font-black text-slate-900">
+                      {isSimpleMode ? 'Karyawan' : 'Data Karyawan & Akun Kasir'}
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      {isSimpleMode
+                        ? 'Kelola akun kasir untuk membantu mencatat transaksi penjualan.'
+                        : experienceMode === 'professional'
+                        ? 'Kelola akun login, peran, penugasan cabang, hak akses tingkat lanjut, dan status aktif staf.'
+                        : 'Atur akun login, pembagian tugas, penempatan cabang, dan status aktif staf.'}
+                    </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => openEmpModal()}
-                    className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[48px] px-5 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer shrink-0"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>Tambah Karyawan</span>
+                    <span>{isSimpleMode ? 'Tambah Kasir' : 'Tambah Karyawan'}</span>
                   </button>
                 </div>
 
-                <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase">
-                        <tr>
-                          <th className="py-3 px-4">Nama &amp; Email</th>
-                          <th className="py-3 px-4">No. HP</th>
-                          <th className="py-3 px-4">Role</th>
-                          <th className="py-3 px-4">Cabang</th>
-                          <th className="py-3 px-4 text-center">Status</th>
-                          <th className="py-3 px-4 text-center">Aksi</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {employees.map((emp) => {
-                          const br = branches.find((b) => b.id === emp.branch_id);
-                          return (
-                            <tr key={emp.id} className="hover:bg-slate-50/60">
-                              <td className="py-3 px-4">
-                                <div className="font-bold text-slate-900">{emp.name}</div>
-                                <div className="text-[11px] text-slate-500">{emp.email}</div>
-                              </td>
-                              <td className="py-3 px-4 tabular-nums text-slate-600">{emp.phone || '-'}</td>
-                              <td className="py-3 px-4">
-                                <span className="px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-bold uppercase text-[10px]">
-                                  {emp.role}
+                {isSimpleMode && employees.filter((e) => e.role !== 'owner').length === 0 && (
+                  <div className="bg-teal-50/70 border border-teal-200 rounded-3xl p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-black text-[#115E59]">Belum Ada Kasir Tambahan</h3>
+                      <p className="text-xs text-slate-600">
+                        Anda dapat menambahkan akun kasir agar staf bisa membantu transaksi harian tanpa mengubah pengaturan toko.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openEmpModal()}
+                      className="min-h-[48px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Tambah Kasir</span>
+                    </button>
+                  </div>
+                )}
+
+                {isSimpleMode ? (
+                  <>
+                    {/* Mobile Card List (Simple Mode) */}
+                    <div className="md:hidden space-y-3">
+                      {employees.map((emp) => {
+                        const br = branches.find((b) => b.id === emp.branch_id);
+                        const isOwnerAccount = emp.role === 'owner';
+                        return (
+                          <div key={emp.id} className="bg-white rounded-3xl border border-slate-200 p-4 shadow-xs space-y-3">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-bold text-sm text-slate-900 truncate">{emp.name}</div>
+                                <div className="text-xs text-slate-500 truncate">{emp.email}</div>
+                              </div>
+                              <span
+                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 ${
+                                  emp.status === 'active'
+                                    ? 'bg-emerald-50 text-emerald-800'
+                                    : 'bg-slate-100 text-slate-500'
+                                }`}
+                              >
+                                {emp.status === 'active' ? 'Aktif' : 'Nonaktif'}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 pt-2 border-t border-slate-100">
+                              <div>
+                                <span className="block text-[10px] text-slate-400 font-semibold">Peran</span>
+                                <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-bold text-[11px]">
+                                  {formatEmployeeRoleLabel(emp.role)}
                                 </span>
-                              </td>
-                              <td className="py-3 px-4 text-slate-600">{br?.name || 'Semua Cabang'}</td>
-                              <td className="py-3 px-4 text-center">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    emp.status === 'active'
-                                      ? 'bg-emerald-50 text-emerald-800'
-                                      : 'bg-slate-100 text-slate-500'
-                                  }`}
-                                >
-                                  {emp.status === 'active' ? 'Aktif' : 'Nonaktif'}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-center">
+                              </div>
+                              <div>
+                                <span className="block text-[10px] text-slate-400 font-semibold">No. HP</span>
+                                <span className="tabular-nums font-medium">{emp.phone || '-'}</span>
+                              </div>
+                              <div>
+                                <span className="block text-[10px] text-slate-400 font-semibold">Bergabung</span>
+                                <span className="tabular-nums font-medium">{formatJoinedDate(emp.joined_at)}</span>
+                              </div>
+                              {branches.length > 1 && (
+                                <div>
+                                  <span className="block text-[10px] text-slate-400 font-semibold">Cabang</span>
+                                  <span className="font-medium">{br?.name || 'Semua Cabang'}</span>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                              <button
+                                type="button"
+                                onClick={() => openEmpModal(emp)}
+                                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] font-bold text-xs cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                                <span>Edit</span>
+                              </button>
+                              {!isOwnerAccount && (
                                 <button
                                   type="button"
-                                  onClick={() => openEmpModal(emp)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] font-bold text-[11px] cursor-pointer"
+                                  disabled={isSaving}
+                                  onClick={() => handleToggleEmployeeStatus(emp)}
+                                  className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl font-bold text-xs cursor-pointer ${
+                                    emp.status === 'active'
+                                      ? 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                                      : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                                  }`}
                                 >
-                                  <Pencil className="w-3 h-3" />
-                                  <span>Edit</span>
+                                  {emp.status === 'active' ? (
+                                    <>
+                                      <Ban className="w-3.5 h-3.5" />
+                                      <span>Nonaktifkan</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <UserCheck className="w-3.5 h-3.5" />
+                                      <span>Aktifkan</span>
+                                    </>
+                                  )}
                                 </button>
-                              </td>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Table (Simple Mode) */}
+                    <div className="hidden md:block bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase">
+                            <tr>
+                              <th className="py-3 px-4">Nama &amp; Email</th>
+                              <th className="py-3 px-4">No. HP</th>
+                              <th className="py-3 px-4">Peran</th>
+                              <th className="py-3 px-4">Bergabung</th>
+                              {branches.length > 1 && <th className="py-3 px-4">Cabang</th>}
+                              <th className="py-3 px-4 text-center">Status</th>
+                              <th className="py-3 px-4 text-center">Aksi</th>
                             </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {employees.map((emp) => {
+                              const br = branches.find((b) => b.id === emp.branch_id);
+                              const isOwnerAccount = emp.role === 'owner';
+                              return (
+                                <tr key={emp.id} className="hover:bg-slate-50/60">
+                                  <td className="py-3 px-4">
+                                    <div className="font-bold text-slate-900">{emp.name}</div>
+                                    <div className="text-[11px] text-slate-500">{emp.email}</div>
+                                  </td>
+                                  <td className="py-3 px-4 tabular-nums text-slate-600">{emp.phone || '-'}</td>
+                                  <td className="py-3 px-4">
+                                    <span className="px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-bold text-[11px]">
+                                      {formatEmployeeRoleLabel(emp.role)}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 tabular-nums text-slate-500">{formatJoinedDate(emp.joined_at)}</td>
+                                  {branches.length > 1 && (
+                                    <td className="py-3 px-4 text-slate-600">{br?.name || 'Semua Cabang'}</td>
+                                  )}
+                                  <td className="py-3 px-4 text-center">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                        emp.status === 'active'
+                                          ? 'bg-emerald-50 text-emerald-800'
+                                          : 'bg-slate-100 text-slate-500'
+                                      }`}
+                                    >
+                                      {emp.status === 'active' ? 'Aktif' : 'Nonaktif'}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-center">
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEmpModal(emp)}
+                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] font-bold text-[11px] cursor-pointer"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                        <span>Edit</span>
+                                      </button>
+                                      {!isOwnerAccount && (
+                                        <button
+                                          type="button"
+                                          disabled={isSaving}
+                                          onClick={() => handleToggleEmployeeStatus(emp)}
+                                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] cursor-pointer ${
+                                            emp.status === 'active'
+                                              ? 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                                              : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                                          }`}
+                                        >
+                                          {emp.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase">
+                          <tr>
+                            <th className="py-3 px-4">Nama &amp; Email</th>
+                            <th className="py-3 px-4">No. HP</th>
+                            <th className="py-3 px-4">Role</th>
+                            <th className="py-3 px-4">Cabang</th>
+                            <th className="py-3 px-4 text-center">Status</th>
+                            <th className="py-3 px-4 text-center">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {employees.map((emp) => {
+                            const br = branches.find((b) => b.id === emp.branch_id);
+                            return (
+                              <tr key={emp.id} className="hover:bg-slate-50/60">
+                                <td className="py-3 px-4">
+                                  <div className="font-bold text-slate-900">{emp.name}</div>
+                                  <div className="text-[11px] text-slate-500">{emp.email}</div>
+                                </td>
+                                <td className="py-3 px-4 tabular-nums text-slate-600">{emp.phone || '-'}</td>
+                                <td className="py-3 px-4">
+                                  <span className="px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-bold uppercase text-[10px]">
+                                    {formatEmployeeRoleLabel(emp.role)}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 text-slate-600">{br?.name || 'Semua Cabang'}</td>
+                                <td className="py-3 px-4 text-center">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      emp.status === 'active'
+                                        ? 'bg-emerald-50 text-emerald-800'
+                                        : 'bg-slate-100 text-slate-500'
+                                    }`}
+                                  >
+                                    {emp.status === 'active' ? 'Aktif' : 'Nonaktif'}
+                                  </span>
+                                </td>
+                                <td className="py-3 px-4 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEmpModal(emp)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-700 hover:text-[#0F766E] font-bold text-[11px] cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB: METODE PEMBAYARAN */}
+            {activeTab === 'payments' && (
+              <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-5">
+                <div className="pb-3 border-b border-slate-100">
+                  <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                    <Wallet className="w-4 h-4 text-[#0D9488]" />
+                    <span>Metode Pembayaran Kasir</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Aktifkan atau nonaktifkan cara bayar yang muncul di layar pembayaran kasir. Minimal satu metode harus tetap aktif.
+                  </p>
                 </div>
+
+                {paymentMethods.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-8">
+                    Belum ada metode pembayaran terdaftar untuk toko ini.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {paymentMethods.map((pm) => {
+                      const isBusy = togglingPaymentId === pm.id;
+                      return (
+                        <div
+                          key={pm.id}
+                          className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-extrabold text-slate-900">{pm.name}</span>
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[10px] font-bold uppercase">
+                                {pm.code}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              {pm.is_cash ? 'Pembayaran tunai langsung di laci kasir' : `Pembayaran non-tunai (${pm.type})`}
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleTogglePaymentMethod(pm)}
+                            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-extrabold border transition-all cursor-pointer disabled:opacity-60 ${
+                              pm.is_active
+                                ? 'bg-teal-50 border-[#0D9488] text-[#0F766E] hover:bg-teal-100'
+                                : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                            }`}
+                          >
+                            {isBusy ? 'Menyimpan...' : pm.is_active ? 'Aktif' : 'Nonaktif'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -911,24 +1314,50 @@ export const StoreSettingsScreen: React.FC = () => {
               </form>
             )}
 
-            {/* TAB 4: OPERASIONAL KASIR (POS) */}
+            {/* TAB 4: OPERASIONAL KASIR (POS) & STOK DASAR */}
             {activeTab === 'pos' && (
               <form onSubmit={handleSavePosSettings} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-6">
                 <div className="pb-3 border-b border-slate-100">
                   <h2 className="text-sm font-black text-slate-900 flex items-center gap-2">
                     <ShoppingBag className="w-4 h-4 text-[#0D9488]" />
-                    <span>Aturan Operasional Layar Kasir (Berlaku Seluruh Outlet)</span>
+                    <span>
+                      {isSimpleMode
+                        ? 'Pengaturan Stok Dasar & Kasir'
+                        : 'Aturan Operasional Layar Kasir (Berlaku Seluruh Outlet)'}
+                    </span>
                   </h2>
                   <p className="text-xs text-slate-500 mt-1">
-                    Kebijakan transaksi resmi toko yang otomatis diterapkan ke semua kasir dan perangkat.
+                    {isSimpleMode
+                      ? 'Atur apakah kasir boleh menjual saat stok barang habis, serta tampilan meja untuk usaha makan/minum.'
+                      : 'Kebijakan transaksi resmi toko yang otomatis diterapkan ke semua kasir dan perangkat.'}
                   </p>
                 </div>
 
+                {/* Pengaturan Stok Dasar (POS-05 allow_negative_stock) */}
+                <label className="flex items-center justify-between gap-4 p-4 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 block">
+                      Izinkan Jual Saat Stok Habis (Stok Minus)
+                    </span>
+                    <span className="text-[11px] text-slate-500 block mt-0.5 leading-relaxed">
+                      Jika aktif, kasir tetap bisa menjual barang meskipun sisa stok di sistem 0. Matikan jika ingin kasir berhenti menjual saat stok habis.
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(posSettings.allow_negative_stock)}
+                    onChange={(e) =>
+                      setPosSettings({ ...posSettings, allow_negative_stock: e.target.checked })
+                    }
+                    className="w-5 h-5 rounded text-[#0D9488] shrink-0"
+                  />
+                </label>
+
                 {/* Jenis Usaha & Fitur Meja */}
-                <div className="space-y-2.5">
+                <div className="pt-2 border-t border-slate-100 space-y-2.5">
                   <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                     <UtensilsCrossed className="w-4 h-4 text-[#0D9488]" />
-                    <span>Mode Bisnis &amp; Fitur Meja (Dine-In / Takeaway)</span>
+                    <span>{isSimpleMode ? 'Jenis Usaha (Pilih Meja di Kasir)' : 'Mode Bisnis & Fitur Meja (Dine-In / Takeaway)'}</span>
                   </label>
                   <p className="text-[11px] text-slate-500">
                     Aktifkan tombol pilih meja di keranjang kasir khusus untuk usaha kuliner, restoran, atau kafe.
@@ -944,7 +1373,7 @@ export const StoreSettingsScreen: React.FC = () => {
                       }`}
                     >
                       <Store className="w-4 h-4 text-[#0D9488] shrink-0" />
-                      <span>Retail / Toko Umum</span>
+                      <span>{isSimpleMode ? 'Toko / Warung Biasa' : 'Retail / Toko Umum'}</span>
                     </button>
                     <button
                       type="button"
@@ -956,96 +1385,100 @@ export const StoreSettingsScreen: React.FC = () => {
                       }`}
                     >
                       <UtensilsCrossed className="w-4 h-4 text-[#0D9488] shrink-0" />
-                      <span>Resto &amp; Kafe (Meja)</span>
+                      <span>{isSimpleMode ? 'Warung Makan / Kafe (Meja)' : 'Resto & Kafe (Meja)'}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Fitur Multi-Satuan */}
-                <div className="pt-4 border-t border-slate-100 space-y-2.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <Layers className="w-4 h-4 text-[#0D9488]" />
-                    <span>Fitur Multi-Satuan di Keranjang</span>
-                  </label>
-                  <p className="text-[11px] text-slate-500">
-                    Aktifkan pilihan satuan bertingkat (Pcs, Dus, Karton) pada keranjang untuk toko grosir/semi-grosir.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, enable_multi_unit: false })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        !posSettings.enable_multi_unit
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <Package className="w-4 h-4 text-slate-500 shrink-0" />
-                      <span>Satuan Tunggal (Default)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, enable_multi_unit: true })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                        posSettings.enable_multi_unit
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <Layers className="w-4 h-4 text-[#0D9488] shrink-0" />
-                      <span>Aktifkan Multi-Satuan</span>
-                    </button>
-                  </div>
-                </div>
+                {!isSimpleMode && (
+                  <>
+                    {/* Fitur Multi-Satuan */}
+                    <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <Layers className="w-4 h-4 text-[#0D9488]" />
+                        <span>Fitur Multi-Satuan di Keranjang</span>
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Aktifkan pilihan satuan bertingkat (Pcs, Dus, Karton) pada keranjang untuk toko grosir/semi-grosir.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setPosSettings({ ...posSettings, enable_multi_unit: false })}
+                          className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                            !posSettings.enable_multi_unit
+                              ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <Package className="w-4 h-4 text-slate-500 shrink-0" />
+                          <span>Satuan Tunggal (Default)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPosSettings({ ...posSettings, enable_multi_unit: true })}
+                          className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                            posSettings.enable_multi_unit
+                              ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <Layers className="w-4 h-4 text-[#0D9488] shrink-0" />
+                          <span>Aktifkan Multi-Satuan</span>
+                        </button>
+                      </div>
+                    </div>
 
-                {/* Fitur Penerima Barang */}
-                <div className="pt-4 border-t border-slate-100 space-y-2.5">
-                  <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <UserCheck className="w-4 h-4 text-[#0D9488]" />
-                    <span>Fitur Penerima Barang (Jastip / Reseller / Ekspedisi)</span>
-                  </label>
-                  <p className="text-[11px] text-slate-500">
-                    Atur apakah kolom Penerima Barang di layar kasir disembunyikan, opsional, atau wajib diisi sebelum bayar.
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, recipient_mode: 'off' })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        posSettings.recipient_mode === 'off'
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <Ban className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span>Nonaktif (OFF)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, recipient_mode: 'optional' })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        posSettings.recipient_mode === 'optional'
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <UserCheck className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
-                      <span>ON — Opsional</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPosSettings({ ...posSettings, recipient_mode: 'required' })}
-                      className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                        posSettings.recipient_mode === 'required'
-                          ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
-                          : 'border-slate-200 hover:bg-slate-50 text-slate-700'
-                      }`}
-                    >
-                      <UserCheck className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
-                      <span>ON — Wajib</span>
-                    </button>
-                  </div>
-                </div>
+                    {/* Fitur Penerima Barang */}
+                    <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                      <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <UserCheck className="w-4 h-4 text-[#0D9488]" />
+                        <span>Fitur Penerima Barang (Jastip / Reseller / Ekspedisi)</span>
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Atur apakah kolom Penerima Barang di layar kasir disembunyikan, opsional, atau wajib diisi sebelum bayar.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setPosSettings({ ...posSettings, recipient_mode: 'off' })}
+                          className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            posSettings.recipient_mode === 'off'
+                              ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <Ban className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                          <span>Nonaktif (OFF)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPosSettings({ ...posSettings, recipient_mode: 'optional' })}
+                          className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            posSettings.recipient_mode === 'optional'
+                              ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <UserCheck className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+                          <span>ON — Opsional</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPosSettings({ ...posSettings, recipient_mode: 'required' })}
+                          className={`min-h-[48px] py-2.5 px-4 text-xs font-bold rounded-xl border flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            posSettings.recipient_mode === 'required'
+                              ? 'bg-teal-50 border-[#0D9488] text-teal-900 shadow-xs'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <UserCheck className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+                          <span>ON — Wajib</span>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
 
                 <div className="pt-4 border-t border-slate-100 flex justify-end">
                   <button
@@ -1053,7 +1486,7 @@ export const StoreSettingsScreen: React.FC = () => {
                     disabled={isSaving}
                     className="min-h-[48px] px-5 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-60"
                   >
-                    {isSaving ? 'Menyimpan...' : 'Simpan Operasional Kasir'}
+                    {isSaving ? 'Menyimpan...' : isSimpleMode ? 'Simpan Pengaturan' : 'Simpan Operasional Kasir'}
                   </button>
                 </div>
               </form>
@@ -1062,7 +1495,16 @@ export const StoreSettingsScreen: React.FC = () => {
             {/* TAB 5: PAJAK & PEMBULATAN */}
             {activeTab === 'tax' && (
               <form onSubmit={handleSaveTax} className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs space-y-5">
-                <h2 className="text-sm font-black text-slate-900">Pengaturan Pajak (PPN) &amp; Pembulatan Kasir</h2>
+                <div>
+                  <h2 className="text-sm font-black text-slate-900">
+                    {isSimpleMode ? 'Pajak Penjualan Sederhana' : 'Pengaturan Pajak (PPN) & Pembulatan Kasir'}
+                  </h2>
+                  {isSimpleMode && (
+                    <p className="text-xs text-slate-500 mt-1">
+                      Aktifkan jika toko Anda memungut pajak (seperti PPN atau pajak restoran) pada setiap struk penjualan.
+                    </p>
+                  )}
+                </div>
 
                 <label className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
                   <div>
@@ -1077,7 +1519,7 @@ export const StoreSettingsScreen: React.FC = () => {
                   />
                 </label>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className={`grid grid-cols-1 ${isSimpleMode ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-4`}>
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Nama Pajak</label>
                     <input
@@ -1099,66 +1541,70 @@ export const StoreSettingsScreen: React.FC = () => {
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-black tabular-nums"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Pembulatan Total Nota</label>
-                    <select
-                      value={taxSettings.rounding_mode}
-                      onChange={(e) => setTaxSettings({ ...taxSettings, rounding_mode: Number(e.target.value) as any })}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold bg-white"
-                    >
-                      <option value={0}>Tanpa Pembulatan</option>
-                      <option value={100}>Kelipatan Rp 100</option>
-                      <option value={500}>Kelipatan Rp 500</option>
-                      <option value={1000}>Kelipatan Rp 1.000</option>
-                    </select>
-                  </div>
+                  {!isSimpleMode && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Pembulatan Total Nota</label>
+                      <select
+                        value={taxSettings.rounding_mode}
+                        onChange={(e) => setTaxSettings({ ...taxSettings, rounding_mode: Number(e.target.value) as any })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold bg-white"
+                      >
+                        <option value={0}>Tanpa Pembulatan</option>
+                        <option value={100}>Kelipatan Rp 100</option>
+                        <option value={500}>Kelipatan Rp 500</option>
+                        <option value={1000}>Kelipatan Rp 1.000</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-                    <label className="block text-xs font-bold text-slate-800">
-                      Istilah / Label Pembulatan di Nota &amp; Laporan
-                    </label>
-                    <input
-                      type="text"
-                      value={taxSettings.rounding_label || 'Pembulatan Kasir'}
-                      onChange={(e) => setTaxSettings({ ...taxSettings, rounding_label: e.target.value })}
-                      placeholder="Contoh: Infaq / Donasi Pelanggan"
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-[#0D9488] outline-none"
-                    />
-                    <div className="flex flex-wrap gap-1.5">
-                      {['Pembulatan Kasir', 'Infaq / Donasi', 'Sedekah'].map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setTaxSettings({ ...taxSettings, rounding_label: preset })}
-                          className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 hover:border-[#0D9488] text-[10px] font-bold text-slate-600 hover:text-[#0F766E] cursor-pointer"
-                        >
-                          {preset}
-                        </button>
-                      ))}
+                {!isSimpleMode && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Istilah / Label Pembulatan di Nota &amp; Laporan
+                      </label>
+                      <input
+                        type="text"
+                        value={taxSettings.rounding_label || 'Pembulatan Kasir'}
+                        onChange={(e) => setTaxSettings({ ...taxSettings, rounding_label: e.target.value })}
+                        placeholder="Contoh: Infaq / Donasi Pelanggan"
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold focus:ring-2 focus:ring-[#0D9488] outline-none"
+                      />
+                      <div className="flex flex-wrap gap-1.5">
+                        {['Pembulatan Kasir', 'Infaq / Donasi', 'Sedekah'].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setTaxSettings({ ...taxSettings, rounding_label: preset })}
+                            className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 hover:border-[#0D9488] text-[10px] font-bold text-slate-600 hover:text-[#0F766E] cursor-pointer"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
+                      <label className="block text-xs font-bold text-slate-800">
+                        Arah Pembulatan
+                      </label>
+                      <select
+                        value={taxSettings.rounding_direction || 'nearest'}
+                        onChange={(e) =>
+                          setTaxSettings({ ...taxSettings, rounding_direction: e.target.value as 'nearest' | 'ceil' })
+                        }
+                        className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold outline-none"
+                      >
+                        <option value="nearest">Terdekat (Bisa + atau -)</option>
+                        <option value="ceil">Selalu Bulat Ke Atas (Cocok untuk Donasi / Infaq)</option>
+                      </select>
+                      <p className="text-[10px] text-slate-500 leading-snug">
+                        Nilai pembulatan tercatat di tiap nota dan direkap di Keuangan SAK EMKM.
+                      </p>
                     </div>
                   </div>
-
-                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-                    <label className="block text-xs font-bold text-slate-800">
-                      Arah Pembulatan
-                    </label>
-                    <select
-                      value={taxSettings.rounding_direction || 'nearest'}
-                      onChange={(e) =>
-                        setTaxSettings({ ...taxSettings, rounding_direction: e.target.value as 'nearest' | 'ceil' })
-                      }
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold outline-none"
-                    >
-                      <option value="nearest">Terdekat (Bisa + atau -)</option>
-                      <option value="ceil">Selalu Bulat Ke Atas (Cocok untuk Donasi / Infaq)</option>
-                    </select>
-                    <p className="text-[10px] text-slate-500 leading-snug">
-                      Nilai pembulatan tercatat di tiap nota dan direkap di Keuangan SAK EMKM.
-                    </p>
-                  </div>
-                </div>
+                )}
 
                 <label className="flex items-center justify-between p-3 bg-slate-50 rounded-2xl border border-slate-200/80 cursor-pointer">
                   <div>
@@ -1177,7 +1623,7 @@ export const StoreSettingsScreen: React.FC = () => {
                   <button
                     type="submit"
                     disabled={isSaving}
-                    className="px-5 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                    className="min-h-[48px] px-5 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-extrabold cursor-pointer disabled:opacity-60"
                   >
                     {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan Pajak'}
                   </button>
@@ -1268,7 +1714,15 @@ export const StoreSettingsScreen: React.FC = () => {
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg p-6 border border-slate-100">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <h3 className="text-base font-black text-slate-900">
-                {editingEmp ? 'Edit Akun Karyawan' : 'Tambah Akun Karyawan'}
+                {isSimpleMode
+                  ? editingEmp
+                    ? editingEmp.role === 'owner'
+                      ? 'Edit Data Pemilik'
+                      : 'Edit Data Kasir'
+                    : 'Tambah Kasir'
+                  : editingEmp
+                  ? 'Edit Akun Karyawan'
+                  : 'Tambah Akun Karyawan'}
               </h3>
               <button type="button" onClick={() => setEmpModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
                 <X className="w-5 h-5" />
@@ -1316,28 +1770,36 @@ export const StoreSettingsScreen: React.FC = () => {
                     className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold outline-none focus:ring-2 focus:ring-[#0D9488]"
                   >
                     <option value="cashier">Kasir</option>
-                    <option value="supervisor">Supervisor</option>
-                    <option value="admin">Admin Toko</option>
-                    <option value="owner">Owner</option>
+                    {!isSimpleMode && <option value="supervisor">Supervisor</option>}
+                    {!isSimpleMode && <option value="admin">Admin Toko</option>}
+                    {isSimpleMode && editingEmp?.role === 'supervisor' && (
+                      <option value="supervisor">Kasir (Supervisor)</option>
+                    )}
+                    {isSimpleMode && editingEmp?.role === 'admin' && (
+                      <option value="admin">Pemilik / Admin</option>
+                    )}
+                    <option value="owner">{isSimpleMode ? 'Pemilik' : 'Owner'}</option>
                   </select>
                 </div>
               </div>
-              <div className={editingEmp ? 'grid grid-cols-2 gap-2.5' : ''}>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Cabang</label>
-                  <select
-                    value={empForm.branch_id}
-                    onChange={(e) => setEmpForm({ ...empForm, branch_id: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
-                  >
-                    <option value="">Semua Cabang</option>
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <div className={editingEmp && (!isSimpleMode || branches.length > 1) ? 'grid grid-cols-2 gap-2.5' : ''}>
+                {(!isSimpleMode || branches.length > 1) && (
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">Cabang</label>
+                    <select
+                      value={empForm.branch_id}
+                      onChange={(e) => setEmpForm({ ...empForm, branch_id: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    >
+                      <option value="">Semua Cabang</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 {editingEmp && (
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Status Akun</label>
@@ -1389,8 +1851,8 @@ export const StoreSettingsScreen: React.FC = () => {
                 <button type="button" onClick={() => setEmpModalOpen(false)} className="px-4 py-2 border border-slate-200 rounded-xl font-bold text-slate-600 cursor-pointer">
                   Batal
                 </button>
-                <button type="submit" disabled={isSaving} className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer">
-                  {isSaving ? 'Menyimpan...' : 'Simpan Karyawan'}
+                <button type="submit" disabled={isSaving} className="min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer">
+                  {isSaving ? 'Menyimpan...' : isSimpleMode ? 'Simpan Kasir' : 'Simpan Karyawan'}
                 </button>
               </div>
             </form>

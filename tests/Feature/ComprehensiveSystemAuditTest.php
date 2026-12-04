@@ -106,11 +106,23 @@ class ComprehensiveSystemAuditTest extends TestCase
 
         $balRes->assertStatus(200);
 
-        // 2. Lakukan stok opname (penyesuaian stok fisik)
-        $adjRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+        // 2. Lakukan stok opname (penyesuaian stok fisik) menggunakan akun owner/admin
+        $ownerLogin = $this->postJson('/api/v2/auth/login', [
+            'email' => 'owner@salampos.id',
+            'password' => 'password123',
+        ]);
+        $ownerLogin->assertStatus(200);
+        $ownerToken = $ownerLogin->json('data.token');
+
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
+        $adjRes = $this->withHeader('Authorization', "Bearer {$ownerToken}")
             ->postJson('/api/v2/inventory/adjust', [
                 'warehouse_id' => $this->warehouseId,
-                'product_variant_id' => 1,
+                'product_variant_id' => $variantId,
                 'adjusted_qty' => 5,
                 'adjustment_type' => 'increase',
                 'reason' => 'Audit stok opname berkala automated test',

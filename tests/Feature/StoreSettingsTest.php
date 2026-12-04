@@ -18,6 +18,12 @@ class StoreSettingsTest extends TestCase
         parent::setUp();
         $this->admin = User::where('email', 'admin@salampos.id')->firstOrFail();
 
+        // Pastikan admin tenant-wide pada fixture test ini tidak dibatasi single-branch dari seeder
+        DB::table('user_branch_access')
+            ->where('tenant_id', 1)
+            ->where('user_id', $this->admin->id)
+            ->delete();
+
         // Pastikan kuota cabang/kasir Tenant 1 memadai di dalam transaksi test ini
         foreach (['addon_extra_branches' => '10', 'addon_extra_cashiers' => '10'] as $key => $val) {
             DB::table('tenant_settings')->updateOrInsert(

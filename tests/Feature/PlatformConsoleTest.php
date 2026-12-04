@@ -221,7 +221,8 @@ class PlatformConsoleTest extends TestCase
         $this->assertTrue($tier24['is_active']);
         $this->assertTrue($tier36['is_active']);
 
-        $this->getJson('/api/v2/saas/entitlements')
+        $this->withHeader('X-Tenant-ID', '1')
+            ->getJson('/api/v2/saas/entitlements')
             ->assertStatus(200)
             ->assertJsonStructure([
                 'data' => ['lifecycle_state', 'grace_period_days', 'quotas', 'modules'],
@@ -591,7 +592,7 @@ class PlatformConsoleTest extends TestCase
     public function test_platform_finance_treasury_rbac_auto_invoice_sync_and_manual_tx(): void
     {
         // 1. Non-finance role receives 403 ERR_PLATFORM_FINANCE_ONLY
-        $tenantAdmin = User::where('email', 'admin@salampos.id')->firstOrFail();
+        $tenantAdmin = User::where('email', 'owner@salampos.id')->firstOrFail();
         \Laravel\Sanctum\Sanctum::actingAs($tenantAdmin);
 
         $this->getJson('/api/v2/platform/finance/overview')
@@ -800,7 +801,7 @@ class PlatformConsoleTest extends TestCase
 
     public function test_tenant_can_create_and_list_support_tickets_visible_in_platform(): void
     {
-        $tenantAdmin = User::where('email', 'admin@salampos.id')->firstOrFail();
+        $tenantAdmin = User::where('email', 'owner@salampos.id')->firstOrFail();
         \Laravel\Sanctum\Sanctum::actingAs($tenantAdmin);
 
         $createRes = $this->postJson('/api/v2/saas/support-tickets', [
@@ -895,7 +896,7 @@ class PlatformConsoleTest extends TestCase
 
     public function test_tenant_employee_creation_and_login_flow(): void
     {
-        $tenantAdmin = User::where('email', 'admin@salampos.id')->firstOrFail();
+        $tenantAdmin = User::where('email', 'owner@salampos.id')->firstOrFail();
         \Laravel\Sanctum\Sanctum::actingAs($tenantAdmin);
 
         // 1. Verify StoreSettings employee quota guard works when plan limit is reached

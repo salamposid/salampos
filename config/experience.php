@@ -57,6 +57,101 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Katalog Otorisasi Laporan Pusat Bisnis (Backend & Frontend Unified)
+    |--------------------------------------------------------------------------
+    | Backend TenantReportsController WAJIB menegakkan allowed_roles & required_entitlement
+    | untuk mencegah akses tidak sah meskipun pengguna memanggil API langsung.
+    */
+    'report_catalog' => [
+        'sales_summary' => [
+            'group' => 'sales',
+            'required_entitlement' => 'pos_sales',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'sales_by_payment' => [
+            'group' => 'sales',
+            'required_entitlement' => 'pos_sales',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'sales_by_cashier' => [
+            'group' => 'sales',
+            'required_entitlement' => 'pos_sales',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'sales_by_product' => [
+            'group' => 'sales',
+            'required_entitlement' => 'pos_sales',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'sales_by_customer' => [
+            'group' => 'sales',
+            'required_entitlement' => 'crm',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'sales_discounts_returns' => [
+            'group' => 'sales',
+            'required_entitlement' => 'pos_sales',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_valuation' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin'],
+        ],
+        'inventory_stock_card' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_turnover' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_critical' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_opname' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'procurement_orders' => [
+            'group' => 'procurement',
+            'required_entitlement' => 'procurement',
+            'allowed_roles' => ['super_admin', 'owner', 'admin'],
+        ],
+        'procurement_by_supplier' => [
+            'group' => 'procurement',
+            'required_entitlement' => 'procurement',
+            'allowed_roles' => ['super_admin', 'owner', 'admin'],
+        ],
+        'finance_pnl' => [
+            'group' => 'finance',
+            'required_entitlement' => 'finance_sak',
+            'allowed_roles' => ['super_admin', 'owner'],
+        ],
+        'finance_cashflow' => [
+            'group' => 'finance',
+            'required_entitlement' => 'finance_sak',
+            'allowed_roles' => ['super_admin', 'owner'],
+        ],
+        'finance_ar_ap' => [
+            'group' => 'finance',
+            'required_entitlement' => 'finance_sak',
+            'allowed_roles' => ['super_admin', 'owner'],
+        ],
+        'finance_tax' => [
+            'group' => 'finance',
+            'required_entitlement' => 'tax',
+            'allowed_roles' => ['super_admin', 'owner'],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Definisi 3 Profil Experience Mode
     |--------------------------------------------------------------------------
     */
@@ -87,15 +182,21 @@ return [
             'dashboard' => [
                 'layout' => 'simple',
                 'title' => 'Ringkasan Usaha Hari Ini',
-                'subtitle' => 'Pantau penjualan, jumlah transaksi, barang terlaris, dan perkiraan keuntungan toko Anda secara praktis.',
+                'subtitle' => 'Pantau penjualan, jumlah transaksi, barang terjual, perkiraan laba kotor, pengeluaran tercatat, produk terlaris, dan stok menipis secara praktis.',
                 'widgets' => [
                     'today_sales',
                     'transaction_count',
                     'products_sold',
                     'estimated_profit',
+                    'recorded_expenses',
                     'top_products',
                     'low_stock',
                 ],
+            ],
+            'reports' => [
+                'sales_summary',
+                'sales_by_product',
+                'inventory_critical',
             ],
             'mobile_preferred_tabs' => [
                 'default' => ['dashboard', 'catalog', 'reports'],
@@ -341,6 +442,25 @@ return [
                     'export_report',
                 ],
             ],
+            'reports' => [
+                'sales_summary',
+                'sales_by_payment',
+                'sales_by_cashier',
+                'sales_by_product',
+                'sales_by_customer',
+                'sales_discounts_returns',
+                'inventory_valuation',
+                'inventory_stock_card',
+                'inventory_turnover',
+                'inventory_critical',
+                'inventory_opname',
+                'procurement_orders',
+                'procurement_by_supplier',
+                'finance_pnl',
+                'finance_cashflow',
+                'finance_ar_ap',
+                'finance_tax',
+            ],
             'mobile_preferred_tabs' => [
                 'default' => ['dashboard', 'catalog', 'finance'],
                 'cashier' => ['sales_history', 'crm', 'preferences'],
@@ -585,6 +705,25 @@ return [
                     'export_report',
                     'daily_summary',
                 ],
+            ],
+            'reports' => [
+                'sales_summary',
+                'sales_by_payment',
+                'sales_by_cashier',
+                'sales_by_product',
+                'sales_by_customer',
+                'sales_discounts_returns',
+                'inventory_valuation',
+                'inventory_stock_card',
+                'inventory_turnover',
+                'inventory_critical',
+                'inventory_opname',
+                'procurement_orders',
+                'procurement_by_supplier',
+                'finance_pnl',
+                'finance_cashflow',
+                'finance_ar_ap',
+                'finance_tax',
             ],
             'mobile_preferred_tabs' => [
                 'default' => ['dashboard', 'catalog', 'finance'],

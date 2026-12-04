@@ -31,6 +31,8 @@ class SaaSServiceProvider extends ServiceProvider
                 ->group(function () {
                     Route::get('/configuration', [TenantExperienceController::class, 'show']);
                     Route::put('/settings', [TenantExperienceController::class, 'update']);
+                    Route::put('/preferences', [TenantExperienceController::class, 'updatePreferences']);
+                    Route::delete('/preferences', [TenantExperienceController::class, 'resetPreferences']);
                 });
         }
     }

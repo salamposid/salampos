@@ -31,13 +31,14 @@ class AnalyticsDashboardController extends Controller
         $tenantId = $this->resolveTenantId($request);
         $date = $request->query('date');
         $period = (string) $request->query('period', 'today');
-        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
+        $scope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
 
         $dashboard = $this->analyticsService->getExecutiveDashboard(
             tenantId: $tenantId,
-            branchId: $branchId,
+            branchId: $scope['branch_id'],
             targetDate: $date,
-            period: $period
+            period: $period,
+            allowedBranchIds: $scope['allowed_branch_ids']
         );
 
         return ApiResponse::success($dashboard, 'Data ringkasan eksekutif dashboard berhasil dimuat.');
@@ -49,13 +50,15 @@ class AnalyticsDashboardController extends Controller
     public function getDailySales(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
+        $scope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
         $query = AnalyticsDailySales::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->latest('date');
 
-        if ($branchId !== null) {
-            $query->where('branch_id', $branchId);
+        if ($scope['branch_id'] !== null) {
+            $query->where('branch_id', $scope['branch_id']);
+        } elseif ($scope['allowed_branch_ids'] !== null) {
+            $query->whereIn('branch_id', $scope['allowed_branch_ids']);
         }
 
         return ApiResponse::success($query->paginate(30), 'Data analitik penjualan harian.');
@@ -67,14 +70,16 @@ class AnalyticsDashboardController extends Controller
     public function getDailyProducts(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
+        $scope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
         $query = AnalyticsDailyProduct::withoutGlobalScopes()
             ->with(['variant.product'])
             ->where('tenant_id', $tenantId)
             ->latest('date');
 
-        if ($branchId !== null) {
-            $query->where('branch_id', $branchId);
+        if ($scope['branch_id'] !== null) {
+            $query->where('branch_id', $scope['branch_id']);
+        } elseif ($scope['allowed_branch_ids'] !== null) {
+            $query->whereIn('branch_id', $scope['allowed_branch_ids']);
         }
 
         return ApiResponse::success($query->paginate(30), 'Data analitik produk harian.');
@@ -197,20 +202,52 @@ class AnalyticsDashboardController extends Controller
         return $tenantId;
     }
 
+    /**
+     * Resolusi cakupan cabang untuk analitik & laporan:
+     * - User tanpa pembatasan (owner/super_admin/tanpa entri user_branch_access) boleh melihat semua cabang bila parameter kosong/'all'.
+     * - User branch-scoped WAJIB terbatasi pada cabang miliknya meskipun parameter branch_id kosong atau 'all'.
+     *
+     * @return array{branch_id: int|null, allowed_branch_ids: array<int, int>|null}
+     */
+    private function resolveBranchScope(Request $request, int $tenantId, mixed $rawBranch): array
+    {
+        $user = $request->user();
+
+        if ($rawBranch !== null && $rawBranch !== '' && $rawBranch !== 'all') {
+            $branchId = (int) $rawBranch;
+            if ($branchId > 0) {
+                if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+                    abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
+                }
+
+                return [
+                    'branch_id' => $branchId,
+                    'allowed_branch_ids' => [$branchId],
+                ];
+            }
+        }
+
+        $allowed = $user ? $user->accessibleBranchIds($tenantId) : null;
+        if ($allowed === null) {
+            return [
+                'branch_id' => null,
+                'allowed_branch_ids' => null,
+            ];
+        }
+
+        if (empty($allowed)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke cabang aktif pada tenant ini.');
+        }
+
+        return [
+            'branch_id' => count($allowed) === 1 ? $allowed[0] : null,
+            'allowed_branch_ids' => $allowed,
+        ];
+    }
+
     private function resolveOptionalBranchId(Request $request, int $tenantId, mixed $rawBranch): ?int
     {
-        if ($rawBranch === null || $rawBranch === '' || $rawBranch === 'all') {
-            return null;
-        }
-        $branchId = (int) $rawBranch;
-        if ($branchId <= 0) {
-            return null;
-        }
-        $user = $request->user();
-        if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
-            abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
-        }
-        return $branchId;
+        return $this->resolveBranchScope($request, $tenantId, $rawBranch)['branch_id'];
     }
 
     /**

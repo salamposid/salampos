@@ -15,9 +15,9 @@ class ProcurementAndGoodsReceiptTest extends TestCase
     {
         parent::setUp();
 
-        // Autentikasi kasir/admin
+        // Autentikasi owner/admin
         $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'kasir@salampos.id',
+            'email' => 'owner@salampos.id',
             'password' => 'password123',
         ]);
 
@@ -79,6 +79,14 @@ class ProcurementAndGoodsReceiptTest extends TestCase
             $supplierId = $supplier->id;
         }
 
+        $variantIds = DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->limit(2)
+            ->pluck('id')
+            ->all();
+        $this->assertCount(2, $variantIds);
+
         $poRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->postJson('/api/v2/procurement/orders', [
                 'supplier_id' => $supplierId,
@@ -86,12 +94,12 @@ class ProcurementAndGoodsReceiptTest extends TestCase
                 'notes' => 'Pengiriman barang pesanan rutin',
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantIds[0],
                         'ordered_qty' => 50,
                         'unit_price' => 12000.0,
                     ],
                     [
-                        'product_variant_id' => 2,
+                        'product_variant_id' => $variantIds[1],
                         'ordered_qty' => 20,
                         'unit_price' => 28000.0,
                     ],
@@ -125,12 +133,18 @@ class ProcurementAndGoodsReceiptTest extends TestCase
         $supplier = DB::table('suppliers')->where('tenant_id', $this->tenantId)->first();
         $supplierId = $supplier ? $supplier->id : 1;
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         $poRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->postJson('/api/v2/procurement/orders', [
                 'supplier_id' => $supplierId,
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'ordered_qty' => 25,
                         'unit_price' => 15000.0,
                     ],
@@ -145,7 +159,7 @@ class ProcurementAndGoodsReceiptTest extends TestCase
         $initialBalance = (float) (DB::table('inventory_balances')
             ->where('tenant_id', $this->tenantId)
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->value('on_hand_qty') ?? 0);
 
         // 2. Terima barang fisik (GRN) sebagian (misal 25 qty) dengan landed cost ongkir 25.000
@@ -176,7 +190,7 @@ class ProcurementAndGoodsReceiptTest extends TestCase
         $updatedBalance = (float) DB::table('inventory_balances')
             ->where('tenant_id', $this->tenantId)
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->value('on_hand_qty');
 
         $this->assertEquals($initialBalance + 25, $updatedBalance);

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../../services/api/apiClient';
+import { useExperience } from '../../hooks/useExperience';
 import {
   FileBarChart2,
   Download,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 
 type ReportGroupId = 'sales' | 'inventory' | 'procurement' | 'finance';
+type DatePresetId = 'today' | '7days' | 'month' | 'custom';
 
 interface ReportColumn {
   key: string;
@@ -37,12 +39,24 @@ interface ReportCenterPayload {
   subtitle: string;
   start_date: string;
   end_date: string;
+  timezone?: string;
+  total_rows?: number;
   kpis: ReportKpi[];
   columns: ReportColumn[];
   rows: Record<string, any>[];
   branches: Array<{ id: number; name: string }>;
   warehouses: Array<{ id: number; name: string; warehouse_code: string }>;
 }
+
+const SIMPLE_REPORTS: Array<{
+  group: ReportGroupId;
+  id: string;
+  label: string;
+}> = [
+  { group: 'sales', id: 'sales_summary', label: 'Rekap Penjualan' },
+  { group: 'sales', id: 'sales_by_product', label: 'Penjualan Produk' },
+  { group: 'inventory', id: 'inventory_critical', label: 'Stok Menipis' },
+];
 
 const REPORT_GROUPS: Array<{
   id: ReportGroupId;
@@ -114,17 +128,45 @@ const formatValue = (val: any, format?: string): string => {
   return String(val);
 };
 
-const getTodayIso = (): string => new Date().toISOString().slice(0, 10);
+const formatLocalIsoDate = (date: Date): string => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const getTodayIso = (): string => formatLocalIsoDate(new Date());
 const getMonthStartIso = (): string => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
 };
 
-export const ReportCenterScreen: React.FC = () => {
-  const [group, setGroup] = useState<ReportGroupId>('sales');
-  const [report, setReport] = useState<string>('sales_summary');
-  const [startDate, setStartDate] = useState<string>(getMonthStartIso());
-  const [endDate, setEndDate] = useState<string>(getTodayIso());
+export interface ReportCenterNavigationTarget {
+  group?: ReportGroupId;
+  report?: string;
+  period?: DatePresetId;
+  startDate?: string;
+  endDate?: string;
+  nonce: number;
+}
+
+interface ReportCenterScreenProps {
+  initialTarget?: ReportCenterNavigationTarget | null;
+}
+
+export const ReportCenterScreen: React.FC<ReportCenterScreenProps> = ({ initialTarget }) => {
+  const { mode: experienceMode, reports: allowedReports } = useExperience();
+  const isSimpleMode = experienceMode === 'simple';
+
+  const [group, setGroup] = useState<ReportGroupId>(() => initialTarget?.group ?? 'sales');
+  const [report, setReport] = useState<string>(() => initialTarget?.report ?? 'sales_summary');
+  const [datePreset, setDatePreset] = useState<DatePresetId>(
+    () => initialTarget?.period ?? (isSimpleMode ? 'today' : 'month')
+  );
+  const [startDate, setStartDate] = useState<string>(
+    () => initialTarget?.startDate ?? (isSimpleMode ? getTodayIso() : getMonthStartIso())
+  );
+  const [endDate, setEndDate] = useState<string>(() => initialTarget?.endDate ?? getTodayIso());
   const [branchId, setBranchId] = useState<string>('all');
   const [warehouseId, setWarehouseId] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
@@ -132,10 +174,62 @@ export const ReportCenterScreen: React.FC = () => {
   const [payload, setPayload] = useState<ReportCenterPayload | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const allowedReportSet = useMemo(() => {
+    if (!allowedReports || allowedReports.length === 0) return null;
+    return new Set(allowedReports);
+  }, [allowedReports]);
+
+  const simpleVisibleReports = useMemo(() => {
+    if (!allowedReportSet) return SIMPLE_REPORTS;
+    const filtered = SIMPLE_REPORTS.filter((r) => allowedReportSet.has(r.id));
+    return filtered.length > 0 ? filtered : SIMPLE_REPORTS;
+  }, [allowedReportSet]);
+
+  const visibleGroups = useMemo(() => {
+    if (!allowedReportSet) return REPORT_GROUPS;
+    const filtered = REPORT_GROUPS.map((g) => ({
+      ...g,
+      reports: g.reports.filter((r) => allowedReportSet.has(r.id)),
+    })).filter((g) => g.reports.length > 0);
+    return filtered.length > 0 ? filtered : REPORT_GROUPS;
+  }, [allowedReportSet]);
+
   const activeGroupObj = useMemo(
-    () => REPORT_GROUPS.find((g) => g.id === group) || REPORT_GROUPS[0],
-    [group]
+    () => visibleGroups.find((g) => g.id === group) || visibleGroups[0],
+    [visibleGroups, group]
   );
+
+  // Sinkronkan laporan aktif ketika mode berubah atau saat Simple mode aktif
+  useEffect(() => {
+    if (isSimpleMode) {
+      const currentSimple = simpleVisibleReports.find((r) => r.id === report);
+      if (!currentSimple && simpleVisibleReports.length > 0) {
+        setGroup(simpleVisibleReports[0].group);
+        setReport(simpleVisibleReports[0].id);
+      }
+    } else {
+      const hasCurrent = visibleGroups.some((g) => g.reports.some((r) => r.id === report));
+      if (!hasCurrent && visibleGroups.length > 0 && visibleGroups[0].reports.length > 0) {
+        setGroup(visibleGroups[0].id);
+        setReport(visibleGroups[0].reports[0].id);
+      }
+    }
+  }, [isSimpleMode, simpleVisibleReports, visibleGroups, report]);
+
+  useEffect(() => {
+    if (!initialTarget) return;
+    if (initialTarget.group) setGroup(initialTarget.group);
+    if (initialTarget.report) setReport(initialTarget.report);
+    if (initialTarget.period) {
+      setDatePreset(initialTarget.period);
+    }
+    if (initialTarget.startDate) {
+      setStartDate(initialTarget.startDate);
+    }
+    if (initialTarget.endDate) {
+      setEndDate(initialTarget.endDate);
+    }
+  }, [initialTarget]);
 
   const fetchReport = useCallback(async () => {
     setLoading(true);
@@ -155,7 +249,7 @@ export const ReportCenterScreen: React.FC = () => {
       const data: ReportCenterPayload = res?.data?.columns ? res.data : res?.data?.data;
       if (data) setPayload(data);
     } catch (err: any) {
-      setErrorMsg(err?.response?.data?.message || 'Gagal memuat laporan.');
+      setErrorMsg(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal memuat laporan.');
     } finally {
       setLoading(false);
     }
@@ -170,22 +264,24 @@ export const ReportCenterScreen: React.FC = () => {
 
   const handleSelectGroup = (nextGroup: ReportGroupId) => {
     setGroup(nextGroup);
-    const grp = REPORT_GROUPS.find((g) => g.id === nextGroup);
+    const grp = visibleGroups.find((g) => g.id === nextGroup);
     if (grp && grp.reports.length > 0) {
       setReport(grp.reports[0].id);
     }
   };
 
-  const applyDatePreset = (preset: 'today' | '7days' | 'month') => {
+  const applyDatePreset = (preset: DatePresetId) => {
+    setDatePreset(preset);
+    if (preset === 'custom') return;
     const now = new Date();
-    const today = now.toISOString().slice(0, 10);
+    const today = formatLocalIsoDate(now);
     if (preset === 'today') {
       setStartDate(today);
       setEndDate(today);
     } else if (preset === '7days') {
       const past = new Date(now);
       past.setDate(now.getDate() - 6);
-      setStartDate(past.toISOString().slice(0, 10));
+      setStartDate(formatLocalIsoDate(past));
       setEndDate(today);
     } else {
       setStartDate(getMonthStartIso());
@@ -369,9 +465,20 @@ export const ReportCenterScreen: React.FC = () => {
               <FileBarChart2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-xl font-black text-slate-900 tracking-tight">Pusat Laporan Bisnis</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl font-black text-slate-900 tracking-tight">
+                  {isSimpleMode ? 'Laporan Penjualan & Stok' : 'Pusat Laporan Bisnis'}
+                </h2>
+                {isSimpleMode && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-teal-50 text-[#0F766E] border border-teal-200">
+                    Mode Simple
+                  </span>
+                )}
+              </div>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Laporan lengkap Penjualan, Stok &amp; Gudang, Pembelian, serta Keuangan &amp; Pajak siap ekspor Excel &amp; PDF.
+                {isSimpleMode
+                  ? 'Rekap penjualan, produk terjual, dan stok menipis. Siap ekspor Excel & PDF.'
+                  : 'Laporan lengkap Penjualan, Stok & Gudang, Pembelian, serta Keuangan & Pajak siap ekspor Excel & PDF.'}
               </p>
             </div>
           </div>
@@ -407,128 +514,173 @@ export const ReportCenterScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Step 1 & 2: 4 Kelompok Laporan + Pilihan Jenis Laporan */}
+        {/* Pilihan Laporan & Filter */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3.5">
-          {/* 4 Group Tabs */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
-            {REPORT_GROUPS.map((g) => {
-              const Icon = g.icon;
-              const isActive = group === g.id;
-              return (
+          {isSimpleMode ? (
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              {simpleVisibleReports.map((r) => {
+                const isActive = report === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setGroup(r.group);
+                      setReport(r.id);
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#0D9488] text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              {/* 4 Group Tabs */}
+              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3">
+                {visibleGroups.map((g) => {
+                  const Icon = g.icon;
+                  const isActive = group === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => handleSelectGroup(g.id)}
+                      className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                        isActive
+                          ? 'bg-[#0D9488] text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                      <span>{g.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Report Pills inside active Group */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeGroupObj.reports.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setReport(r.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                      report === r.id
+                        ? 'bg-teal-50 text-teal-900 border-teal-300 font-bold'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {/* Filter Universal */}
+          <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
+              {(
+                isSimpleMode
+                  ? [
+                      { id: 'today', label: 'Hari Ini' },
+                      { id: '7days', label: '7 Hari' },
+                      { id: 'month', label: 'Bulan Ini' },
+                      { id: 'custom', label: 'Rentang Tanggal' },
+                    ]
+                  : [
+                      { id: 'today', label: 'Hari Ini' },
+                      { id: '7days', label: '7 Hari' },
+                      { id: 'month', label: 'Bulan Ini' },
+                    ]
+              ).map((p) => (
                 <button
-                  key={g.id}
+                  key={p.id}
                   type="button"
-                  onClick={() => handleSelectGroup(g.id)}
-                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                    isActive
-                      ? 'bg-[#0D9488] text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  onClick={() => applyDatePreset(p.id as DatePresetId)}
+                  className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                    datePreset === p.id
+                      ? 'bg-white text-[#0F766E] shadow-xs'
+                      : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{g.label}</span>
+                  {p.label}
                 </button>
-              );
-            })}
-          </div>
-
-          {/* Report Pills inside active Group */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {activeGroupObj.reports.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setReport(r.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
-                  report === r.id
-                    ? 'bg-teal-50 text-teal-900 border-teal-300 font-bold'
-                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
-
-          {/* 1-Baris Filter Universal */}
-          <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100">
-            <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => applyDatePreset('today')}
-                className="px-2.5 py-1 rounded-lg hover:bg-white text-slate-700"
-              >
-                Hari Ini
-              </button>
-              <button
-                type="button"
-                onClick={() => applyDatePreset('7days')}
-                className="px-2.5 py-1 rounded-lg hover:bg-white text-slate-700"
-              >
-                7 Hari
-              </button>
-              <button
-                type="button"
-                onClick={() => applyDatePreset('month')}
-                className="px-2.5 py-1 rounded-lg hover:bg-white text-slate-700"
-              >
-                Bulan Ini
-              </button>
+              ))}
             </div>
 
-            <div className="flex items-center gap-1.5 text-xs">
-              <Calendar className="w-3.5 h-3.5 text-slate-400" />
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                aria-label="Tanggal Mulai"
-                className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700"
-              />
-              <span className="text-slate-400">s.d.</span>
-              <input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                aria-label="Tanggal Akhir"
-                className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700"
-              />
-            </div>
+            {(!isSimpleMode || datePreset === 'custom') && (
+              <div className="flex items-center gap-1.5 text-xs">
+                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => {
+                    setDatePreset('custom');
+                    setStartDate(e.target.value);
+                  }}
+                  aria-label="Tanggal Mulai"
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700"
+                />
+                <span className="text-slate-400">s.d.</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => {
+                    setDatePreset('custom');
+                    setEndDate(e.target.value);
+                  }}
+                  aria-label="Tanggal Akhir"
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 font-semibold text-slate-700"
+                />
+              </div>
+            )}
 
             {group === 'inventory' ? (
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                <Warehouse className="w-3.5 h-3.5 text-teal-600" />
-                <select
-                  value={warehouseId}
-                  onChange={(e) => setWarehouseId(e.target.value)}
-                  aria-label="Filter Gudang"
-                  className="bg-transparent outline-none cursor-pointer"
-                >
-                  <option value="all">Semua Gudang</option>
-                  {(payload?.warehouses || []).map((w) => (
-                    <option key={w.id} value={String(w.id)}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              (!isSimpleMode || (payload?.warehouses?.length ?? 0) > 1) && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                  <Warehouse className="w-3.5 h-3.5 text-teal-600" />
+                  <select
+                    value={warehouseId}
+                    onChange={(e) => setWarehouseId(e.target.value)}
+                    aria-label="Filter Gudang"
+                    className="bg-transparent outline-none cursor-pointer"
+                  >
+                    <option value="all">Semua Gudang</option>
+                    {(payload?.warehouses || []).map((w) => (
+                      <option key={w.id} value={String(w.id)}>
+                        {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
             ) : (
-              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
-                <Building2 className="w-3.5 h-3.5 text-teal-600" />
-                <select
-                  value={branchId}
-                  onChange={(e) => setBranchId(e.target.value)}
-                  aria-label="Filter Cabang"
-                  className="bg-transparent outline-none cursor-pointer"
-                >
-                  <option value="all">Semua Cabang</option>
-                  {(payload?.branches || []).map((b) => (
-                    <option key={b.id} value={String(b.id)}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              (!isSimpleMode || (payload?.branches?.length ?? 0) > 1) && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700">
+                  <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                  <select
+                    value={branchId}
+                    onChange={(e) => setBranchId(e.target.value)}
+                    aria-label="Filter Cabang"
+                    className="bg-transparent outline-none cursor-pointer"
+                  >
+                    <option value="all">Semua Cabang</option>
+                    {(payload?.branches || []).map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
             )}
 
             <div className="relative flex-1 min-w-[180px] sm:max-w-xs">
@@ -537,7 +689,7 @@ export const ReportCenterScreen: React.FC = () => {
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari di laporan ini..."
+                placeholder={isSimpleMode ? 'Cari barang atau cabang...' : 'Cari di laporan ini...'}
                 className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
               />
             </div>
@@ -573,7 +725,9 @@ export const ReportCenterScreen: React.FC = () => {
                 <p className="text-xs text-slate-500">{payload.subtitle}</p>
               </div>
               <span className="text-xs text-slate-500 font-semibold tabular-nums">
-                {payload.rows.length.toLocaleString('id-ID')} baris
+                {payload.total_rows && payload.total_rows > payload.rows.length
+                  ? `Menampilkan ${payload.rows.length.toLocaleString('id-ID')} dari ${payload.total_rows.toLocaleString('id-ID')} baris`
+                  : `${payload.rows.length.toLocaleString('id-ID')} baris`}
               </span>
             </div>
 

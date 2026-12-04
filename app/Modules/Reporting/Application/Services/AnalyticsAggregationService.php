@@ -16,16 +16,125 @@ use Illuminate\Support\Facades\DB;
 class AnalyticsAggregationService
 {
     /**
+     * Resolusi zona waktu tenant yang valid (fallback ke config app.timezone).
+     */
+    private function resolveTenantTimezone(int $tenantId): string
+    {
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $rawTimezone = DB::table('tenants')->where('id', $tenantId)->value('timezone');
+
+        if (is_string($rawTimezone) && trim($rawTimezone) !== '') {
+            try {
+                new \DateTimeZone($rawTimezone);
+                return $rawTimezone;
+            } catch (\Throwable) {
+                return $appTz;
+            }
+        }
+
+        return $appTz;
+    }
+
+    /**
+     * Parse tanggal pada timezone tenant secara deterministik.
+     */
+    private function parseTenantDate(?string $targetDate, string $tenantTz): Carbon
+    {
+        if ($targetDate !== null && trim($targetDate) !== '') {
+            $clean = trim($targetDate);
+            if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $clean) === 1) {
+                $parsed = Carbon::createFromFormat('!Y-m-d', $clean, $tenantTz);
+                if ($parsed !== false) {
+                    return $parsed->startOfDay();
+                }
+            }
+
+            return Carbon::parse($clean, $tenantTz)->startOfDay();
+        }
+
+        return Carbon::now($tenantTz)->startOfDay();
+    }
+
+    /**
+     * Konversi rentang tanggal lokal tenant ke batas setengah-terbuka [start, exclusiveEnd)
+     * dalam timezone penyimpanan aplikasi.
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function toAppDateBounds(Carbon $startTenantDate, Carbon $endTenantDate, string $appTz): array
+    {
+        $startBound = $startTenantDate->copy()
+            ->startOfDay()
+            ->setTimezone($appTz)
+            ->format('Y-m-d H:i:s');
+
+        $exclusiveEndBound = $endTenantDate->copy()
+            ->addDay()
+            ->startOfDay()
+            ->setTimezone($appTz)
+            ->format('Y-m-d H:i:s');
+
+        return [$startBound, $exclusiveEndBound];
+    }
+
+    /**
+     * Terapkan filter batas setengah-terbuka pada sale_date (fallback ke created_at bila sale_date null).
+     */
+    private function applySaleDateBounds(object $query, string $startBound, string $exclusiveEndBound, string $columnPrefix = ''): void
+    {
+        $saleDateCol = $columnPrefix . 'sale_date';
+        $createdAtCol = $columnPrefix . 'created_at';
+
+        $query->where(function ($dateQuery) use ($saleDateCol, $createdAtCol, $startBound, $exclusiveEndBound) {
+            $dateQuery->where(function ($q) use ($saleDateCol, $startBound, $exclusiveEndBound) {
+                $q->whereNotNull($saleDateCol)
+                    ->where($saleDateCol, '>=', $startBound)
+                    ->where($saleDateCol, '<', $exclusiveEndBound);
+            })->orWhere(function ($q) use ($saleDateCol, $createdAtCol, $startBound, $exclusiveEndBound) {
+                $q->whereNull($saleDateCol)
+                    ->where($createdAtCol, '>=', $startBound)
+                    ->where($createdAtCol, '<', $exclusiveEndBound);
+            });
+        });
+    }
+
+    /**
+     * Normalisasi cakupan cabang efektif dari branch_id eksplisit atau daftar cabang yang diizinkan.
+     *
+     * @param array<int, int>|null $allowedBranchIds
+     * @return array<int, int>|null
+     */
+    private function normalizeEffectiveBranchIds(?int $branchId, ?array $allowedBranchIds): ?array
+    {
+        if ($branchId !== null && $branchId > 0) {
+            return [$branchId];
+        }
+
+        if ($allowedBranchIds !== null) {
+            return array_values(array_unique(array_filter(
+                array_map('intval', $allowedBranchIds),
+                static fn (int $id): bool => $id > 0
+            )));
+        }
+
+        return null;
+    }
+
+    /**
      * Hitung & Proyeksikan Agregat Penjualan Harian (CQRS Read Projection)
      */
     public function aggregateDailySales(int $tenantId, ?string $targetDate = null, ?int $branchId = null): array
     {
-        $date = $targetDate ? Carbon::parse($targetDate)->toDateString() : Carbon::today()->toDateString();
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $tenantTz = $this->resolveTenantTimezone($tenantId);
+        $dateObj = $this->parseTenantDate($targetDate, $tenantTz);
+        $date = $dateObj->toDateString();
+        [$startBound, $exclusiveEndBound] = $this->toAppDateBounds($dateObj, $dateObj, $appTz);
 
         $query = Sale::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->whereDate('sale_date', $date)
             ->where('status', 'completed');
+        $this->applySaleDateBounds($query, $startBound, $exclusiveEndBound);
 
         if ($branchId) {
             $query->where('branch_id', $branchId);
@@ -50,8 +159,8 @@ class AnalyticsAggregationService
             $bQuery = Sale::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('branch_id', $bId)
-                ->whereDate('sale_date', $date)
                 ->where('status', 'completed');
+            $this->applySaleDateBounds($bQuery, $startBound, $exclusiveEndBound);
 
             $totalOrders = (int) (clone $bQuery)->count();
             $grossSales = (float) (clone $bQuery)->sum('subtotal');
@@ -100,13 +209,17 @@ class AnalyticsAggregationService
      */
     public function aggregateDailyProducts(int $tenantId, ?string $targetDate = null, ?int $branchId = null): array
     {
-        $date = $targetDate ? Carbon::parse($targetDate)->toDateString() : Carbon::today()->toDateString();
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $tenantTz = $this->resolveTenantTimezone($tenantId);
+        $dateObj = $this->parseTenantDate($targetDate, $tenantTz);
+        $date = $dateObj->toDateString();
+        [$startBound, $exclusiveEndBound] = $this->toAppDateBounds($dateObj, $dateObj, $appTz);
 
         $query = SaleItem::withoutGlobalScopes()
             ->join('sales', 'sale_items.sale_id', '=', 'sales.id')
             ->where('sale_items.tenant_id', $tenantId)
-            ->whereDate('sales.sale_date', $date)
             ->where('sales.status', 'completed');
+        $this->applySaleDateBounds($query, $startBound, $exclusiveEndBound, 'sales.');
 
         if ($branchId) {
             $query->where('sales.branch_id', $branchId);
@@ -160,38 +273,60 @@ class AnalyticsAggregationService
 
     /**
      * Dapatkan Ringkasan Dashboard Eksekutif Lengkap (Executive Dashboard KPIs)
+     *
+     * @param array<int, int>|null $allowedBranchIds Pembatasan cabang wajib untuk user branch-scoped
      */
-    public function getExecutiveDashboard(int $tenantId, ?int $branchId = null, ?string $targetDate = null, string $period = 'today'): array
-    {
-        $anchorDate = $targetDate ? Carbon::parse($targetDate) : Carbon::today();
+    public function getExecutiveDashboard(
+        int $tenantId,
+        ?int $branchId = null,
+        ?string $targetDate = null,
+        string $period = 'today',
+        ?array $allowedBranchIds = null
+    ): array {
+        $appTz = (string) config('app.timezone', 'Asia/Jakarta');
+        $tenantTz = $this->resolveTenantTimezone($tenantId);
+        $todayTenant = Carbon::now($tenantTz)->startOfDay();
+        $anchorDate = $this->parseTenantDate($targetDate, $tenantTz);
+
         [$startDateObj, $endDateObj] = match ($period) {
-            'yesterday' => [Carbon::yesterday(), Carbon::yesterday()],
+            'yesterday' => [$todayTenant->copy()->subDay(), $todayTenant->copy()->subDay()],
             '7days' => [$anchorDate->copy()->subDays(6), $anchorDate->copy()],
             'month' => [$anchorDate->copy()->startOfMonth(), $anchorDate->copy()->endOfMonth()],
             'custom' => [$anchorDate->copy(), $anchorDate->copy()],
-            default => [Carbon::today(), Carbon::today()],
+            default => [$todayTenant->copy(), $todayTenant->copy()],
         };
 
         $startDate = $startDateObj->toDateString();
         $endDate = $endDateObj->toDateString();
         $date = $endDate;
+        [$startBound, $exclusiveEndBound] = $this->toAppDateBounds($startDateObj, $endDateObj, $appTz);
 
-        // 1. Jalankan Agregasi Real-Time untuk tanggal target (bila single day)
-        if ($startDate === $endDate) {
-            $this->aggregateDailySales($tenantId, $date, $branchId);
-            $this->aggregateDailyProducts($tenantId, $date, $branchId);
+        $effectiveBranchIds = $this->normalizeEffectiveBranchIds($branchId, $allowedBranchIds);
+
+        // 1. Jalankan Agregasi Real-Time sesuai cakupan cabang
+        $refreshDate = $startDate === $endDate ? $date : $todayTenant->toDateString();
+        if ($effectiveBranchIds === null) {
+            $this->aggregateDailySales($tenantId, $refreshDate, null);
+            if ($startDate === $endDate) {
+                $this->aggregateDailyProducts($tenantId, $refreshDate, null);
+            }
         } else {
-            $this->aggregateDailySales($tenantId, Carbon::today()->toDateString(), $branchId);
+            foreach ($effectiveBranchIds as $bId) {
+                $this->aggregateDailySales($tenantId, $refreshDate, $bId);
+                if ($startDate === $endDate) {
+                    $this->aggregateDailyProducts($tenantId, $refreshDate, $bId);
+                }
+            }
         }
 
         // 2. Ambil KPI Penjualan langsung dari transaksi completed pada rentang tanggal
         $salesRangeQuery = Sale::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->whereBetween(DB::raw('DATE(sale_date)'), [$startDate, $endDate])
             ->where('status', 'completed');
+        $this->applySaleDateBounds($salesRangeQuery, $startBound, $exclusiveEndBound);
 
-        if ($branchId) {
-            $salesRangeQuery->where('branch_id', $branchId);
+        if ($effectiveBranchIds !== null) {
+            $salesRangeQuery->whereIn('branch_id', $effectiveBranchIds);
         }
 
         $totalOrders = (int) (clone $salesRangeQuery)->count();
@@ -201,15 +336,35 @@ class AnalyticsAggregationService
 
         $saleIds = (clone $salesRangeQuery)->pluck('id')->toArray();
         $cogs = 0.0;
+        $totalUnitsSold = 0.0;
         if (!empty($saleIds)) {
-            $cogs = (float) SaleItem::withoutGlobalScopes()
+            $itemTotals = SaleItem::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->whereIn('sale_id', $saleIds)
-                ->select(DB::raw('SUM(quantity * unit_cost) as total_cogs'))
-                ->value('total_cogs');
+                ->selectRaw('COALESCE(SUM(quantity), 0) as total_units_sold, COALESCE(SUM(quantity * unit_cost), 0) as total_cogs')
+                ->first();
+            $totalUnitsSold = (float) ($itemTotals->total_units_sold ?? 0.0);
+            $cogs = (float) ($itemTotals->total_cogs ?? 0.0);
         }
         $grossProfit = $netSales - $cogs;
         $aov = $totalOrders > 0 ? round($netSales / $totalOrders, 2) : 0.0;
+
+        // 2b. Pengeluaran Operasional Tercatat (expenses status paid/approved, tidak termasuk draft/cancelled)
+        $expensesQuery = DB::table('expenses')
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->whereIn('status', ['paid', 'approved'])
+            ->whereBetween('expense_date', [$startDate, $endDate]);
+
+        if ($effectiveBranchIds !== null) {
+            $expensesQuery->whereIn('branch_id', $effectiveBranchIds);
+        }
+
+        $expenseRow = $expensesQuery
+            ->selectRaw('COUNT(*) as expense_count, COALESCE(SUM(total_amount), 0) as total_expenses')
+            ->first();
+        $recordedExpenses = (float) ($expenseRow->total_expenses ?? 0.0);
+        $recordedExpensesCount = (int) ($expenseRow->expense_count ?? 0);
 
         // 3. Produk Terlaris (Top 5 Best Sellers dalam rentang tanggal)
         $topProductsQuery = SaleItem::withoutGlobalScopes()
@@ -217,11 +372,11 @@ class AnalyticsAggregationService
             ->join('product_variants', 'sale_items.product_variant_id', '=', 'product_variants.id')
             ->join('products', 'product_variants.product_id', '=', 'products.id')
             ->where('sale_items.tenant_id', $tenantId)
-            ->whereBetween(DB::raw('DATE(sales.sale_date)'), [$startDate, $endDate])
             ->where('sales.status', 'completed');
+        $this->applySaleDateBounds($topProductsQuery, $startBound, $exclusiveEndBound, 'sales.');
 
-        if ($branchId) {
-            $topProductsQuery->where('sales.branch_id', $branchId);
+        if ($effectiveBranchIds !== null) {
+            $topProductsQuery->whereIn('sales.branch_id', $effectiveBranchIds);
         }
 
         $topProductRows = $topProductsQuery
@@ -252,17 +407,23 @@ class AnalyticsAggregationService
             ];
         }
 
-        // 3b. Tren Penjualan 7 Hari Terakhir per Cabang
+        // 3b. Tren Penjualan 7 Hari Terakhir per Cabang (konsisten dengan branch filter & tenant timezone)
         $trendEnd = $endDateObj->copy();
         $trendStart = $trendEnd->copy()->subDays(6);
+        [$trendStartBound, $trendExclusiveEndBound] = $this->toAppDateBounds($trendStart, $trendEnd, $appTz);
 
         $branchPalette = ['#0D9488', '#6366F1', '#F59E0B', '#EC4899', '#0EA5E9', '#8B5CF6', '#10B981'];
-        $branchesList = DB::table('branches')
+        $branchesQuery = DB::table('branches')
             ->where('tenant_id', $tenantId)
             ->where('status', 'active')
             ->orderByDesc('is_main_branch')
-            ->orderBy('id')
-            ->get(['id', 'name']);
+            ->orderBy('id');
+
+        if ($effectiveBranchIds !== null) {
+            $branchesQuery->whereIn('id', $effectiveBranchIds);
+        }
+
+        $branchesList = $branchesQuery->get(['id', 'name']);
 
         $trendBranches = [];
         foreach ($branchesList as $idx => $b) {
@@ -273,20 +434,34 @@ class AnalyticsAggregationService
             ];
         }
 
-        $dailyBranchRows = DB::table('sales')
+        $trendSalesQuery = DB::table('sales')
             ->where('tenant_id', $tenantId)
-            ->where('status', 'completed')
-            ->whereBetween(DB::raw('DATE(sale_date)'), [$trendStart->toDateString(), $trendEnd->toDateString()])
-            ->selectRaw('DATE(sale_date) as sale_day, branch_id, COUNT(*) as orders, SUM(GREATEST(0, subtotal - discount_amount)) as net_sales')
-            ->groupBy(DB::raw('DATE(sale_date)'), 'branch_id')
-            ->get();
+            ->where('status', 'completed');
+        $this->applySaleDateBounds($trendSalesQuery, $trendStartBound, $trendExclusiveEndBound);
+
+        if ($effectiveBranchIds !== null) {
+            $trendSalesQuery->whereIn('branch_id', $effectiveBranchIds);
+        }
+
+        $trendRawRows = $trendSalesQuery->get(['branch_id', 'sale_date', 'created_at', 'subtotal', 'discount_amount']);
 
         $salesMatrix = [];
-        foreach ($dailyBranchRows as $row) {
-            $salesMatrix[$row->sale_day][(int) $row->branch_id] = [
-                'net_sales' => round((float) $row->net_sales, 2),
-                'orders' => (int) $row->orders,
-            ];
+        foreach ($trendRawRows as $row) {
+            $rawDate = $row->sale_date ?: $row->created_at;
+            if (!$rawDate) {
+                continue;
+            }
+            $localDay = Carbon::parse((string) $rawDate, $appTz)
+                ->setTimezone($tenantTz)
+                ->toDateString();
+            $bId = (int) $row->branch_id;
+            $rowNet = max(0.0, (float) $row->subtotal - (float) $row->discount_amount);
+
+            if (!isset($salesMatrix[$localDay][$bId])) {
+                $salesMatrix[$localDay][$bId] = ['net_sales' => 0.0, 'orders' => 0];
+            }
+            $salesMatrix[$localDay][$bId]['net_sales'] += $rowNet;
+            $salesMatrix[$localDay][$bId]['orders'] += 1;
         }
 
         $dayShortNames = [
@@ -308,13 +483,14 @@ class AnalyticsAggregationService
             $byBranch = [];
             foreach ($trendBranches as $tb) {
                 $cell = $salesMatrix[$dStr][$tb['id']] ?? ['net_sales' => 0.0, 'orders' => 0];
-                $dayTotal += $cell['net_sales'];
+                $cellNet = round((float) $cell['net_sales'], 2);
+                $dayTotal += $cellNet;
                 $dayOrders += $cell['orders'];
                 $byBranch[] = [
                     'branch_id' => $tb['id'],
                     'branch_name' => $tb['name'],
                     'color' => $tb['color'],
-                    'net_sales' => $cell['net_sales'],
+                    'net_sales' => $cellNet,
                     'orders' => $cell['orders'],
                 ];
             }
@@ -338,47 +514,92 @@ class AnalyticsAggregationService
             }
         }
 
-        // 4. Peringatan Stok Kritis (Low Stock Warning dari Modul 4)
-        $lowStockQuery = InventoryBalance::withoutGlobalScopes()
+        // 4. Peringatan Stok Kritis per Cabang (memperhitungkan reorder_point_qty dan min_stock_qty)
+        $lowStockBaseQuery = InventoryBalance::withoutGlobalScopes()
+            ->join('warehouses as w', 'w.id', '=', 'inventory_balances.warehouse_id')
+            ->where('inventory_balances.tenant_id', $tenantId)
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active')
+            ->where(function ($q) {
+                $q->where(function ($q1) {
+                    $q1->where('inventory_balances.reorder_point_qty', '>', 0)
+                        ->whereColumn('inventory_balances.available_qty', '<=', 'inventory_balances.reorder_point_qty');
+                })->orWhere(function ($q2) {
+                    $q2->where('inventory_balances.min_stock_qty', '>', 0)
+                        ->whereColumn('inventory_balances.available_qty', '<=', 'inventory_balances.min_stock_qty');
+                })->orWhere(function ($q3) {
+                    $q3->where('inventory_balances.reorder_point_qty', '<=', 0)
+                        ->where('inventory_balances.min_stock_qty', '<=', 0)
+                        ->where('inventory_balances.available_qty', '<=', 0);
+                });
+            });
+
+        if ($effectiveBranchIds !== null) {
+            $lowStockBaseQuery->whereIn('w.branch_id', $effectiveBranchIds);
+        }
+
+        $lowStockCount = (int) (clone $lowStockBaseQuery)->count();
+
+        $lowStockRows = $lowStockBaseQuery
             ->with('variant.product')
-            ->where('tenant_id', $tenantId)
-            ->whereRaw('available_qty <= reorder_point_qty')
-            ->limit(5);
+            ->select(
+                'inventory_balances.*',
+                'w.branch_id as warehouse_branch_id',
+                'w.name as warehouse_name'
+            )
+            ->orderBy('inventory_balances.available_qty')
+            ->orderBy('inventory_balances.id')
+            ->limit(5)
+            ->get();
 
         $lowStockAlerts = [];
-        foreach ($lowStockQuery->get() as $inv) {
+        foreach ($lowStockRows as $inv) {
             $lowStockAlerts[] = [
-                'warehouse_id' => $inv->warehouse_id,
+                'warehouse_id' => (int) $inv->warehouse_id,
+                'branch_id' => $inv->warehouse_branch_id !== null ? (int) $inv->warehouse_branch_id : null,
+                'warehouse_name' => (string) ($inv->warehouse_name ?? 'Gudang'),
                 'product_name' => $inv->variant && $inv->variant->product ? $inv->variant->product->product_name : 'Produk',
                 'available_qty' => (float) $inv->available_qty,
-                'reorder_point' => (float) $inv->reorder_point_qty,
+                'min_stock_qty' => (float) $inv->min_stock_qty,
+                'reorder_point' => max((float) $inv->reorder_point_qty, (float) $inv->min_stock_qty),
             ];
         }
 
-        // 5. Ringkasan Piutang (AR) & Utang (AP)
-        $unpaidReceivables = (float) Receivable::withoutGlobalScopes()
+        // 5. Ringkasan Piutang (AR) & Utang (AP) sesuai cakupan cabang
+        $receivablesQuery = Receivable::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['unpaid', 'partially_paid'])
-            ->sum('remaining_amount');
+            ->whereIn('status', ['unpaid', 'partially_paid']);
+        if ($effectiveBranchIds !== null) {
+            $receivablesQuery->whereIn('branch_id', $effectiveBranchIds);
+        }
+        $unpaidReceivables = (float) $receivablesQuery->sum('remaining_amount');
 
-        $unpaidPayables = (float) Payable::withoutGlobalScopes()
+        $payablesQuery = Payable::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->whereIn('status', ['unpaid', 'partially_paid'])
-            ->sum('remaining_amount');
+            ->whereIn('status', ['unpaid', 'partially_paid']);
+        if ($effectiveBranchIds !== null) {
+            $payablesQuery->whereIn('branch_id', $effectiveBranchIds);
+        }
+        $unpaidPayables = (float) $payablesQuery->sum('remaining_amount');
 
         return [
             'date' => $date,
             'start_date' => $startDate,
             'end_date' => $endDate,
             'period' => $period,
+            'timezone' => $tenantTz,
             'branch_id' => $branchId,
+            'low_stock_count' => $lowStockCount,
             'kpis' => [
                 'total_orders' => $totalOrders,
+                'total_units_sold' => round($totalUnitsSold, 4),
                 'gross_sales' => round($grossSales, 2),
                 'discounts' => round($discounts, 2),
                 'net_sales' => round($netSales, 2),
                 'cogs' => round($cogs, 2),
                 'gross_profit' => round($grossProfit, 2),
+                'recorded_expenses' => round($recordedExpenses, 2),
+                'recorded_expenses_count' => $recordedExpensesCount,
                 'average_order_value' => $aov,
                 'margin_percent' => $netSales > 0 ? round(($grossProfit / $netSales) * 100, 2) : 0.0,
             ],

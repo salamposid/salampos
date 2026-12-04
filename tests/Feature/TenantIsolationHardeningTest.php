@@ -325,8 +325,7 @@ class TenantIsolationHardeningTest extends TestCase
 
         $this->actingAs($this->tenantOneAdmin, 'sanctum')
             ->getJson('/api/v2/reporting/daily-summary/preview?branch_id=' . $foreignBranchId)
-            ->assertStatus(200)
-            ->assertJsonPath('data.branch_name', 'Semua Cabang');
+            ->assertStatus(403);
     }
 
     public function test_user_without_tenant_membership_does_not_fallback_to_tenant_one(): void

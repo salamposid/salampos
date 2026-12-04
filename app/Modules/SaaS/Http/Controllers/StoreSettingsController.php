@@ -109,7 +109,7 @@ class StoreSettingsController
         }
 
         $decoded = json_decode((string) $row->setting_value, true);
-        return is_array($decoded) ? array_merge($default, $decoded) : $default;
+        return is_array($decoded) ? ($decoded + $default) : $default;
     }
 
     protected function putJsonSetting(int $tenantId, string $key, array $value): void
@@ -138,9 +138,28 @@ class StoreSettingsController
             ->where('membership_status', 'active');
     }
 
+    protected function isTenantOwnerUser(int $tenantId, ?User $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        $role = strtolower((string) ($user->role ?? ''));
+        if ($role === 'super_admin' || $role === 'owner') {
+            return true;
+        }
+
+        return DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('owner_user_id', $user->id)
+            ->exists();
+    }
+
     public function index(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+        $allowedBranchIds = $user ? $user->accessibleBranchIds($tenantId) : null;
 
         $tenant = DB::table('tenants')->where('id', $tenantId)->first();
         if (!$tenant) {
@@ -158,10 +177,20 @@ class StoreSettingsController
 
         $branchMeta = $this->getJsonSetting($tenantId, 'branch_managers_meta', []);
 
-        $branches = DB::table('branches')
+        $branchesQuery = DB::table('branches')
             ->where('tenant_id', $tenantId)
             ->orderByDesc('is_main_branch')
-            ->orderBy('id')
+            ->orderBy('id');
+
+        if ($allowedBranchIds !== null) {
+            if (empty($allowedBranchIds)) {
+                $branchesQuery->whereRaw('1 = 0');
+            } else {
+                $branchesQuery->whereIn('id', $allowedBranchIds);
+            }
+        }
+
+        $branches = $branchesQuery
             ->get()
             ->map(function ($b) use ($branchMeta) {
                 $meta = $branchMeta[(string) $b->id] ?? [];
@@ -183,13 +212,18 @@ class StoreSettingsController
         $employees = [];
         if ($this->isAdminRole($request)) {
             $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+            $joinedAtMap = DB::table('tenant_users')
+                ->where('tenant_id', $tenantId)
+                ->pluck('joined_at', 'user_id');
+
             $employees = User::query()
-                ->select(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at'])
+                ->select(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at', 'created_at'])
                 ->where('role', '!=', 'super_admin')
                 ->whereIn('id', $this->tenantMemberIds($tenantId))
                 ->orderBy('id')
                 ->get()
-                ->map(function ($u) use ($employeeBranchMap) {
+                ->map(function ($u) use ($employeeBranchMap, $joinedAtMap) {
+                    $joinedAt = $joinedAtMap[$u->id] ?? null;
                     return [
                         'id' => $u->id,
                         'name' => $u->name,
@@ -199,7 +233,11 @@ class StoreSettingsController
                         'status' => $u->status ?? 'active',
                         'branch_id' => $employeeBranchMap[(string) $u->id] ?? null,
                         'last_login_at' => $u->last_login_at,
+                        'joined_at' => $joinedAt ?: ($u->created_at ? $u->created_at->toIso8601String() : null),
                     ];
+                })
+                ->when($allowedBranchIds !== null, function ($col) use ($allowedBranchIds) {
+                    return $col->filter(static fn (array $emp): bool => !empty($emp['branch_id']) && in_array((int) $emp['branch_id'], $allowedBranchIds, true))->values();
                 });
         }
 
@@ -229,7 +267,24 @@ class StoreSettingsController
             'enable_fnb_mode' => false,
             'enable_multi_unit' => false,
             'recipient_mode' => 'optional',
+            'allow_negative_stock' => false,
         ]);
+
+        $paymentMethods = DB::table('payment_methods')
+            ->where('tenant_id', $tenantId)
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['id', 'code', 'name', 'type', 'is_cash', 'is_active', 'sort_order'])
+            ->map(static fn ($pm): array => [
+                'id' => (int) $pm->id,
+                'code' => (string) $pm->code,
+                'name' => (string) $pm->name,
+                'type' => (string) $pm->type,
+                'is_cash' => (bool) $pm->is_cash,
+                'is_active' => (bool) $pm->is_active,
+                'sort_order' => (int) $pm->sort_order,
+            ])
+            ->values();
 
         return ApiResponse::success([
             'profile' => [
@@ -255,6 +310,7 @@ class StoreSettingsController
             'shift_settings' => $shiftSettings,
             'tax_settings' => $taxSettings,
             'pos_settings' => $posSettings,
+            'payment_methods' => $paymentMethods,
         ], 'Pengaturan toko berhasil diambil.');
     }
 
@@ -278,14 +334,18 @@ class StoreSettingsController
         ]);
 
         $oldTenant = DB::table('tenants')->where('id', $tenantId)->first();
+        $oldMeta = $this->getJsonSetting($tenantId, 'store_operational_settings', [
+            'slogan' => '',
+            'receipt_footer' => '',
+        ]);
 
         $updateData = [
             'name' => trim($validated['name']),
-            'legal_name' => $validated['legal_name'] ?? null,
-            'tax_number' => $validated['tax_number'] ?? null,
+            'legal_name' => array_key_exists('legal_name', $validated) ? $validated['legal_name'] : $oldTenant?->legal_name,
+            'tax_number' => array_key_exists('tax_number', $validated) ? $validated['tax_number'] : $oldTenant?->tax_number,
             'email' => trim($validated['email']),
             'phone' => trim($validated['phone']),
-            'address' => $validated['address'] ?? null,
+            'address' => array_key_exists('address', $validated) ? $validated['address'] : $oldTenant?->address,
             'updated_at' => now(),
         ];
 
@@ -297,8 +357,8 @@ class StoreSettingsController
         DB::table('tenants')->where('id', $tenantId)->update($updateData);
 
         $this->putJsonSetting($tenantId, 'store_operational_settings', [
-            'slogan' => $validated['slogan'] ?? '',
-            'receipt_footer' => $validated['receipt_footer'] ?? '',
+            'slogan' => array_key_exists('slogan', $validated) ? ($validated['slogan'] ?? '') : ($oldMeta['slogan'] ?? ''),
+            'receipt_footer' => array_key_exists('receipt_footer', $validated) ? ($validated['receipt_footer'] ?? '') : ($oldMeta['receipt_footer'] ?? ''),
         ]);
 
         TenantAuditLogger::logInternal(
@@ -497,6 +557,16 @@ class StoreSettingsController
         }
 
         $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+        if ($user && $user->accessibleBranchIds($tenantId) !== null) {
+            return ApiResponse::error(
+                title: 'Akses Cabang Terbatas',
+                message: 'Admin khusus cabang tidak dapat menambah cabang baru.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_BRANCH_SCOPED_FORBIDDEN'
+            );
+        }
+
         if ($quotaErr = $entitlementService->checkQuota($tenantId, 'branches')) {
             return ApiResponse::error(
                 title: $quotaErr['title'],
@@ -591,6 +661,16 @@ class StoreSettingsController
             return ApiResponse::error(title: 'Cabang Tidak Ditemukan', message: 'Data cabang tidak ditemukan.', statusCode: Response::HTTP_NOT_FOUND);
         }
 
+        $user = $request->user();
+        if ($user && !$user->canAccessBranch($id, $tenantId)) {
+            return ApiResponse::error(
+                title: 'Akses Cabang Ditolak',
+                message: 'Akun Anda tidak memiliki akses untuk mengubah cabang ini.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_BRANCH_FORBIDDEN'
+            );
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'branch_type' => ['nullable', 'in:store,outlet,office,kiosk'],
@@ -671,6 +751,29 @@ class StoreSettingsController
             'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
             'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
         ]);
+
+        $authUser = $request->user();
+        if (strtolower((string) $validated['role']) === 'owner' && !$this->isTenantOwnerUser($tenantId, $authUser)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Pemilik toko yang dapat menambahkan akun dengan peran Pemilik.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_OWNER_PROTECTED'
+            );
+        }
+
+        $allowedBranchIds = $authUser ? $authUser->accessibleBranchIds($tenantId) : null;
+        if ($allowedBranchIds !== null) {
+            $targetBranchId = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : 0;
+            if ($targetBranchId <= 0 || !in_array($targetBranchId, $allowedBranchIds, true)) {
+                return ApiResponse::error(
+                    title: 'Akses Cabang Ditolak',
+                    message: 'Admin cabang hanya dapat menambahkan karyawan pada cabang yang menjadi hak aksesnya.',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'ERR_BRANCH_FORBIDDEN'
+                );
+            }
+        }
 
         $user = DB::transaction(function () use ($validated, $tenantId) {
             $user = User::create([
@@ -757,6 +860,49 @@ class StoreSettingsController
             'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
             'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
         ]);
+
+        $authUser = $request->user();
+        if ($authUser && (int) $authUser->id === (int) $user->id) {
+            if ($validated['status'] === 'inactive' || strtolower((string) $validated['role']) !== strtolower((string) $user->role)) {
+                return ApiResponse::error(
+                    title: 'Aksi Ditolak',
+                    message: 'Anda tidak dapat menonaktifkan atau menurunkan peran akun Anda sendiri.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_SELF_LOCKOUT_FORBIDDEN'
+                );
+            }
+        }
+
+        if (!$this->isTenantOwnerUser($tenantId, $authUser)) {
+            if (strtolower((string) $validated['role']) === 'owner' || $this->isTenantOwnerUser($tenantId, $user)) {
+                return ApiResponse::error(
+                    title: 'Akses Ditolak',
+                    message: 'Hanya Pemilik toko yang dapat mengelola akun atau peran Pemilik.',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'ERR_OWNER_PROTECTED'
+                );
+            }
+        }
+
+        $allowedBranchIds = $authUser ? $authUser->accessibleBranchIds($tenantId) : null;
+        if ($allowedBranchIds !== null) {
+            $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+            $currentEmpBranch = isset($employeeBranchMap[(string) $user->id]) ? (int) $employeeBranchMap[(string) $user->id] : 0;
+            $nextEmpBranch = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : 0;
+            if (
+                $currentEmpBranch <= 0
+                || !in_array($currentEmpBranch, $allowedBranchIds, true)
+                || $nextEmpBranch <= 0
+                || !in_array($nextEmpBranch, $allowedBranchIds, true)
+            ) {
+                return ApiResponse::error(
+                    title: 'Akses Cabang Ditolak',
+                    message: 'Admin cabang tidak dapat mengubah karyawan dari cabang lain.',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'ERR_BRANCH_FORBIDDEN'
+                );
+            }
+        }
 
         $oldStaffValues = [
             'name' => $user->name,
@@ -850,6 +996,30 @@ class StoreSettingsController
                 statusCode: Response::HTTP_NOT_FOUND,
                 errorCode: 'ERR_EMPLOYEE_NOT_FOUND'
             );
+        }
+
+        $authUser = $request->user();
+        if (!$this->isTenantOwnerUser($tenantId, $authUser) && $this->isTenantOwnerUser($tenantId, $user)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Pemilik toko yang dapat mereset kata sandi akun Pemilik.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_OWNER_PROTECTED'
+            );
+        }
+
+        $allowedBranchIds = $authUser ? $authUser->accessibleBranchIds($tenantId) : null;
+        if ($allowedBranchIds !== null) {
+            $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+            $targetEmpBranch = isset($employeeBranchMap[(string) $user->id]) ? (int) $employeeBranchMap[(string) $user->id] : 0;
+            if ($targetEmpBranch <= 0 || !in_array($targetEmpBranch, $allowedBranchIds, true)) {
+                return ApiResponse::error(
+                    title: 'Akses Cabang Ditolak',
+                    message: 'Admin cabang tidak dapat mereset kata sandi karyawan dari cabang lain.',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'ERR_BRANCH_FORBIDDEN'
+                );
+            }
         }
 
         $validated = $request->validate([
@@ -948,22 +1118,27 @@ class StoreSettingsController
             'enable_fnb_mode' => ['required', 'boolean'],
             'enable_multi_unit' => ['required', 'boolean'],
             'recipient_mode' => ['required', 'string', 'in:off,optional,required'],
+            'allow_negative_stock' => ['sometimes', 'boolean'],
         ]);
 
         $oldPos = $this->getJsonSetting($tenantId, 'store_pos_settings', [
             'enable_fnb_mode' => false,
             'enable_multi_unit' => false,
             'recipient_mode' => 'optional',
+            'allow_negative_stock' => false,
         ]);
 
-        $this->putJsonSetting($tenantId, 'store_pos_settings', $validated);
+        $nextPos = array_merge($oldPos, $validated);
+        $nextPos['allow_negative_stock'] = (bool) ($nextPos['allow_negative_stock'] ?? false);
+
+        $this->putJsonSetting($tenantId, 'store_pos_settings', $nextPos);
 
         TenantAuditLogger::logInternal(
             $request,
             $tenantId,
             'settings',
             'POS_POLICY_UPDATED',
-            'Memperbarui pengaturan operasional kasir (mode bisnis, multi-satuan, penerima barang).',
+            'Memperbarui pengaturan operasional kasir (mode bisnis, multi-satuan, penerima barang, stok minus).',
             'important',
             'StorePosSetting',
             $tenantId,
@@ -971,15 +1146,98 @@ class StoreSettingsController
                 'enable_fnb_mode' => (bool) ($oldPos['enable_fnb_mode'] ?? false),
                 'enable_multi_unit' => (bool) ($oldPos['enable_multi_unit'] ?? false),
                 'recipient_mode' => (string) ($oldPos['recipient_mode'] ?? 'optional'),
+                'allow_negative_stock' => (bool) ($oldPos['allow_negative_stock'] ?? false),
             ],
             [
-                'enable_fnb_mode' => (bool) $validated['enable_fnb_mode'],
-                'enable_multi_unit' => (bool) $validated['enable_multi_unit'],
-                'recipient_mode' => (string) $validated['recipient_mode'],
+                'enable_fnb_mode' => (bool) $nextPos['enable_fnb_mode'],
+                'enable_multi_unit' => (bool) $nextPos['enable_multi_unit'],
+                'recipient_mode' => (string) $nextPos['recipient_mode'],
+                'allow_negative_stock' => (bool) $nextPos['allow_negative_stock'],
             ]
         );
 
-        return ApiResponse::success($validated, 'Pengaturan operasional kasir berhasil disimpan.');
+        return ApiResponse::success($nextPos, 'Pengaturan operasional kasir berhasil disimpan.');
+    }
+
+    public function updatePaymentMethodStatus(Request $request, int $id): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $validated = $request->validate([
+            'is_active' => ['required', 'boolean'],
+        ]);
+
+        $method = DB::table('payment_methods')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$method) {
+            return ApiResponse::error(
+                title: 'Metode Pembayaran Tidak Ditemukan',
+                message: 'Metode pembayaran tidak ditemukan pada toko ini.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_PAYMENT_METHOD_NOT_FOUND'
+            );
+        }
+
+        $nextActive = (bool) $validated['is_active'];
+        $wasActive = (bool) $method->is_active;
+
+        if (!$nextActive && $wasActive) {
+            $activeCount = DB::table('payment_methods')
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->count();
+
+            if ($activeCount <= 1) {
+                return ApiResponse::error(
+                    title: 'Minimal Satu Metode Aktif',
+                    message: 'Minimal satu metode pembayaran harus tetap aktif agar kasir dapat menerima pembayaran.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_LAST_PAYMENT_METHOD'
+                );
+            }
+        }
+
+        DB::table('payment_methods')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->update([
+                'is_active' => $nextActive,
+                'updated_at' => now(),
+            ]);
+
+        TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'settings',
+            'PAYMENT_METHOD_STATUS_UPDATED',
+            ($nextActive ? 'Mengaktifkan' : 'Menonaktifkan') . " metode pembayaran \"{$method->name}\".",
+            'important',
+            'PaymentMethod',
+            $id,
+            ['is_active' => $wasActive],
+            ['is_active' => $nextActive]
+        );
+
+        $updated = DB::table('payment_methods')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first(['id', 'code', 'name', 'type', 'is_cash', 'is_active', 'sort_order']);
+
+        return ApiResponse::success([
+            'id' => (int) $updated->id,
+            'code' => (string) $updated->code,
+            'name' => (string) $updated->name,
+            'type' => (string) $updated->type,
+            'is_cash' => (bool) $updated->is_cash,
+            'is_active' => (bool) $updated->is_active,
+            'sort_order' => (int) $updated->sort_order,
+        ], 'Status metode pembayaran berhasil diperbarui.');
     }
 
     public function updateTaxSettings(Request $request): JsonResponse

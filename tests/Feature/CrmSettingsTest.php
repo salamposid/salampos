@@ -244,10 +244,7 @@ class CrmSettingsTest extends TestCase
             ->assertJsonPath('error_code', 'ERR_PHONE_REQUIRED');
 
         // 2. Kasir dilarang mendaftarkan Reseller / Plafon Kredit
-        $cashier = \App\Models\User::factory()->create([
-            'role' => 'cashier',
-            'email' => 'kasir-test@salampos.id',
-        ]);
+        $cashier = \App\Models\User::where('email', 'kasir@salampos.id')->firstOrFail();
         $cashierRes = $this->actingAs($cashier, 'sanctum')
             ->postJson('/api/v2/crm/customers', [
                 'customer_type' => 'business',

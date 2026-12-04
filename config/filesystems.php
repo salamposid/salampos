@@ -44,6 +44,13 @@ return [
             'throw' => false,
         ],
 
+        'backup_offsite' => [
+            'driver' => 'local',
+            'root' => env('BACKUP_OFFSITE_PATH', storage_path('app/backup_offsite')),
+            'visibility' => 'private',
+            'throw' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),

@@ -328,16 +328,41 @@ class ExperienceConfigurationService
             }
         }
 
-        // Filter widget dashboard sesuai entitlement modul terkait
+        // Filter widget dashboard sesuai entitlement modul & role terkait
         $dashboardConfig = (array) ($profile['dashboard'] ?? []);
         $rawWidgets = (array) ($dashboardConfig['widgets'] ?? []);
-        $filteredWidgets = array_values(array_filter($rawWidgets, static function (string $widget) use ($modulesMap): bool {
+        $filteredWidgets = array_values(array_filter($rawWidgets, static function (string $widget) use ($modulesMap, $effectiveRole): bool {
+            if ($effectiveRole === 'cashier' && in_array($widget, ['gross_profit', 'estimated_profit', 'ar_ap_summary', 'recorded_expenses', 'export_report', 'daily_summary'], true)) {
+                return false;
+            }
             if ($widget === 'ar_ap_summary') {
                 return (bool) ($modulesMap['finance_sak'] ?? false);
             }
             if ($widget === 'export_report' || $widget === 'daily_summary') {
                 return (bool) ($modulesMap['reporting'] ?? true);
             }
+            return true;
+        }));
+
+        // Filter daftar laporan sesuai mode, entitlement modul, dan peran efektif pengguna
+        $reportCatalog = (array) config('experience.report_catalog', []);
+        $rawReports = (array) ($profile['reports'] ?? array_keys($reportCatalog));
+        $visibleReports = array_values(array_filter($rawReports, static function (string $reportId) use ($reportCatalog, $modulesMap, $effectiveRole): bool {
+            $meta = $reportCatalog[$reportId] ?? null;
+            if (!is_array($meta)) {
+                return false;
+            }
+
+            $allowedRoles = (array) ($meta['allowed_roles'] ?? []);
+            if (!empty($allowedRoles) && !in_array($effectiveRole, $allowedRoles, true)) {
+                return false;
+            }
+
+            $reqEntitlement = $meta['required_entitlement'] ?? null;
+            if ($reqEntitlement && empty($modulesMap[$reqEntitlement])) {
+                return false;
+            }
+
             return true;
         }));
 
@@ -383,6 +408,7 @@ class ExperienceConfigurationService
                 'subtitle' => (string) ($dashboardConfig['subtitle'] ?? ''),
                 'widgets' => $filteredWidgets,
             ],
+            'reports' => $visibleReports,
             'workflows' => (array) ($profile['workflows'] ?? []),
             'entitlements' => [
                 'lifecycle_state' => $entitlements['lifecycle_state'] ?? 'active',
@@ -393,7 +419,166 @@ class ExperienceConfigurationService
                 'effective_role' => $effectiveRole,
                 'can_manage_experience' => $this->canManageExperienceSettings($user, $tenantId),
             ],
+            'user_preferences' => $this->getUserPreferences($tenantId, $user, $visibleIds, $filteredWidgets),
         ];
+    }
+
+    public function getDefaultUserPreferences(): array
+    {
+        return [
+            'favorite_menus' => [],
+            'menu_order' => [],
+            'hidden_dashboard_widgets' => [],
+            'dashboard_widget_order' => [],
+            'theme' => 'light',
+            'font_scale' => 'base',
+            'ui_density' => 'comfortable',
+            'default_tab' => null,
+            'show_product_photos' => true,
+            'catalog_view_mode' => 'card',
+            'sidebar_collapsed' => false,
+        ];
+    }
+
+    protected function userPreferencesSettingKey(int $userId): string
+    {
+        return 'user_preferences_' . $userId;
+    }
+
+    protected function readRawUserPreferences(int $tenantId, User $user): array
+    {
+        $defaults = $this->getDefaultUserPreferences();
+        $row = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $this->userPreferencesSettingKey((int) $user->id))
+            ->first();
+
+        if (!$row || empty($row->setting_value)) {
+            return $defaults;
+        }
+
+        $decoded = json_decode((string) $row->setting_value, true);
+        if (!is_array($decoded)) {
+            return $defaults;
+        }
+
+        return array_merge($defaults, $decoded);
+    }
+
+    /**
+     * @param  array<int, string>  $allowedNavIds
+     * @param  array<int, string>  $allowedWidgets
+     */
+    public function getUserPreferences(int $tenantId, User $user, array $allowedNavIds, array $allowedWidgets): array
+    {
+        $raw = $this->readRawUserPreferences($tenantId, $user);
+
+        $favoriteMenus = array_values(array_unique(array_filter(
+            array_map(static fn ($v) => (string) $v, (array) ($raw['favorite_menus'] ?? []))
+        )));
+        $menuOrder = array_values(array_unique(array_filter(
+            array_map(static fn ($v) => (string) $v, (array) ($raw['menu_order'] ?? []))
+        )));
+        $hiddenWidgets = array_values(array_unique(array_filter(
+            array_map(static fn ($v) => (string) $v, (array) ($raw['hidden_dashboard_widgets'] ?? []))
+        )));
+        $widgetOrder = array_values(array_unique(array_filter(
+            array_map(static fn ($v) => (string) $v, (array) ($raw['dashboard_widget_order'] ?? []))
+        )));
+
+        $effectiveFavorites = array_values(array_intersect($favoriteMenus, $allowedNavIds));
+        $effectiveMenuOrder = array_values(array_intersect($menuOrder, $allowedNavIds));
+
+        $orderedWidgets = [];
+        foreach ($widgetOrder as $w) {
+            if (in_array($w, $allowedWidgets, true) && !in_array($w, $orderedWidgets, true)) {
+                $orderedWidgets[] = $w;
+            }
+        }
+        foreach ($allowedWidgets as $w) {
+            if (!in_array($w, $orderedWidgets, true)) {
+                $orderedWidgets[] = $w;
+            }
+        }
+        $effectiveWidgets = array_values(array_filter(
+            $orderedWidgets,
+            static fn (string $w): bool => !in_array($w, $hiddenWidgets, true)
+        ));
+
+        $rawDefaultTab = !empty($raw['default_tab']) ? (string) $raw['default_tab'] : null;
+        $effectiveDefaultTab = ($rawDefaultTab !== null && in_array($rawDefaultTab, $allowedNavIds, true))
+            ? $rawDefaultTab
+            : null;
+
+        return [
+            'favorite_menus' => $favoriteMenus,
+            'effective_favorite_menus' => $effectiveFavorites,
+            'menu_order' => $menuOrder,
+            'effective_menu_order' => $effectiveMenuOrder,
+            'hidden_dashboard_widgets' => $hiddenWidgets,
+            'dashboard_widget_order' => $widgetOrder,
+            'effective_dashboard_widgets' => $effectiveWidgets,
+            'theme' => in_array($raw['theme'] ?? 'light', ['light', 'dark'], true) ? $raw['theme'] : 'light',
+            'font_scale' => in_array($raw['font_scale'] ?? 'base', ['sm', 'base', 'lg'], true) ? $raw['font_scale'] : 'base',
+            'ui_density' => in_array($raw['ui_density'] ?? 'comfortable', ['comfortable', 'compact'], true) ? $raw['ui_density'] : 'comfortable',
+            'default_tab' => $rawDefaultTab,
+            'effective_default_tab' => $effectiveDefaultTab,
+            'show_product_photos' => (bool) ($raw['show_product_photos'] ?? true),
+            'catalog_view_mode' => in_array($raw['catalog_view_mode'] ?? 'card', ['card', 'list'], true) ? $raw['catalog_view_mode'] : 'card',
+            'sidebar_collapsed' => (bool) ($raw['sidebar_collapsed'] ?? false),
+        ];
+    }
+
+    public function updateUserPreferences(int $tenantId, User $user, array $input, ?int $branchId = null): array
+    {
+        $existing = $this->readRawUserPreferences($tenantId, $user);
+        $allowedKeys = array_keys($this->getDefaultUserPreferences());
+
+        $merged = $existing;
+        foreach ($allowedKeys as $key) {
+            if (array_key_exists($key, $input)) {
+                $merged[$key] = $input[$key];
+            }
+        }
+
+        $now = now();
+        $settingKey = $this->userPreferencesSettingKey((int) $user->id);
+        $exists = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $settingKey)
+            ->exists();
+
+        $payload = [
+            'setting_value' => json_encode($merged, JSON_UNESCAPED_UNICODE),
+            'setting_type' => 'json',
+            'is_encrypted' => false,
+            'updated_at' => $now,
+        ];
+
+        if ($exists) {
+            DB::table('tenant_settings')
+                ->where('tenant_id', $tenantId)
+                ->where('setting_key', $settingKey)
+                ->update($payload);
+        } else {
+            DB::table('tenant_settings')->insert(array_merge($payload, [
+                'tenant_id' => $tenantId,
+                'setting_key' => $settingKey,
+                'created_at' => $now,
+            ]));
+        }
+
+        return $this->buildConfiguration($tenantId, $user, $branchId);
+    }
+
+    public function resetUserPreferences(int $tenantId, User $user, ?int $branchId = null): array
+    {
+        DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', $this->userPreferencesSettingKey((int) $user->id))
+            ->delete();
+
+        return $this->buildConfiguration($tenantId, $user, $branchId);
     }
 
     protected function normalizeRole(string $rawRole): string

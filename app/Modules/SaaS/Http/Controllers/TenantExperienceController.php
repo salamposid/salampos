@@ -151,4 +151,68 @@ class TenantExperienceController
 
         return ApiResponse::success($config, 'Mode pengalaman aplikasi berhasil diperbarui.');
     }
+
+    /**
+     * PUT /api/v2/experience/preferences
+     * Menyimpan preferensi pribadi pengguna pada tenant aktif (tanpa mengubah Experience Mode, role, atau entitlement tenant).
+     */
+    public function updatePreferences(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return ApiResponse::error(
+                title: 'Tidak Terautentikasi',
+                message: 'Silakan login terlebih dahulu.',
+                statusCode: Response::HTTP_UNAUTHORIZED
+            );
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId);
+
+        $validated = $request->validate([
+            'favorite_menus' => ['sometimes', 'array', 'max:30'],
+            'favorite_menus.*' => ['string', 'max:50'],
+            'menu_order' => ['sometimes', 'array', 'max:30'],
+            'menu_order.*' => ['string', 'max:50'],
+            'hidden_dashboard_widgets' => ['sometimes', 'array', 'max:20'],
+            'hidden_dashboard_widgets.*' => ['string', 'max:50'],
+            'dashboard_widget_order' => ['sometimes', 'array', 'max:20'],
+            'dashboard_widget_order.*' => ['string', 'max:50'],
+            'theme' => ['sometimes', 'string', Rule::in(['light', 'dark'])],
+            'font_scale' => ['sometimes', 'string', Rule::in(['sm', 'base', 'lg'])],
+            'ui_density' => ['sometimes', 'string', Rule::in(['comfortable', 'compact'])],
+            'default_tab' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'show_product_photos' => ['sometimes', 'boolean'],
+            'catalog_view_mode' => ['sometimes', 'string', Rule::in(['card', 'list'])],
+            'sidebar_collapsed' => ['sometimes', 'boolean'],
+        ]);
+
+        $config = $this->experienceService->updateUserPreferences($tenantId, $user, $validated, $branchId);
+
+        return ApiResponse::success($config, 'Preferensi pribadi berhasil disimpan.');
+    }
+
+    /**
+     * DELETE /api/v2/experience/preferences
+     * Mengembalikan preferensi pribadi pengguna ke pengaturan awal.
+     */
+    public function resetPreferences(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (!$user) {
+            return ApiResponse::error(
+                title: 'Tidak Terautentikasi',
+                message: 'Silakan login terlebih dahulu.',
+                statusCode: Response::HTTP_UNAUTHORIZED
+            );
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId);
+
+        $config = $this->experienceService->resetUserPreferences($tenantId, $user, $branchId);
+
+        return ApiResponse::success($config, 'Preferensi pribadi berhasil dikembalikan ke pengaturan awal.');
+    }
 }

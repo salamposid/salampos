@@ -19,43 +19,78 @@ import {
   Send,
   Building2,
   LineChart,
+  Receipt,
+  FileBarChart2,
+  ChevronRight,
 } from 'lucide-react';
 
-export const ExecutiveDashboardScreen: React.FC = () => {
+const getLocalIsoDate = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+export interface DashboardReportNavOptions {
+  group?: 'sales' | 'inventory' | 'procurement' | 'finance';
+  report?: string;
+  period?: 'today' | '7days' | 'month' | 'custom';
+  startDate?: string;
+  endDate?: string;
+}
+
+interface ExecutiveDashboardScreenProps {
+  onNavigateToReport?: (opts?: DashboardReportNavOptions) => void;
+}
+
+export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> = ({
+  onNavigateToReport,
+}) => {
   const { activeBranchId } = usePosStore();
-  const { mode: experienceMode, dashboard: dashboardConfig } = useExperience();
+  const { mode: experienceMode, dashboard: dashboardConfig, userPreferences } = useExperience();
   const [data, setData] = useState<ExecutiveDashboardData | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isSimpleMode = experienceMode === 'simple';
   const enabledWidgets = useMemo(
     () =>
       new Set<string>(
-        dashboardConfig?.widgets && dashboardConfig.widgets.length > 0
-          ? dashboardConfig.widgets
-          : [
-              'today_sales',
-              'gross_profit',
-              'transaction_count',
-              'ar_ap_summary',
-              'branch_trends',
-              'top_products',
-              'low_stock',
-              'export_report',
-              'daily_summary',
-            ]
+        userPreferences?.effective_dashboard_widgets ??
+          (dashboardConfig?.widgets && dashboardConfig.widgets.length > 0
+            ? dashboardConfig.widgets
+            : [
+                'today_sales',
+                'gross_profit',
+                'transaction_count',
+                'ar_ap_summary',
+                'branch_trends',
+                'top_products',
+                'low_stock',
+                'export_report',
+                'daily_summary',
+              ])
       ),
-    [dashboardConfig]
+    [dashboardConfig, userPreferences]
   );
 
+  const showTodaySales = enabledWidgets.has('today_sales');
+  const showTransactionCount = enabledWidgets.has('transaction_count');
+  const showProductsSold = enabledWidgets.has('products_sold');
+  const showEstimatedProfit = enabledWidgets.has('estimated_profit');
+  const showGrossProfit = enabledWidgets.has('gross_profit');
+  const showTopProducts = enabledWidgets.has('top_products');
+  const showLowStock = enabledWidgets.has('low_stock');
   const showArAp = enabledWidgets.has('ar_ap_summary');
   const showBranchTrends = enabledWidgets.has('branch_trends');
   const showExportReport = enabledWidgets.has('export_report');
   const showDailySummary = enabledWidgets.has('daily_summary');
+  const showRecordedExpenses = enabledWidgets.has('recorded_expenses');
 
-  const totalUnitsSold = useMemo(
-    () => (data?.top_products ?? []).reduce((sum, p) => sum + Number(p.quantity_sold || 0), 0),
-    [data]
-  );
+  const totalUnitsSold = Number(data?.kpis?.total_units_sold ?? 0);
+  const lowStockCount = Number(data?.low_stock_count ?? data?.low_stock_alerts?.length ?? 0);
+  const recordedExpenses = Number(data?.kpis?.recorded_expenses ?? 0);
+  const recordedExpensesCount = Number(data?.kpis?.recorded_expenses_count ?? 0);
 
   const dashboardTitle =
     dashboardConfig?.title ||
@@ -68,50 +103,88 @@ export const ExecutiveDashboardScreen: React.FC = () => {
   const dashboardSubtitle =
     dashboardConfig?.subtitle ||
     (isSimpleMode
-      ? 'Pantau penjualan, jumlah transaksi, barang terlaris, dan perkiraan keuntungan toko Anda secara praktis.'
+      ? 'Pantau penjualan, jumlah transaksi, barang terjual, perkiraan laba kotor, pengeluaran tercatat, produk terlaris, dan stok menipis secara praktis.'
       : 'Ikhtisar metrik omset finansial, laba SAK EMKM, perputaran stok, dan tren penjualan antar cabang.');
   const [isLoading, setIsLoading] = useState(true);
   const [period, setPeriod] = useState<'today' | 'yesterday' | '7days' | 'month' | 'custom'>('today');
-  const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalIsoDate());
   const [chartMode, setChartMode] = useState<'stacked' | 'line'>('stacked');
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
 
+  const simpleSalesLabel =
+    period === 'today'
+      ? 'Penjualan Hari Ini'
+      : period === 'yesterday'
+      ? 'Penjualan Kemarin'
+      : period === '7days'
+      ? 'Penjualan 7 Hari'
+      : period === 'month'
+      ? 'Penjualan Bulan Ini'
+      : 'Penjualan';
+
   const loadDashboard = useCallback(async () => {
     setIsLoading(true);
+    setErrorMsg(null);
     try {
       const res = await dashboardService.getExecutiveDashboard(
-        selectedDate,
+        period === 'custom' ? selectedDate : undefined,
         activeBranchId || undefined,
         period
       );
       setData(res);
-    } catch {
-      setData({
-        date: selectedDate,
-        branch_id: activeBranchId || undefined,
-        kpis: {
-          total_orders: 0,
-          gross_sales: 0,
-          discounts: 0,
-          net_sales: 0,
-          cogs: 0,
-          gross_profit: 0,
-          average_order_value: 0,
-          margin_percent: 0,
-        },
-        weekly_branch_trends: { branches: [], days: [], peak_day: null },
-        top_products: [],
-        low_stock_alerts: [],
-        finance_summary: {
-          unpaid_receivables: 0,
-          unpaid_payables: 0,
-        },
-      });
+    } catch (err: any) {
+      setErrorMsg(
+        err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          'Gagal memuat ringkasan dashboard. Silakan coba lagi.'
+      );
+      setData((prev) =>
+        prev ?? {
+          date: selectedDate,
+          branch_id: activeBranchId || undefined,
+          low_stock_count: 0,
+          kpis: {
+            total_orders: 0,
+            total_units_sold: 0,
+            gross_sales: 0,
+            discounts: 0,
+            net_sales: 0,
+            cogs: 0,
+            gross_profit: 0,
+            recorded_expenses: 0,
+            recorded_expenses_count: 0,
+            average_order_value: 0,
+            margin_percent: 0,
+          },
+          weekly_branch_trends: { branches: [], days: [], peak_day: null },
+          top_products: [],
+          low_stock_alerts: [],
+          finance_summary: {
+            unpaid_receivables: 0,
+            unpaid_payables: 0,
+          },
+        }
+      );
     } finally {
       setIsLoading(false);
     }
   }, [selectedDate, period, activeBranchId]);
+
+  const buildReportPeriodOpts = useCallback((): Pick<
+    DashboardReportNavOptions,
+    'period' | 'startDate' | 'endDate'
+  > => {
+    const start = data?.start_date || data?.date || selectedDate;
+    const end = data?.end_date || data?.date || selectedDate;
+    const mappedPeriod: 'today' | '7days' | 'month' | 'custom' =
+      period === 'today' || period === '7days' || period === 'month' ? period : 'custom';
+    return {
+      period: mappedPeriod,
+      startDate: start,
+      endDate: end,
+    };
+  }, [data, period, selectedDate]);
 
   useEffect(() => {
     loadDashboard();
@@ -276,6 +349,24 @@ export const ExecutiveDashboardScreen: React.FC = () => {
               </button>
             )}
 
+            {onNavigateToReport && (
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateToReport({
+                    group: 'sales',
+                    report: 'sales_summary',
+                    ...buildReportPeriodOpts(),
+                  })
+                }
+                className="px-3.5 py-2 bg-teal-50 border border-teal-200 hover:bg-teal-100 text-[#0F766E] rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors cursor-pointer"
+                title="Buka Pusat Laporan"
+              >
+                <FileBarChart2 className="w-3.5 h-3.5 text-[#0D9488]" />
+                <span>Buka Laporan</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={loadDashboard}
@@ -289,15 +380,174 @@ export const ExecutiveDashboardScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* 4 Main KPI Cards */}
-        {data && (
+        {errorMsg && (
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-2xl text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button
+              type="button"
+              onClick={loadDashboard}
+              className="px-3 py-1 rounded-lg bg-white border border-rose-200 hover:bg-rose-100 text-rose-800 font-bold cursor-pointer"
+            >
+              Coba Lagi
+            </button>
+          </div>
+        )}
+
+        {isLoading && !data && (
+          <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-xs text-center text-xs font-semibold text-slate-400">
+            Memuat ringkasan usaha...
+          </div>
+        )}
+
+        {/* Main KPI Cards */}
+        {data && isSimpleMode && (
+          <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${showRecordedExpenses ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-4`}>
+            {/* Simple KPI 1: Penjualan Hari Ini */}
+            {showTodaySales && (
+            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                    {simpleSalesLabel}
+                  </p>
+                  <h3 className="text-xl font-black text-slate-900 mt-1 tabular-nums truncate">
+                    Rp {data.kpis.net_sales.toLocaleString('id-ID')}
+                  </h3>
+                </div>
+                <div className="w-10 h-10 rounded-2xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center shrink-0">
+                  <DollarSign className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                <span>Diskon:</span>
+                <span className="font-bold text-slate-700">
+                  Rp {data.kpis.discounts.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+            )}
+
+            {/* Simple KPI 2: Jumlah Transaksi */}
+            {showTransactionCount && (
+            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                    Jumlah Transaksi
+                  </p>
+                  <h3 className="text-xl font-black text-slate-900 mt-1 tabular-nums">
+                    {data.kpis.total_orders.toLocaleString('id-ID')}{' '}
+                    <span className="text-xs font-semibold text-slate-500">nota</span>
+                  </h3>
+                </div>
+                <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 text-indigo-600 flex items-center justify-center shrink-0">
+                  <ShoppingBag className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                <span>Rata-rata belanja:</span>
+                <span className="font-bold text-slate-800">
+                  Rp {data.kpis.average_order_value.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+            )}
+
+            {/* Simple KPI 3: Seluruh Barang Terjual */}
+            {showProductsSold && (
+            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                    Barang Terjual
+                  </p>
+                  <h3 className="text-xl font-black text-slate-900 mt-1 tabular-nums">
+                    {totalUnitsSold.toLocaleString('id-ID')}{' '}
+                    <span className="text-xs font-semibold text-slate-500">unit</span>
+                  </h3>
+                </div>
+                <div className="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-600 flex items-center justify-center shrink-0">
+                  <Package className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                <span>Stok menipis:</span>
+                <span className="font-bold text-amber-700">
+                  {lowStockCount.toLocaleString('id-ID')} barang
+                </span>
+              </div>
+            </div>
+            )}
+
+            {/* Simple KPI 4: Perkiraan Laba Kotor (bukan laba bersih) */}
+            {showEstimatedProfit && (
+            <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+              <div className="flex justify-between items-start gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                    Perkiraan Laba Kotor
+                  </p>
+                  <h3 className="text-xl font-black text-[#0D9488] mt-1 tabular-nums truncate">
+                    Rp {data.kpis.gross_profit.toLocaleString('id-ID')}
+                  </h3>
+                </div>
+                <div className="w-10 h-10 rounded-2xl bg-teal-500/10 text-[#0D9488] flex items-center justify-center shrink-0">
+                  <TrendingUp className="w-5 h-5" />
+                </div>
+              </div>
+              <div className="mt-4 pt-3 border-t border-slate-100 space-y-1 text-xs text-slate-500 tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span>Estimasi modal (HPP):</span>
+                  <span className="font-bold text-slate-800">
+                    Rp {data.kpis.cogs.toLocaleString('id-ID')}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  Belum dikurangi biaya operasional
+                </p>
+              </div>
+            </div>
+            )}
+
+            {/* Simple KPI 5: Pengeluaran Tercatat */}
+            {showRecordedExpenses && (
+              <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
+                <div className="flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
+                      Pengeluaran Tercatat
+                    </p>
+                    <h3 className="text-xl font-black text-rose-700 mt-1 tabular-nums truncate">
+                      Rp {recordedExpenses.toLocaleString('id-ID')}
+                    </h3>
+                  </div>
+                  <div className="w-10 h-10 rounded-2xl bg-rose-500/10 text-rose-600 flex items-center justify-center shrink-0">
+                    <Receipt className="w-5 h-5" />
+                  </div>
+                </div>
+                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
+                  <span>Catatan periode ini:</span>
+                  <span className="font-bold text-slate-800">
+                    {recordedExpensesCount > 0
+                      ? `${recordedExpensesCount.toLocaleString('id-ID')} catatan`
+                      : 'Belum ada'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4 Main KPI Cards (Business & Professional) */}
+        {data && !isSimpleMode && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* KPI 1: Net Sales */}
+            {showTodaySales && (
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
               <div className="flex justify-between items-start">
                 <div>
                   <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    {isSimpleMode ? 'Penjualan' : 'Penjualan Bersih (Net Sales)'}
+                    Penjualan Bersih (Net Sales)
                   </p>
                   <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                     Rp {data.kpis.net_sales.toLocaleString('id-ID')}
@@ -309,24 +559,22 @@ export const ExecutiveDashboardScreen: React.FC = () => {
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums">
                 <span className="text-slate-500">
-                  {isSimpleMode
-                    ? `Diskon: Rp ${data.kpis.discounts.toLocaleString('id-ID')}`
-                    : `Kotor: Rp ${data.kpis.gross_sales.toLocaleString('id-ID')}`}
+                  Kotor: Rp {data.kpis.gross_sales.toLocaleString('id-ID')}
                 </span>
-                {!isSimpleMode && (
-                  <span className="text-[#0D9488] font-bold flex items-center">
-                    <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" /> Margin {data.kpis.margin_percent}%
-                  </span>
-                )}
+                <span className="text-[#0D9488] font-bold flex items-center">
+                  <ArrowUpRight className="w-3.5 h-3.5 mr-0.5" /> Margin {data.kpis.margin_percent}%
+                </span>
               </div>
             </div>
+            )}
 
-            {/* KPI 2: Gross Profit / Perkiraan Keuntungan */}
+            {/* KPI 2: Gross Profit */}
+            {showGrossProfit && (
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
               <div className="flex justify-between items-start">
                 <div>
                   <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    {isSimpleMode ? 'Perkiraan Keuntungan' : 'Laba Kotor Toko'}
+                    Laba Kotor Toko
                   </p>
                   <h3 className="text-xl sm:text-2xl font-black text-[#0D9488] mt-1 tabular-nums">
                     Rp {data.kpis.gross_profit.toLocaleString('id-ID')}
@@ -337,19 +585,21 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 </div>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
-                <span>{isSimpleMode ? 'Estimasi modal barang:' : 'HPP (Modal Pokok):'}</span>
+                <span>HPP (Modal Pokok):</span>
                 <span className="font-bold text-slate-800">
                   Rp {data.kpis.cogs.toLocaleString('id-ID')}
                 </span>
               </div>
             </div>
+            )}
 
             {/* KPI 3: Orders & AOV */}
+            {showTransactionCount && (
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
               <div className="flex justify-between items-start">
                 <div>
                   <p className="text-[11px] font-black text-slate-400 uppercase tracking-wider">
-                    {isSimpleMode ? 'Jumlah Transaksi' : 'Total Transaksi Kasir'}
+                    Total Transaksi Kasir
                   </p>
                   <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">
                     {data.kpis.total_orders.toLocaleString('id-ID')}{' '}
@@ -361,14 +611,15 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 </div>
               </div>
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
-                <span>{isSimpleMode ? 'Rata-rata belanja:' : 'Rata-rata/Struk (AOV):'}</span>
+                <span>Rata-rata/Struk (AOV):</span>
                 <span className="font-bold text-slate-800">
                   Rp {data.kpis.average_order_value.toLocaleString('id-ID')}
                 </span>
               </div>
             </div>
+            )}
 
-            {/* KPI 4: AR & AP Balance (Business/Pro) atau Barang Terjual (Simple / non-finance) */}
+            {/* KPI 4: AR & AP Balance (Business/Pro) atau Barang Terjual (fallback non-finance) */}
             {showArAp ? (
               <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
                 <div className="flex justify-between items-start">
@@ -410,7 +661,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 tabular-nums">
                   <span>Stok perlu restock:</span>
                   <span className="font-bold text-amber-700">
-                    {data.low_stock_alerts.length.toLocaleString('id-ID')} barang
+                    {lowStockCount.toLocaleString('id-ID')} barang
                   </span>
                 </div>
               </div>
@@ -653,16 +904,39 @@ export const ExecutiveDashboardScreen: React.FC = () => {
         )}
 
         {/* Section 2: Product Performance & Low Stock Warning */}
-        {data && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {data && (showTopProducts || showLowStock) && (
+          <div className={`grid grid-cols-1 ${showTopProducts && showLowStock ? 'lg:grid-cols-2' : ''} gap-6`}>
             {/* Top Products */}
+            {showTopProducts && (
             <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center space-x-2">
-                  <Package className="w-5 h-5 text-[#0D9488]" />
-                  <h4 className="text-sm font-black text-slate-900">Produk Terlaris (Top Movers)</h4>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <Package className="w-5 h-5 text-[#0D9488] shrink-0" />
+                  <h4 className="text-sm font-black text-slate-900 truncate">
+                    {isSimpleMode ? 'Produk Terlaris' : 'Produk Terlaris (Top Movers)'}
+                  </h4>
                 </div>
-                <span className="text-xs text-slate-500 font-medium">Berdasarkan Volume</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+                    {isSimpleMode ? '5 Teratas' : 'Berdasarkan Volume'}
+                  </span>
+                  {onNavigateToReport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateToReport({
+                          group: 'sales',
+                          report: 'sales_by_product',
+                          ...buildReportPeriodOpts(),
+                        })
+                      }
+                      className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#0F766E] text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <span>Laporan Produk</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-3">
@@ -690,7 +964,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                           {p.quantity_sold.toLocaleString('id-ID')} unit
                         </p>
                         <p className="text-[11px] font-bold text-[#0D9488]">
-                          Laba: Rp {p.profit.toLocaleString('id-ID')}
+                          {isSimpleMode ? 'Laba kotor: ' : 'Laba: '}Rp {p.profit.toLocaleString('id-ID')}
                         </p>
                       </div>
                     </div>
@@ -698,17 +972,38 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 )}
               </div>
             </div>
+            )}
 
             {/* Low Stock Alerts */}
+            {showLowStock && (
             <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-xs">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center space-x-2">
-                  <AlertTriangle className="w-5 h-5 text-amber-500" />
-                  <h4 className="text-sm font-black text-slate-900">Peringatan Stok Gudang Kritis</h4>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
+                  <h4 className="text-sm font-black text-slate-900 truncate">
+                    {isSimpleMode ? 'Stok Menipis' : 'Peringatan Stok Gudang Kritis'}
+                  </h4>
                 </div>
-                <span className="text-xs text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full font-bold border border-amber-200">
-                  Perlu Restock
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full font-bold border border-amber-200 hidden sm:inline">
+                    Perlu Restock
+                  </span>
+                  {onNavigateToReport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigateToReport({
+                          group: 'inventory',
+                          report: 'inventory_critical',
+                        })
+                      }
+                      className="inline-flex items-center gap-0.5 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold transition-colors cursor-pointer"
+                    >
+                      <span>Laporan Stok</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-3">
@@ -725,7 +1020,8 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                       <div>
                         <h5 className="font-bold text-slate-900">{alert.product_name}</h5>
                         <p className="text-[11px] text-slate-500 tabular-nums">
-                          Batas Minimum: {alert.reorder_point.toLocaleString('id-ID')} unit
+                          {isSimpleMode ? 'Batas min: ' : 'Batas Minimum: '}
+                          {alert.reorder_point.toLocaleString('id-ID')} unit
                         </p>
                       </div>
                       <div className="text-right tabular-nums">
@@ -738,6 +1034,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
                 )}
               </div>
             </div>
+            )}
           </div>
         )}
       </div>
@@ -751,7 +1048,7 @@ export const ExecutiveDashboardScreen: React.FC = () => {
       <DailySummaryModal
         isOpen={isSummaryModalOpen}
         onClose={() => setIsSummaryModalOpen(false)}
-        defaultDate={selectedDate}
+        defaultDate={data?.date || selectedDate}
       />
     </div>
   );

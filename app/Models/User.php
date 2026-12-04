@@ -193,6 +193,65 @@ class User extends Authenticatable
     }
 
     /**
+     * Daftar ID cabang aktif yang boleh diakses user pada tenant tertentu.
+     * - Mengembalikan null jika akses tidak dibatasi (super_admin, owner, atau tanpa entri user_branch_access).
+     * - Mengembalikan int[] jika user dibatasi pada cabang tertentu melalui user_branch_access.
+     * - Mengembalikan [] jika user tidak memiliki akses ke tenant.
+     *
+     * @return array<int, int>|null
+     */
+    public function accessibleBranchIds(int $tenantId): ?array
+    {
+        if ($tenantId <= 0) {
+            return [];
+        }
+
+        $role = strtolower((string) $this->role);
+        if ($role === 'super_admin') {
+            return null;
+        }
+
+        if (!$this->canAccessTenant($tenantId)) {
+            return [];
+        }
+
+        $isOwner = $role === 'owner'
+            || \Illuminate\Support\Facades\DB::table('tenants')
+                ->where('id', $tenantId)
+                ->where('owner_user_id', $this->id)
+                ->exists();
+
+        if ($isOwner) {
+            return null;
+        }
+
+        $hasRestrictions = \Illuminate\Support\Facades\DB::table('user_branch_access')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $this->id)
+            ->exists();
+
+        if (!$hasRestrictions) {
+            return null;
+        }
+
+        $ids = \Illuminate\Support\Facades\DB::table('user_branch_access as uba')
+            ->join('branches as b', 'b.id', '=', 'uba.branch_id')
+            ->where('uba.tenant_id', $tenantId)
+            ->where('uba.user_id', $this->id)
+            ->where('b.tenant_id', $tenantId)
+            ->where('b.status', 'active')
+            ->pluck('uba.branch_id')
+            ->map(static fn ($id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
+
+        return $ids;
+    }
+
+    /**
      * Resolusi dinamis Branch ID aktif dari Header, Token Abilities, atau Akses Cabang Tenant (tanpa fallback ke 1)
      */
     public function resolveActiveBranchId(): ?int

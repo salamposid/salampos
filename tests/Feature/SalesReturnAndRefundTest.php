@@ -44,10 +44,16 @@ class SalesReturnAndRefundTest extends TestCase
             $shiftId = $open->json('data.id');
         }
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // Top up stok
         DB::table('inventory_balances')
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->update(['available_qty' => 50, 'on_hand_qty' => 50, 'reserved_qty' => 0]);
 
         $checkoutRes = $this->withHeader('Authorization', "Bearer {$this->token}")
@@ -55,15 +61,15 @@ class SalesReturnAndRefundTest extends TestCase
                 'cashier_shift_id' => $shiftId,
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 2,
-                        'unit_price' => 25000.0,
+                        'unit_price' => 74000.0,
                     ],
                 ],
                 'payments' => [
                     [
                         'payment_method_id' => 1,
-                        'tender_amount' => 60000.0,
+                        'tender_amount' => 200000.0,
                     ],
                 ],
             ]);
@@ -101,9 +107,11 @@ class SalesReturnAndRefundTest extends TestCase
         $saleId = $sale['id'];
         $saleItemId = $sale['items'][0]['id'];
 
+        $variantId = (int) $sale['items'][0]['product_variant_id'];
+
         $initialStock = (float) DB::table('inventory_balances')
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->value('available_qty');
 
         // Retur 1 unit barang
@@ -124,15 +132,16 @@ class SalesReturnAndRefundTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('status', 'success');
 
+        $expectedUnitRefund = (float) $sale['items'][0]['unit_price'];
         $returnData = $response->json('data');
         $this->assertArrayHasKey('return_number', $returnData);
         $this->assertEquals('completed', $returnData['status']);
-        $this->assertEquals(25000.0, (float) $returnData['total_refund_amount']);
+        $this->assertEquals($expectedUnitRefund, (float) $returnData['total_refund_amount']);
 
         // Verifikasi stok bertambah kembali +1 unit
         $newStock = (float) DB::table('inventory_balances')
             ->where('warehouse_id', 1)
-            ->where('product_variant_id', 1)
+            ->where('product_variant_id', $variantId)
             ->value('available_qty');
 
         $this->assertEquals($initialStock + 1, $newStock);
@@ -140,7 +149,7 @@ class SalesReturnAndRefundTest extends TestCase
         // Verifikasi PaymentRefund tercatat
         $refund = DB::table('payment_refunds')->where('sale_id', $saleId)->first();
         $this->assertNotNull($refund);
-        $this->assertEquals(25000.0, (float) $refund->refund_amount);
+        $this->assertEquals($expectedUnitRefund, (float) $refund->refund_amount);
         $this->assertEquals('cash', $refund->refund_method);
     }
 

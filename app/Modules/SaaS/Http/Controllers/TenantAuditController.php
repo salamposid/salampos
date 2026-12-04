@@ -14,7 +14,8 @@ class TenantAuditController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $role = strtolower((string) ($request->user()?->role ?? 'cashier'));
+        $user = $request->user();
+        $role = strtolower((string) ($user?->role ?? 'cashier'));
         if (!in_array($role, ['owner', 'admin', 'supervisor', 'manager', 'super_admin'], true)) {
             return ApiResponse::error(
                 title: 'Akses Audit Ditolak',
@@ -24,7 +25,16 @@ class TenantAuditController extends Controller
             );
         }
 
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $request->user()?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0 || ($user && !$user->canAccessTenant($tenantId))) {
+            return ApiResponse::error(
+                title: 'Akses Tenant Ditolak',
+                message: 'Tenant tidak teridentifikasi atau Anda tidak memiliki akses.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_TENANT_ACCESS'
+            );
+        }
+
         $tenant = DB::table('tenants')->where('id', $tenantId)->first();
         if (!$tenant) {
             return ApiResponse::error(

@@ -108,6 +108,12 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
             'is_active' => true,
         ]);
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // Simulasikan checkout belanja Rp 50.000 (misal 5 qty @ Rp 10.000)
         $res = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Tenant-ID', (string) $this->tenantId)
@@ -118,7 +124,7 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
                 'customer_id' => $customer->id,
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 1,
                         'unit_price' => 50000.0,
                     ],
@@ -187,6 +193,12 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
             'redeemed_points' => 0.0,
         ]);
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+        $this->assertGreaterThan(0, $variantId);
+
         // Checkout dengan menukarkan 10 poin (diskon Rp 1.000)
         $res = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Tenant-ID', (string) $this->tenantId)
@@ -198,7 +210,7 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
                 'redeem_points' => 10,
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 1,
                         'unit_price' => 30000.0,
                     ],
@@ -206,7 +218,7 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
                 'payments' => [
                     [
                         'payment_method_id' => 1,
-                        'tender_amount' => 50000.0,
+                        'tender_amount' => 100000.0,
                     ],
                 ],
             ]);
@@ -252,6 +264,11 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
             'is_active' => true,
         ]);
 
+        $variantId = (int) DB::table('product_variants')
+            ->where('tenant_id', $this->tenantId)
+            ->orderBy('id')
+            ->value('id');
+
         // Pelanggan hanya punya 5 poin, mencoba menukarkan 1000 poin
         $res = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->withHeader('X-Tenant-ID', (string) $this->tenantId)
@@ -263,7 +280,7 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
                 'redeem_points' => 1000,
                 'items' => [
                     [
-                        'product_variant_id' => 1,
+                        'product_variant_id' => $variantId,
                         'quantity' => 1,
                         'unit_price' => 20000.0,
                     ],
@@ -271,7 +288,7 @@ class CrmLoyaltyPointAndCheckoutTest extends TestCase
                 'payments' => [
                     [
                         'payment_method_id' => 1,
-                        'tender_amount' => 50000.0,
+                        'tender_amount' => 100000.0,
                     ],
                 ],
             ]);

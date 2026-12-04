@@ -288,14 +288,29 @@ export function getUnifiedNavigationItems(
     ? config.navigation
     : FALLBACK_NAV_ITEMS.filter((item) => canAccessBusinessTab(userRole, item.id));
 
-  return source
+  const baseSorted = source
     .filter((item) => item.visible && canAccessBusinessTab(userRole, item.id))
     .slice()
-    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-    .map((item) => ({
-      ...item,
-      IconComponent: resolveNavIcon(item.icon),
-    }));
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+
+  const customOrder = config?.user_preferences?.effective_menu_order ?? [];
+  if (customOrder.length > 0) {
+    const orderMap = new Map<string, number>();
+    customOrder.forEach((id, idx) => orderMap.set(id, idx));
+    baseSorted.sort((a, b) => {
+      const idxA = orderMap.get(a.id);
+      const idxB = orderMap.get(b.id);
+      if (idxA !== undefined && idxB !== undefined) return idxA - idxB;
+      if (idxA !== undefined) return -1;
+      if (idxB !== undefined) return 1;
+      return (a.sort_order ?? 0) - (b.sort_order ?? 0);
+    });
+  }
+
+  return baseSorted.map((item) => ({
+    ...item,
+    IconComponent: resolveNavIcon(item.icon),
+  }));
 }
 
 /**
@@ -344,10 +359,13 @@ export function buildMobileNavigationSlots(
     super_admin: ['dashboard', 'catalog', 'finance'],
   };
 
-  const preferredIds: BusinessTab[] =
-    config?.mobile_primary_tabs && config.mobile_primary_tabs.length > 0
+  const favoriteIds = (config?.user_preferences?.effective_favorite_menus ?? []) as BusinessTab[];
+  const preferredIds: BusinessTab[] = [
+    ...favoriteIds,
+    ...(config?.mobile_primary_tabs && config.mobile_primary_tabs.length > 0
       ? config.mobile_primary_tabs
-      : fallbackPreferred[userRole] || ['dashboard', 'catalog', 'reports'];
+      : fallbackPreferred[userRole] || ['dashboard', 'catalog', 'reports']),
+  ];
 
   const primarySlots: UnifiedNavItem[] = [];
   const usedIds = new Set<BusinessTab>(['pos']);

@@ -26,14 +26,19 @@ export interface ExecutiveDashboardData {
   start_date?: string;
   end_date?: string;
   period?: string;
+  timezone?: string;
   branch_id?: number;
+  low_stock_count?: number;
   kpis: {
     total_orders: number;
+    total_units_sold?: number;
     gross_sales: number;
     discounts: number;
     net_sales: number;
     cogs: number;
     gross_profit: number;
+    recorded_expenses?: number;
+    recorded_expenses_count?: number;
     average_order_value: number;
     margin_percent: number;
   };
@@ -56,8 +61,11 @@ export interface ExecutiveDashboardData {
   }[];
   low_stock_alerts: {
     warehouse_id: number;
+    branch_id?: number;
+    warehouse_name?: string;
     product_name: string;
     available_qty: number;
+    min_stock_qty?: number;
     reorder_point: number;
   }[];
   finance_summary: {
