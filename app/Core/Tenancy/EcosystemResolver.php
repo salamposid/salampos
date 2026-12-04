@@ -104,7 +104,7 @@ class EcosystemResolver
                 : substr($host, 0, -strlen('.' . $baseDomain));
 
             if ($subdomain === '' || $subdomain === 'www') {
-                if (preg_match('#^platform(?:/|$)#', $path)) {
+                if (preg_match('#^(?:platform|console)(?:/|$)#', $path)) {
                     $ecosystem = 'console';
                 } elseif (preg_match('#^daftar-reseller/([^/]+)#', $path, $m)) {
                     $ecosystem = 'storefront';
@@ -157,7 +157,7 @@ class EcosystemResolver
                     : 'store';
             }
         } else {
-            if (preg_match('#^platform(?:/|$)#', $path)) {
+            if (preg_match('#^(?:platform|console)(?:/|$)#', $path)) {
                 $ecosystem = 'console';
             } elseif (preg_match('#^daftar-reseller/([^/]+)#', $path, $m)) {
                 $ecosystem = 'storefront';
