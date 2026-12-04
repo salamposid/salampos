@@ -15,6 +15,7 @@ import { PlatformAuditTrailScreen } from '../features/platform/PlatformAuditTrai
 import { PlatformRetentionScreen } from '../features/platform/PlatformRetentionScreen';
 import { PlatformTicketsScreen } from '../features/platform/PlatformTicketsScreen';
 import { PlatformTeamScreen } from '../features/platform/PlatformTeamScreen';
+import { PlatformUsersScreen } from '../features/platform/PlatformUsersScreen';
 import { PlatformHealthScreen } from '../features/platform/PlatformHealthScreen';
 import { PlatformNotesScreen } from '../features/platform/PlatformNotesScreen';
 import { OfflineBanner } from '../components/feedback/OfflineBanner';
@@ -136,6 +137,7 @@ const ConsoleApp: React.FC = () => {
         {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
         {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
         {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
+        {activePlatformTab === 'users' && <PlatformUsersScreen />}
         {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
         {activePlatformTab === 'plans' && <SubscriptionPlansScreen />}
         {activePlatformTab === 'billing' && <PlatformBillingScreen />}

@@ -18,6 +18,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/retention', [PlatformConsoleController::class, 'retention']);
     Route::get('/tenants', [PlatformConsoleController::class, 'tenants']);
     Route::get('/tenants/{id}', [PlatformConsoleController::class, 'tenantDetail']);
+    Route::get('/users', [PlatformConsoleController::class, 'tenantUsers']);
+    Route::get('/users/{id}', [PlatformConsoleController::class, 'tenantUserDetail']);
+    Route::post('/users/{id}/status', [PlatformConsoleController::class, 'updateTenantUserStatus']);
+    Route::post('/users/{id}/revoke-sessions', [PlatformConsoleController::class, 'revokeTenantUserSessions']);
+    Route::post('/users/{id}/reset-password', [PlatformConsoleController::class, 'resetTenantUserPassword']);
+    Route::get('/user-activity', [PlatformConsoleController::class, 'userActivity']);
     Route::post('/tenants/{id}/toggle-status', [PlatformConsoleController::class, 'toggleTenantStatus']);
     Route::post('/tenants/{id}/reset-password', [PlatformConsoleController::class, 'resetTenantOwnerPassword']);
     Route::post('/tenants/{id}/impersonate-session', [PlatformConsoleController::class, 'logSupportImpersonation']);

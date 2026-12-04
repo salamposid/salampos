@@ -47,6 +47,7 @@ import { PlatformAuditTrailScreen } from './features/platform/PlatformAuditTrail
 import { PlatformRetentionScreen } from './features/platform/PlatformRetentionScreen';
 import { PlatformTicketsScreen } from './features/platform/PlatformTicketsScreen';
 import { PlatformTeamScreen } from './features/platform/PlatformTeamScreen';
+import { PlatformUsersScreen } from './features/platform/PlatformUsersScreen';
 import { PlatformBackupScreen } from './features/platform/PlatformBackupScreen';
 import { PlatformHealthScreen } from './features/platform/PlatformHealthScreen';
 import { PlatformNotesScreen } from './features/platform/PlatformNotesScreen';
@@ -439,6 +440,7 @@ export const App: React.FC = () => {
           {activePlatformTab === 'announcements' && <PlatformAnnouncementsScreen />}
           {activePlatformTab === 'notifications' && <PlatformNotificationsScreen />}
           {activePlatformTab === 'team' && <PlatformTeamScreen />}
+          {activePlatformTab === 'users' && <PlatformUsersScreen />}
           {activePlatformTab === 'health' && <PlatformHealthScreen />}
           {activePlatformTab === 'backups' && <PlatformBackupScreen />}
           {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}

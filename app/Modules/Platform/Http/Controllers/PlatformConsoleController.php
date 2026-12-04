@@ -4,6 +4,7 @@ namespace App\Modules\Platform\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
@@ -2344,5 +2345,493 @@ class PlatformConsoleController extends Controller
             ->delete();
 
         return ApiResponse::success(null, 'Catatan berhasil dihapus.');
+    }
+
+    // =========================================================================
+    // USER MANAGEMENT (PENGGUNA TOKO LINTAS EKOSISTEM) & USER ACTIVITY
+    // =========================================================================
+
+    private const PLATFORM_STAFF_ROLES = ['super_admin', 'platform_support', 'platform_finance'];
+
+    /**
+     * Daftar seluruh pengguna toko/ekosistem lintas tenant (terpisah dari Tim Platform).
+     * GET /api/v2/platform/users
+     */
+    public function tenantUsers(Request $request): JsonResponse
+    {
+        if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
+            return $err;
+        }
+
+        $search = trim((string) $request->query('search', ''));
+        $tenantId = $request->query('tenant_id') ? (int) $request->query('tenant_id') : null;
+        $status = trim((string) $request->query('status', ''));
+        $role = trim((string) $request->query('role', ''));
+
+        $baseQuery = DB::table('users as u')
+            ->whereNotIn('u.role', self::PLATFORM_STAFF_ROLES);
+
+        // Ringkasan global pengguna toko
+        $totalCount = (clone $baseQuery)->count();
+        $activeCount = (clone $baseQuery)->where('u.status', 'active')->count();
+        $inactiveCount = (clone $baseQuery)->where('u.status', 'inactive')->count();
+        $blockedCount = (clone $baseQuery)->where('u.status', 'suspended')->count();
+        $inactive30dCount = (clone $baseQuery)
+            ->where('u.status', 'active')
+            ->where(function ($q) {
+                $q->whereNull('u.last_login_at')
+                    ->orWhere('u.last_login_at', '<', now()->subDays(30));
+            })
+            ->count();
+
+        $listQuery = (clone $baseQuery);
+
+        if ($tenantId) {
+            $listQuery->whereExists(function ($q) use ($tenantId) {
+                $q->select(DB::raw(1))
+                    ->from('tenant_users as tu')
+                    ->whereColumn('tu.user_id', 'u.id')
+                    ->where('tu.tenant_id', $tenantId);
+            });
+        }
+
+        if ($status !== '' && $status !== 'all') {
+            if ($status === 'non_active') {
+                $listQuery->whereIn('u.status', ['inactive', 'suspended']);
+            } else {
+                $listQuery->where('u.status', $status);
+            }
+        }
+
+        if ($role !== '' && $role !== 'all') {
+            $listQuery->where('u.role', $role);
+        }
+
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $listQuery->where(function ($q) use ($like) {
+                $q->where('u.name', 'like', $like)
+                    ->orWhere('u.email', 'like', $like)
+                    ->orWhere('u.phone', 'like', $like)
+                    ->orWhereExists(function ($sub) use ($like) {
+                        $sub->select(DB::raw(1))
+                            ->from('tenant_users as tu')
+                            ->join('tenants as t', 't.id', '=', 'tu.tenant_id')
+                            ->whereColumn('tu.user_id', 'u.id')
+                            ->where('t.name', 'like', $like);
+                    });
+            });
+        }
+
+        $users = $listQuery
+            ->orderByDesc('u.last_login_at')
+            ->orderByDesc('u.id')
+            ->limit(200)
+            ->get([
+                'u.id',
+                'u.name',
+                'u.email',
+                'u.phone',
+                'u.role',
+                'u.status',
+                'u.last_login_at',
+                'u.created_at',
+            ]);
+
+        $userIds = $users->pluck('id')->all();
+
+        $membershipsByUser = empty($userIds)
+            ? collect()
+            : DB::table('tenant_users as tu')
+                ->join('tenants as t', 't.id', '=', 'tu.tenant_id')
+                ->whereIn('tu.user_id', $userIds)
+                ->select('tu.user_id', 't.id as tenant_id', 't.name as tenant_name', 't.slug as tenant_slug', 'tu.membership_status')
+                ->get()
+                ->groupBy('user_id');
+
+        $sessionCountsByUser = empty($userIds)
+            ? collect()
+            : DB::table('personal_access_tokens')
+                ->where('tokenable_type', User::class)
+                ->whereIn('tokenable_id', $userIds)
+                ->select('tokenable_id', DB::raw('COUNT(*) as cnt'))
+                ->groupBy('tokenable_id')
+                ->pluck('cnt', 'tokenable_id');
+
+        $items = $users->map(function ($u) use ($membershipsByUser, $sessionCountsByUser) {
+            $userTenants = ($membershipsByUser->get($u->id) ?? collect())->map(fn ($m) => [
+                'id' => (int) $m->tenant_id,
+                'name' => $m->tenant_name,
+                'slug' => $m->tenant_slug,
+                'membership_status' => $m->membership_status,
+            ])->values()->all();
+
+            return [
+                'id' => (int) $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'phone' => $u->phone,
+                'role' => $u->role,
+                'status' => $u->status,
+                'last_login_at' => $u->last_login_at,
+                'created_at' => $u->created_at,
+                'active_sessions_count' => (int) ($sessionCountsByUser[$u->id] ?? 0),
+                'tenants' => $userTenants,
+            ];
+        })->values();
+
+        $tenantOptions = DB::table('tenants')
+            ->orderBy('name')
+            ->get(['id', 'name', 'slug']);
+
+        return ApiResponse::success([
+            'summary' => [
+                'total' => $totalCount,
+                'active' => $activeCount,
+                'inactive' => $inactiveCount,
+                'blocked' => $blockedCount,
+                'inactive_30d' => $inactive30dCount,
+            ],
+            'tenants' => $tenantOptions,
+            'items' => $items,
+        ], 'Daftar pengguna toko lintas ekosistem berhasil dimuat.');
+    }
+
+    /**
+     * Detail pengguna toko: profil, daftar tenant & cabang, sesi aktif, dan riwayat aktivitas.
+     * GET /api/v2/platform/users/{id}
+     */
+    public function tenantUserDetail(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
+            return $err;
+        }
+
+        $user = DB::table('users')
+            ->where('id', $id)
+            ->whereNotIn('role', self::PLATFORM_STAFF_ROLES)
+            ->first(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at', 'created_at']);
+
+        if (!$user) {
+            return ApiResponse::error(
+                title: 'Pengguna Tidak Ditemukan',
+                message: 'Akun pengguna toko tidak ditemukan.',
+                statusCode: 404,
+                errorCode: 'ERR_USER_NOT_FOUND'
+            );
+        }
+
+        $tenants = DB::table('tenant_users as tu')
+            ->join('tenants as t', 't.id', '=', 'tu.tenant_id')
+            ->where('tu.user_id', $id)
+            ->select('t.id', 't.name', 't.slug', 't.status as tenant_status', 'tu.membership_status', 'tu.joined_at')
+            ->get();
+
+        $branches = DB::table('user_branch_access as uba')
+            ->join('branches as b', 'b.id', '=', 'uba.branch_id')
+            ->where('uba.user_id', $id)
+            ->select('uba.tenant_id', 'b.id as branch_id', 'b.name as branch_name')
+            ->get()
+            ->groupBy('tenant_id');
+
+        $tenantsWithBranches = $tenants->map(function ($t) use ($branches) {
+            $assigned = ($branches->get($t->id) ?? collect())->pluck('branch_name')->values()->all();
+            return [
+                'id' => (int) $t->id,
+                'name' => $t->name,
+                'slug' => $t->slug,
+                'tenant_status' => $t->tenant_status,
+                'membership_status' => $t->membership_status,
+                'joined_at' => $t->joined_at,
+                'branches' => empty($assigned) ? ['Semua Cabang'] : $assigned,
+            ];
+        })->values();
+
+        $sessions = DB::table('personal_access_tokens')
+            ->where('tokenable_type', User::class)
+            ->where('tokenable_id', $id)
+            ->orderByDesc('last_used_at')
+            ->orderByDesc('id')
+            ->get(['id', 'name', 'last_used_at', 'created_at']);
+
+        $activities = DB::table('activity_logs as al')
+            ->leftJoin('tenants as t', 't.id', '=', 'al.tenant_id')
+            ->where('al.user_id', $id)
+            ->orderByDesc('al.id')
+            ->limit(30)
+            ->get([
+                'al.id',
+                'al.action',
+                'al.module',
+                'al.description',
+                'al.ip_address',
+                'al.created_at',
+                't.name as tenant_name',
+            ]);
+
+        return ApiResponse::success([
+            'user' => $user,
+            'tenants' => $tenantsWithBranches,
+            'sessions' => $sessions,
+            'activities' => $activities,
+        ], 'Detail pengguna toko berhasil dimuat.');
+    }
+
+    /**
+     * Ubah status akun pengguna toko (active / inactive / suspended) + cabut sesi otomatis saat nonaktif/blokir.
+     * POST /api/v2/platform/users/{id}/status
+     */
+    public function updateTenantUserStatus(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
+            return $err;
+        }
+
+        $validated = $request->validate([
+            'status' => ['required', 'in:active,inactive,suspended'],
+            'reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $target = User::query()
+            ->where('id', $id)
+            ->whereNotIn('role', self::PLATFORM_STAFF_ROLES)
+            ->first();
+
+        if (!$target) {
+            return ApiResponse::error(
+                title: 'Pengguna Tidak Ditemukan',
+                message: 'Akun pengguna toko tidak ditemukan atau termasuk staf platform.',
+                statusCode: 404,
+                errorCode: 'ERR_USER_NOT_FOUND'
+            );
+        }
+
+        $oldStatus = $target->status;
+        $target->update(['status' => $validated['status']]);
+
+        $revokedTokens = 0;
+        if ($validated['status'] !== 'active') {
+            $revokedTokens = $target->tokens()->delete();
+        }
+
+        $actor = $request->user();
+        $primaryTenantId = DB::table('tenant_users')->where('user_id', $target->id)->value('tenant_id');
+        DB::table('activity_logs')->insert([
+            'tenant_id' => $primaryTenantId,
+            'user_id' => $actor?->id,
+            'action' => 'platform.user.status_changed',
+            'module' => 'platform',
+            'description' => "Status akun {$target->name} ({$target->email}) diubah dari {$oldStatus} ke {$validated['status']}. Alasan: {$validated['reason']}",
+            'ip_address' => $request->ip(),
+            'created_at' => now(),
+        ]);
+
+        return ApiResponse::success([
+            'id' => $target->id,
+            'status' => $target->status,
+            'revoked_tokens_count' => $revokedTokens,
+        ], 'Status akun pengguna berhasil diperbarui.');
+    }
+
+    /**
+     * Cabut paksa sesi/perangkat aktif pengguna toko (Force Logout).
+     * POST /api/v2/platform/users/{id}/revoke-sessions
+     */
+    public function revokeTenantUserSessions(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
+            return $err;
+        }
+
+        $validated = $request->validate([
+            'token_id' => ['nullable', 'integer'],
+        ]);
+
+        $target = User::query()
+            ->where('id', $id)
+            ->whereNotIn('role', self::PLATFORM_STAFF_ROLES)
+            ->first();
+
+        if (!$target) {
+            return ApiResponse::error(
+                title: 'Pengguna Tidak Ditemukan',
+                message: 'Akun pengguna toko tidak ditemukan.',
+                statusCode: 404,
+                errorCode: 'ERR_USER_NOT_FOUND'
+            );
+        }
+
+        if (!empty($validated['token_id'])) {
+            $revoked = $target->tokens()->where('id', (int) $validated['token_id'])->delete();
+        } else {
+            $revoked = $target->tokens()->delete();
+        }
+
+        $actor = $request->user();
+        $primaryTenantId = DB::table('tenant_users')->where('user_id', $target->id)->value('tenant_id');
+        DB::table('activity_logs')->insert([
+            'tenant_id' => $primaryTenantId,
+            'user_id' => $actor?->id,
+            'action' => 'platform.user.sessions_revoked',
+            'module' => 'platform',
+            'description' => "Sesi login pengguna {$target->name} ({$target->email}) dicabut paksa oleh Console ({$revoked} sesi).",
+            'ip_address' => $request->ip(),
+            'created_at' => now(),
+        ]);
+
+        return ApiResponse::success([
+            'id' => $target->id,
+            'revoked_tokens_count' => $revoked,
+        ], 'Sesi perangkat pengguna berhasil dicabut.');
+    }
+
+    /**
+     * Reset kata sandi darurat pengguna toko dari Console + cabut seluruh sesi lama.
+     * POST /api/v2/platform/users/{id}/reset-password
+     */
+    public function resetTenantUserPassword(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
+            return $err;
+        }
+
+        $validated = $request->validate([
+            'password' => ['required', 'string', 'min:6', 'confirmed'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $target = User::query()
+            ->where('id', $id)
+            ->whereNotIn('role', self::PLATFORM_STAFF_ROLES)
+            ->first();
+
+        if (!$target) {
+            return ApiResponse::error(
+                title: 'Pengguna Tidak Ditemukan',
+                message: 'Akun pengguna toko tidak ditemukan.',
+                statusCode: 404,
+                errorCode: 'ERR_USER_NOT_FOUND'
+            );
+        }
+
+        $target->update(['password' => Hash::make($validated['password'])]);
+        $revoked = $target->tokens()->delete();
+
+        $actor = $request->user();
+        $primaryTenantId = DB::table('tenant_users')->where('user_id', $target->id)->value('tenant_id');
+        $reason = trim((string) ($validated['reason'] ?? 'Reset darurat via Platform Console'));
+        DB::table('activity_logs')->insert([
+            'tenant_id' => $primaryTenantId,
+            'user_id' => $actor?->id,
+            'action' => 'platform.user.password_reset',
+            'module' => 'platform',
+            'description' => "Kata sandi {$target->name} ({$target->email}) direset dari Console ({$revoked} sesi dicabut). Catatan: {$reason}",
+            'ip_address' => $request->ip(),
+            'created_at' => now(),
+        ]);
+
+        return ApiResponse::success([
+            'id' => $target->id,
+            'revoked_tokens_count' => $revoked,
+        ], 'Kata sandi pengguna berhasil direset dan seluruh sesi lama telah dicabut.');
+    }
+
+    /**
+     * Monitoring User Activity lintas tenant: login terakhir, pengguna tidak aktif, jumlah user per tenant, akun terblokir, dan aktivitas penting.
+     * GET /api/v2/platform/user-activity
+     */
+    public function userActivity(Request $request): JsonResponse
+    {
+        if ($err = $this->ensurePlatformRoles($request, ['super_admin', 'platform_support'])) {
+            return $err;
+        }
+
+        $baseUsers = DB::table('users')->whereNotIn('role', self::PLATFORM_STAFF_ROLES);
+
+        $totalUsers = (clone $baseUsers)->count();
+        $activeUsers = (clone $baseUsers)->where('status', 'active')->count();
+        $blockedUsers = (clone $baseUsers)->whereIn('status', ['inactive', 'suspended'])->count();
+        $inactive30dUsers = (clone $baseUsers)
+            ->where('status', 'active')
+            ->where(function ($q) {
+                $q->whereNull('last_login_at')
+                    ->orWhere('last_login_at', '<', now()->subDays(30));
+            })
+            ->count();
+
+        $tenantUserIds = (clone $baseUsers)->pluck('id')->all();
+        $activeSessionsTotal = empty($tenantUserIds)
+            ? 0
+            : DB::table('personal_access_tokens')
+                ->where('tokenable_type', User::class)
+                ->whereIn('tokenable_id', $tenantUserIds)
+                ->count();
+
+        $usersPerTenant = DB::table('tenants as t')
+            ->leftJoin('tenant_users as tu', 'tu.tenant_id', '=', 't.id')
+            ->leftJoin('users as u', function ($join) {
+                $join->on('u.id', '=', 'tu.user_id')
+                    ->whereNotIn('u.role', self::PLATFORM_STAFF_ROLES);
+            })
+            ->groupBy('t.id', 't.name', 't.slug', 't.status')
+            ->select(
+                't.id as tenant_id',
+                't.name as tenant_name',
+                't.slug',
+                't.status as tenant_status',
+                DB::raw('COUNT(DISTINCT u.id) as total_users'),
+                DB::raw("COUNT(DISTINCT CASE WHEN u.status = 'active' THEN u.id END) as active_users")
+            )
+            ->orderByDesc('total_users')
+            ->limit(25)
+            ->get();
+
+        $recentLogins = DB::table('users as u')
+            ->whereNotIn('u.role', self::PLATFORM_STAFF_ROLES)
+            ->whereNotNull('u.last_login_at')
+            ->orderByDesc('u.last_login_at')
+            ->limit(20)
+            ->get(['u.id', 'u.name', 'u.email', 'u.role', 'u.status', 'u.last_login_at']);
+
+        $inactiveUsers = DB::table('users as u')
+            ->whereNotIn('u.role', self::PLATFORM_STAFF_ROLES)
+            ->where(function ($q) {
+                $q->whereNull('u.last_login_at')
+                    ->orWhere('u.last_login_at', '<', now()->subDays(30));
+            })
+            ->orderBy('u.last_login_at')
+            ->limit(20)
+            ->get(['u.id', 'u.name', 'u.email', 'u.role', 'u.status', 'u.last_login_at', 'u.created_at']);
+
+        $recentActivities = DB::table('activity_logs as al')
+            ->leftJoin('users as u', 'u.id', '=', 'al.user_id')
+            ->leftJoin('tenants as t', 't.id', '=', 'al.tenant_id')
+            ->orderByDesc('al.id')
+            ->limit(50)
+            ->get([
+                'al.id',
+                'al.action',
+                'al.module',
+                'al.description',
+                'al.ip_address',
+                'al.created_at',
+                'u.name as user_name',
+                'u.email as user_email',
+                't.name as tenant_name',
+            ]);
+
+        return ApiResponse::success([
+            'summary' => [
+                'total_users' => $totalUsers,
+                'active_users' => $activeUsers,
+                'inactive_30d_users' => $inactive30dUsers,
+                'blocked_users' => $blockedUsers,
+                'active_sessions_total' => $activeSessionsTotal,
+            ],
+            'users_per_tenant' => $usersPerTenant,
+            'recent_logins' => $recentLogins,
+            'inactive_users' => $inactiveUsers,
+            'recent_activities' => $recentActivities,
+        ], 'Data aktivitas pengguna lintas ekosistem berhasil dimuat.');
     }
 }

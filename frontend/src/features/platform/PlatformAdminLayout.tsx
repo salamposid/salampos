@@ -17,6 +17,7 @@ import {
   TrendingUp,
   LifeBuoy,
   UserCog,
+  Users,
   Server,
   StickyNote,
   Bell,
@@ -88,6 +89,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
       title: 'Manajemen Pelanggan',
       items: [
         { id: 'tenants' as PlatformTabType, label: 'Organisasi & Tenant', icon: Building2 },
+        { id: 'users' as PlatformTabType, label: 'Pengguna Toko', icon: Users },
         { id: 'tickets' as PlatformTabType, label: 'Tiket Bantuan', icon: LifeBuoy },
       ],
     },
