@@ -337,13 +337,6 @@ export const TenantAuditScreen: React.FC = () => {
             <span className={activeDomain === 'platform' ? 'text-white' : 'text-slate-700'}>
               Aktivitas dengan Platform (Ekosistem SalamPOS)
             </span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
-                activeDomain === 'platform' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-              }`}
-            >
-              {(payload?.platform_activities.length ?? 0).toLocaleString('id-ID')}
-            </span>
           </button>
         </div>
 
