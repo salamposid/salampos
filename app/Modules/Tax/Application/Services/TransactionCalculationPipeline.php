@@ -103,22 +103,55 @@ class TransactionCalculationPipeline
             ];
         }
 
+        // FIN-08: Baca pengaturan kalkulasi tenant dari calculation_settings jika tersedia
+        $calcSettings = DB::table('calculation_settings')
+            ->where('tenant_id', $tenantId)
+            ->first();
+        $taxCalcMethod = $calcSettings->tax_calculation_method ?? 'row_level';
+        $discountCalcMethod = $calcSettings->discount_calculation_method ?? 'compound';
+        $calcTaxAfterDiscount = $calcSettings ? (bool) $calcSettings->calculate_tax_after_discount : true;
+        $defaultServiceChargeTaxable = $calcSettings ? (bool) $calcSettings->service_charge_taxable : null;
+
         // 3. Evaluasi Diskon Transaksi Global
         $afterItemDiscountTotal = max(0.0, $rawSubtotal - $totalItemDiscounts);
+        $globalDiscountBase = ($discountCalcMethod === 'cumulative') ? $rawSubtotal : $afterItemDiscountTotal;
         $globalDiscount = $transactionDiscountAmount;
         if ($transactionDiscountPercent > 0) {
-            $globalDiscount += round(($afterItemDiscountTotal * $transactionDiscountPercent) / 100, 4);
+            $globalDiscount += round(($globalDiscountBase * $transactionDiscountPercent) / 100, 4);
         }
         $globalDiscount = min($afterItemDiscountTotal, $globalDiscount);
         $totalDiscounts = $totalItemDiscounts + $globalDiscount;
 
-        // 4. Biaya Tambahan (Additional Charges)
+        // 4. Biaya Tambahan (Additional Charges) — FIN-09: utamakan konfigurasi server additional_charge_types
         $totalAdditionalCharges = 0.0;
         $taxableAdditionalCharges = 0.0;
+        $chargeTypeIds = array_values(array_unique(array_filter(array_map(
+            fn ($c) => !empty($c['charge_type_id']) ? (int) $c['charge_type_id'] : null,
+            $additionalCharges
+        ))));
+        $serverChargeTypes = !empty($chargeTypeIds)
+            ? DB::table('additional_charge_types')
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->whereIn('id', $chargeTypeIds)
+                ->pluck('is_taxable', 'id')
+                ->toArray()
+            : [];
+
         foreach ($additionalCharges as $charge) {
             $amount = (float) ($charge['amount'] ?? 0.0);
             $totalAdditionalCharges += $amount;
-            if (!empty($charge['is_taxable'])) {
+            $typeId = !empty($charge['charge_type_id']) ? (int) $charge['charge_type_id'] : null;
+
+            if ($typeId !== null && array_key_exists($typeId, $serverChargeTypes)) {
+                $isChargeTaxable = (bool) $serverChargeTypes[$typeId];
+            } elseif ($defaultServiceChargeTaxable !== null && !array_key_exists('is_taxable', $charge)) {
+                $isChargeTaxable = $defaultServiceChargeTaxable;
+            } else {
+                $isChargeTaxable = !empty($charge['is_taxable']);
+            }
+
+            if ($isChargeTaxable) {
                 $taxableAdditionalCharges += $amount;
             }
         }
@@ -136,23 +169,38 @@ class TransactionCalculationPipeline
                 : 0.0;
 
             $finalItemNet = max(0.0, $itemNet - $itemShareOfGlobalDiscount);
+            $taxBase = $calcTaxAfterDiscount ? $finalItemNet : (float) $calcItem['subtotal'];
 
             if ($isInclusive && $taxRateDecimal > 0) {
-                $itemDpp = round($finalItemNet / (1 + $taxRateDecimal), 4);
-                $itemTax = round($finalItemNet - $itemDpp, 4);
+                $itemDpp = round($taxBase / (1 + $taxRateDecimal), 4);
+                $itemTax = round($taxBase - $itemDpp, 4);
             } else {
-                $itemDpp = $finalItemNet;
+                $itemDpp = $taxBase;
                 $itemTax = round($itemDpp * $taxRateDecimal, 4);
             }
 
             $calcItem['dpp_amount'] = $itemDpp;
             $calcItem['tax_amount'] = $itemTax;
-            $calcItem['total'] = $isInclusive ? $finalItemNet : ($itemDpp + $itemTax);
+            $calcItem['total'] = $isInclusive ? $finalItemNet : ($finalItemNet + $itemTax);
 
             $totalDpp += $itemDpp;
             $totalTax += $itemTax;
         }
         unset($calcItem);
+
+        // Bila tax_calculation_method = 'total_level', hitung ulang pajak pada total agregat agar tidak terjadi selisih pembulatan per baris
+        if ($taxCalcMethod === 'total_level' && $taxRateDecimal > 0) {
+            $aggregateTaxBase = $calcTaxAfterDiscount
+                ? max(0.0, $afterItemDiscountTotal - $globalDiscount)
+                : $rawSubtotal;
+            if ($isInclusive) {
+                $totalDpp = round($aggregateTaxBase / (1 + $taxRateDecimal), 4);
+                $totalTax = round($aggregateTaxBase - $totalDpp, 4);
+            } else {
+                $totalDpp = $aggregateTaxBase;
+                $totalTax = round($totalDpp * $taxRateDecimal, 4);
+            }
+        }
 
         // Tambahkan pajak atas biaya tambahan jika ada
         if ($taxableAdditionalCharges > 0 && $taxRateDecimal > 0) {
