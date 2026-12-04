@@ -104,7 +104,9 @@ class MovingAverageCostService
     }
 
     /**
-     * Kurangi valuasi persediaan saat barang keluar (HPP tidak berubah, hanya kuantitas dan total value)
+     * Kurangi valuasi persediaan saat barang keluar (HPP tidak berubah, hanya kuantitas dan total value).
+     * Bila saldo biaya belum tersedia (misal penjualan saat stok 0/minus), buat saldo biaya negatif
+     * menggunakan HPP referensi terakhir milik tenant agar HPP dan valuasi stok minus tetap konsisten.
      */
     public function reduceOnOutbound(
         int $tenantId,
@@ -120,19 +122,83 @@ class MovingAverageCostService
             ->first();
 
         if (!$costBalance) {
-            return 0.0;
+            $fallbackCost = $this->resolveFallbackUnitCost($tenantId, $productVariantId);
+            $newQty = -$outboundQty;
+            $newTotalValue = round($newQty * $fallbackCost, 4);
+
+            InventoryCostBalance::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'warehouse_id' => $warehouseId,
+                'product_variant_id' => $productVariantId,
+                'total_quantity' => $newQty,
+                'total_value' => $newTotalValue,
+                'moving_average_cost' => $fallbackCost,
+                'last_calculated_at' => now(),
+            ]);
+
+            return $fallbackCost;
         }
 
         $currentCost = (float) $costBalance->moving_average_cost;
+        if ($currentCost <= 0.0 && (float) $costBalance->total_quantity <= 0.0) {
+            $fallbackCost = $this->resolveFallbackUnitCost($tenantId, $productVariantId);
+            if ($fallbackCost > 0.0) {
+                $currentCost = $fallbackCost;
+            }
+        }
+
         $newQty = (float) $costBalance->total_quantity - $outboundQty;
         $newTotalValue = round($newQty * $currentCost, 4);
 
         $costBalance->update([
             'total_quantity' => $newQty,
             'total_value' => $newTotalValue,
+            'moving_average_cost' => $currentCost,
             'last_calculated_at' => now(),
         ]);
 
         return $currentCost;
+    }
+
+    /**
+     * Resolusi HPP referensi berbasis riwayat biaya resmi milik tenant (bukan harga jual):
+     * 1. Saldo biaya varian yang sama pada gudang lain di tenant yang sama.
+     * 2. Transaksi persediaan terakhir dengan unit_cost > 0.
+     * 3. Cost layer terakhir dengan unit_cost > 0.
+     */
+    protected function resolveFallbackUnitCost(int $tenantId, int $productVariantId): float
+    {
+        $otherWarehouseCost = InventoryCostBalance::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('product_variant_id', $productVariantId)
+            ->where('moving_average_cost', '>', 0)
+            ->orderByDesc('last_calculated_at')
+            ->value('moving_average_cost');
+
+        if ($otherWarehouseCost !== null && (float) $otherWarehouseCost > 0) {
+            return round((float) $otherWarehouseCost, 4);
+        }
+
+        $lastTxCost = DB::table('inventory_transactions')
+            ->where('tenant_id', $tenantId)
+            ->where('product_variant_id', $productVariantId)
+            ->where('unit_cost', '>', 0)
+            ->orderByDesc('id')
+            ->value('unit_cost');
+
+        if ($lastTxCost !== null && (float) $lastTxCost > 0) {
+            return round((float) $lastTxCost, 4);
+        }
+
+        $lastLayerCost = DB::table('inventory_cost_layers')
+            ->where('tenant_id', $tenantId)
+            ->where('product_variant_id', $productVariantId)
+            ->where('unit_cost', '>', 0)
+            ->orderByDesc('id')
+            ->value('unit_cost');
+
+        return ($lastLayerCost !== null && (float) $lastLayerCost > 0)
+            ? round((float) $lastLayerCost, 4)
+            : 0.0;
     }
 }

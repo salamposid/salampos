@@ -163,57 +163,70 @@ class SupplierInvoiceService
                 referenceDoc: "Tagihan {$supplierInvoiceNumber} ({$invoiceNumber})"
             );
 
-            // 7. Posting Jurnal Double-Entry SAK EMKM ke General Ledger
+            // 7. Posting Jurnal Double-Entry SAK EMKM ke General Ledger secara atomik (tanpa menelan error)
             // Debit: Persediaan Barang / Beban Pembelian, Kredit: Utang Usaha
-            $inventoryCoa = ChartOfAccount::withoutGlobalScopes()
+            $mappings = \App\Modules\Finance\Domain\Models\AccountMapping::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->where(function ($q) {
-                    $q->where('account_name', 'like', '%Persediaan%')
-                      ->orWhere('account_name', 'like', '%Inventory%');
-                })
-                ->first();
+                ->pluck('account_id', 'event_type')
+                ->toArray();
 
-            $payableCoa = ChartOfAccount::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('type', 'liability')
-                ->where(function ($q) {
-                    $q->where('account_name', 'like', '%Utang Usaha%')
-                      ->orWhere('account_name', 'like', '%Hutang Usaha%');
-                })
-                ->first();
+            $inventoryCoaId = !empty($mappings['inventory_asset'])
+                ? (int) $mappings['inventory_asset']
+                : (int) (ChartOfAccount::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->where(function ($q) {
+                        $q->where('account_name', 'like', '%Persediaan%')
+                          ->orWhere('account_name', 'like', '%Inventory%');
+                    })
+                    ->value('id') ?? 0);
 
-            if ($inventoryCoa && $payableCoa) {
-                try {
-                    $this->glService->postJournal(
-                        tenantId: $tenantId,
-                        lines: [
-                            [
-                                'account_id' => $inventoryCoa->id,
-                                'debit' => $totalAmount,
-                                'credit' => 0.0,
-                                'description' => "Pengakuan Pembelian Barang {$invoiceNumber} dari {$supplier->name}",
-                                'branch_id' => $branchId,
-                            ],
-                            [
-                                'account_id' => $payableCoa->id,
-                                'debit' => 0.0,
-                                'credit' => $totalAmount,
-                                'description' => "Kewajiban Utang Tagihan {$supplierInvoiceNumber}",
-                                'branch_id' => $branchId,
-                            ],
-                        ],
-                        entryType: 'auto',
-                        sourceType: 'purchase_invoice',
-                        sourceId: $invoice->id,
-                        referenceNumber: $invoiceNumber,
-                        description: "Faktur Pembelian {$supplierInvoiceNumber}: {$supplier->name}",
-                        branchId: $branchId,
-                        userId: $userId,
-                        entryDate: $invoiceDate
+            $payableCoaId = !empty($mappings['accounts_payable'])
+                ? (int) $mappings['accounts_payable']
+                : (int) (ChartOfAccount::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->where('type', 'liability')
+                    ->where(function ($q) {
+                        $q->where('account_name', 'like', '%Utang Usaha%')
+                          ->orWhere('account_name', 'like', '%Hutang Usaha%');
+                    })
+                    ->value('id') ?? 0);
+
+            if ($totalAmount > 0.0001) {
+                if ($inventoryCoaId <= 0 || $payableCoaId <= 0) {
+                    throw new RuntimeException(
+                        "Pemetaan akun Persediaan atau Utang Usaha belum lengkap untuk tenant #{$tenantId}. Pembuatan faktur pemasok dibatalkan."
                     );
-                } catch (\Throwable $e) {
-                    Log::warning("Posting GL Supplier Invoice failed: " . $e->getMessage());
                 }
+
+                $this->glService->postJournal(
+                    tenantId: $tenantId,
+                    lines: [
+                        [
+                            'account_id' => $inventoryCoaId,
+                            'debit' => $totalAmount,
+                            'credit' => 0.0,
+                            'description' => "Pengakuan Pembelian Barang {$invoiceNumber} dari {$supplier->name}",
+                            'branch_id' => $branchId,
+                        ],
+                        [
+                            'account_id' => $payableCoaId,
+                            'debit' => 0.0,
+                            'credit' => $totalAmount,
+                            'description' => "Kewajiban Utang Tagihan {$supplierInvoiceNumber}",
+                            'branch_id' => $branchId,
+                        ],
+                    ],
+                    entryType: 'auto',
+                    sourceType: 'purchase_invoice',
+                    sourceId: $invoice->id,
+                    referenceNumber: $invoiceNumber,
+                    description: "Faktur Pembelian {$supplierInvoiceNumber}: {$supplier->name}",
+                    branchId: $branchId,
+                    userId: $userId,
+                    entryDate: $invoiceDate
+                );
             }
 
             // 8. Tulis Domain Event ke Transactional Outbox

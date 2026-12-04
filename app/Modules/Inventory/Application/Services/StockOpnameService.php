@@ -165,30 +165,47 @@ class StockOpnameService
                 throw new RuntimeException("Sesi stok opname dengan status '{$stockCount->status}' tidak dapat diedit lagi.");
             }
 
+            if (empty($items)) {
+                throw new RuntimeException("Daftar item hasil hitung fisik tidak boleh kosong.");
+            }
+
+            $updatedCount = 0;
             foreach ($items as $itemInput) {
-                $itemId = (int) $itemInput['item_id'];
-                $countedQty = (float) $itemInput['counted_qty'];
+                $itemId = (int) ($itemInput['item_id'] ?? 0);
+                $countedQty = (float) ($itemInput['counted_qty'] ?? -1);
                 $notes = $itemInput['notes'] ?? null;
+
+                if ($countedQty < 0) {
+                    throw new RuntimeException("Jumlah hitung fisik untuk item #{$itemId} tidak boleh bernilai negatif.");
+                }
 
                 $countItem = StockCountItem::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('stock_count_id', $stockCount->id)
                     ->where('id', $itemId)
+                    ->lockForUpdate()
                     ->first();
 
-                if ($countItem) {
-                    $systemQty = (float) $countItem->system_qty;
-                    $varianceQty = round($countedQty - $systemQty, 6);
-                    $unitCost = (float) $countItem->unit_cost;
-                    $varianceCost = round($varianceQty * $unitCost, 4);
-
-                    $countItem->update([
-                        'counted_qty' => $countedQty,
-                        'variance_qty' => $varianceQty,
-                        'variance_cost' => $varianceCost,
-                        'notes' => $notes ?? $countItem->notes,
-                    ]);
+                if (!$countItem) {
+                    throw new RuntimeException("Item stok opname #{$itemId} tidak ditemukan pada sesi {$stockCount->count_number}.");
                 }
+
+                $systemQty = (float) $countItem->system_qty;
+                $varianceQty = round($countedQty - $systemQty, 6);
+                $unitCost = (float) $countItem->unit_cost;
+                $varianceCost = round($varianceQty * $unitCost, 4);
+
+                $countItem->update([
+                    'counted_qty' => $countedQty,
+                    'variance_qty' => $varianceQty,
+                    'variance_cost' => $varianceCost,
+                    'notes' => $notes ?? $countItem->notes,
+                ]);
+                $updatedCount++;
+            }
+
+            if ($updatedCount !== count($items)) {
+                throw new RuntimeException("Tidak semua item stok opname berhasil diperbarui.");
             }
 
             $stockCount->update([
