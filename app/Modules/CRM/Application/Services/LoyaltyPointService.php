@@ -82,7 +82,34 @@ class LoyaltyPointService
                 return null;
             }
 
-            // Anti-fraud: Batas maksimal transaksi perolehan poin per hari per member
+            // Kunci akun loyalty lebih dulu agar pengecekan idempotensi (CRM-02) & batas harian (CRM-08) aman dari race condition
+            $account = LoyaltyAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
+                ->where('loyalty_program_id', $program->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$account) {
+                $account = $this->getOrCreateAccount($tenantId, $customerId);
+                $account = LoyaltyAccount::withoutGlobalScopes()
+                    ->where('id', $account->id)
+                    ->lockForUpdate()
+                    ->first();
+            }
+
+            // CRM-02: Idempotency check per (tenant_id, source_type='Sale', source_id, transaction_type='earn')
+            $existingEarn = LoyaltyTransaction::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('source_type', 'Sale')
+                ->where('source_id', (int) $saleId)
+                ->where('transaction_type', 'earn')
+                ->first();
+            if ($existingEarn) {
+                return $existingEarn;
+            }
+
+            // Anti-fraud: Batas maksimal transaksi perolehan poin per hari per member (terkunci di bawah lock akun — CRM-08)
             $maxPerDay = $this->resolveMaxTransactionsPerDay($tenantId);
             if ($maxPerDay > 0) {
                 $todayEarnCount = LoyaltyTransaction::withoutGlobalScopes()
@@ -106,17 +133,6 @@ class LoyaltyPointService
             $earnedPoints = floor($basePoints * $multiplier);
             if ($earnedPoints <= 0) {
                 return null;
-            }
-
-            $account = LoyaltyAccount::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('customer_id', $customerId)
-                ->where('loyalty_program_id', $program->id)
-                ->lockForUpdate()
-                ->first();
-
-            if (!$account) {
-                $account = $this->getOrCreateAccount($tenantId, $customerId);
             }
 
             $newCurrent = (float) $account->current_points + $earnedPoints;
@@ -166,6 +182,23 @@ class LoyaltyPointService
 
             if (!$account) {
                 $account = $this->getOrCreateAccount($tenantId, $customerId);
+            }
+
+            // CRM-02: Idempotency check agar penukaran poin untuk transaksi penjualan yang sama tidak memotong 2x
+            $existingRedeem = LoyaltyTransaction::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('source_type', 'Sale')
+                ->where('source_id', (int) $saleId)
+                ->where('transaction_type', 'redeem')
+                ->first();
+            if ($existingRedeem) {
+                $redeemedAmt = abs((float) $existingRedeem->points);
+                return [
+                    'points_redeemed' => $redeemedAmt,
+                    'discount_amount' => round($redeemedAmt * (float) $program->redemption_value, 2),
+                    'balance_after' => (float) $existingRedeem->balance_after,
+                    'transaction_id' => $existingRedeem->id,
+                ];
             }
 
             $currentPoints = (float) $account->current_points;

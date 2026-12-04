@@ -117,12 +117,21 @@ class PricingEngineService
             }
         }
 
-        // Fallback jika tidak ada price list assignment sama sekali, cari item di price_list manapun yang aktif
+        // Fallback jika tidak ada price list assignment sama sekali, cari item di price_list manapun yang aktif & masih berlaku (CRM-06)
+        $now = now();
         $fallbackItem = DB::table('price_list_items')
             ->join('price_lists', 'price_list_items.price_list_id', '=', 'price_lists.id')
             ->where('price_list_items.tenant_id', $tenantId)
             ->where('price_list_items.product_variant_id', $productVariantId)
             ->where('price_lists.is_active', true)
+            ->where(function ($q) use ($now) {
+                $q->whereNull('price_list_items.valid_from')
+                    ->orWhere('price_list_items.valid_from', '<=', $now);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('price_list_items.valid_until')
+                    ->orWhere('price_list_items.valid_until', '>=', $now);
+            })
             ->when($unitId, fn($q) => $q->where('price_list_items.unit_id', $unitId))
             ->where('price_list_items.min_quantity', '<=', $quantity)
             ->where(function ($q) use ($quantity) {

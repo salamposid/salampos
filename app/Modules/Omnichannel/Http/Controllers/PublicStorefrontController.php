@@ -4,6 +4,7 @@ namespace App\Modules\Omnichannel\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Modules\Catalog\Application\Services\PricingEngineService;
 use App\Modules\Omnichannel\Application\Services\OmnichannelOrderService;
 use App\Modules\Omnichannel\Domain\Models\OnlineStore;
 use App\Modules\Omnichannel\Domain\Models\SalesChannel;
@@ -15,7 +16,8 @@ use Symfony\Component\HttpFoundation\Response;
 class PublicStorefrontController extends Controller
 {
     public function __construct(
-        protected OmnichannelOrderService $orderService
+        protected OmnichannelOrderService $orderService,
+        protected PricingEngineService $pricingEngine
     ) {}
 
     /**
@@ -64,8 +66,10 @@ class PublicStorefrontController extends Controller
         $warehouse = DB::table('warehouses')
             ->where('tenant_id', $store->tenant_id)
             ->where('id', $warehouseId)
-            ->select('id', 'name', 'address')
+            ->select('id', 'branch_id', 'name', 'address')
             ->first();
+        $warehouseBranchId = $warehouse?->branch_id ? (int) $warehouse->branch_id : null;
+        $salesChannelId = $webChannel ? (int) $webChannel->id : null;
 
         $products = DB::table('product_variants as pv')
             ->join('products as p', 'pv.product_id', '=', 'p.id')
@@ -75,21 +79,17 @@ class PublicStorefrontController extends Controller
                 $join->on('ib.product_variant_id', '=', 'pv.id')
                     ->where('ib.warehouse_id', '=', $warehouseId);
             })
-            ->leftJoin('price_list_items as pli', function ($join) {
-                $join->on('pli.product_variant_id', '=', 'pv.id')
-                    ->where('pli.min_quantity', '<=', 1);
-            })
             ->where('p.tenant_id', $store->tenant_id)
             ->where('p.is_active', true)
             ->where('pv.is_active', true)
             ->select(
                 'pv.id as product_variant_id',
+                'pv.base_unit_id',
                 'p.id as product_id',
                 'p.product_name',
                 'p.image_url',
                 'pv.variant_name',
                 'pv.sku',
-                DB::raw('CAST(COALESCE(pli.unit_price, 0) AS UNSIGNED) as price'),
                 DB::raw('GREATEST(0, CAST(COALESCE(ib.available_qty, 0) AS SIGNED)) as stock_available'),
                 DB::raw("COALESCE(pc.name, 'Umum') as category"),
                 DB::raw("COALESCE(u.unit_symbol, 'PCS') as unit_symbol")
@@ -97,6 +97,19 @@ class PublicStorefrontController extends Controller
             ->orderBy('p.product_name')
             ->get()
             ->unique('product_variant_id')
+            ->map(function ($item) use ($store, $warehouseBranchId, $salesChannelId) {
+                $resolved = $this->pricingEngine->resolvePrice(
+                    tenantId: (int) $store->tenant_id,
+                    productVariantId: (int) $item->product_variant_id,
+                    unitId: $item->base_unit_id ? (int) $item->base_unit_id : null,
+                    quantity: 1.0,
+                    branchId: $warehouseBranchId,
+                    salesChannelId: $salesChannelId
+                );
+                $item->price = (int) round((float) $resolved['unit_price']);
+                unset($item->base_unit_id);
+                return $item;
+            })
             ->values();
 
         $catalogConfig = $this->readWebstoreCatalogConfig($store->tenant_id);
@@ -215,6 +228,12 @@ class PublicStorefrontController extends Controller
         }
 
         $warehouseId = (int) $settings['default_warehouse_id'];
+        $warehouseBranchId = DB::table('warehouses')
+            ->where('tenant_id', $store->tenant_id)
+            ->where('id', $warehouseId)
+            ->value('branch_id');
+        $warehouseBranchId = $warehouseBranchId ? (int) $warehouseBranchId : null;
+        $salesChannelId = $webChannel ? (int) $webChannel->id : null;
         $catalogConfig = $this->readWebstoreCatalogConfig($store->tenant_id);
         $resolvedItems = [];
         $computedSubtotal = 0.0;
@@ -237,15 +256,11 @@ class PublicStorefrontController extends Controller
 
             $variantRow = DB::table('product_variants as pv')
                 ->join('products as p', 'pv.product_id', '=', 'p.id')
-                ->leftJoin('price_list_items as pli', function ($join) {
-                    $join->on('pli.product_variant_id', '=', 'pv.id')
-                        ->where('pli.min_quantity', '<=', 1);
-                })
                 ->where('pv.id', $variantId)
                 ->where('p.tenant_id', $store->tenant_id)
                 ->where('p.is_active', true)
                 ->where('pv.is_active', true)
-                ->select('pv.id', DB::raw('COALESCE(pli.unit_price, 0) as unit_price'))
+                ->select('pv.id', 'pv.base_unit_id')
                 ->first();
 
             if (!$variantRow) {
@@ -256,7 +271,17 @@ class PublicStorefrontController extends Controller
                 );
             }
 
-            $unitPrice = (float) $variantRow->unit_price;
+            // CRM-01: Gunakan PricingEngineService resmi agar harga storefront konsisten dengan POS
+            $priceData = $this->pricingEngine->resolvePrice(
+                tenantId: (int) $store->tenant_id,
+                productVariantId: $variantId,
+                unitId: $variantRow->base_unit_id ? (int) $variantRow->base_unit_id : null,
+                quantity: $qty,
+                branchId: $warehouseBranchId,
+                salesChannelId: $salesChannelId
+            );
+
+            $unitPrice = (float) $priceData['unit_price'];
             $computedSubtotal += ($unitPrice * $qty);
             $resolvedItems[] = [
                 'product_variant_id' => $variantId,

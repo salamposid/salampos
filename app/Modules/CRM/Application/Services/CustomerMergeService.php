@@ -64,43 +64,84 @@ class CustomerMergeService
                 ->where('customer_id', $source->id)
                 ->update(['customer_id' => $target->id]);
 
-            // 2. Gabungkan Poin Loyalitas & Pindahkan Riwayat Transaksi Poin
+            // 2. Gabungkan SELURUH Akun Loyalitas & Pindahkan SELURUH Riwayat Transaksi Poin (meski saldo = 0 — CRM-03)
             $pointsMoved = 0.0;
-            $sourceAccount = LoyaltyAccount::withoutGlobalScopes()
+            $sourceAccounts = LoyaltyAccount::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('customer_id', $source->id)
                 ->lockForUpdate()
-                ->first();
+                ->get();
 
-            $targetAccount = $this->loyaltyService->getOrCreateAccount($tenantId, $target->id);
+            foreach ($sourceAccounts as $sourceAccount) {
+                $targetAccount = LoyaltyAccount::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('customer_id', $target->id)
+                    ->where('loyalty_program_id', $sourceAccount->loyalty_program_id)
+                    ->lockForUpdate()
+                    ->first();
 
-            if ($sourceAccount && (float) $sourceAccount->current_points > 0) {
-                $pointsMoved = (float) $sourceAccount->current_points;
+                if (!$targetAccount) {
+                    $targetAccount = LoyaltyAccount::withoutGlobalScopes()->create([
+                        'tenant_id' => $tenantId,
+                        'customer_id' => $target->id,
+                        'loyalty_program_id' => $sourceAccount->loyalty_program_id,
+                        'current_points' => 0.0,
+                        'lifetime_points' => 0.0,
+                        'redeemed_points' => 0.0,
+                    ]);
+                }
+
+                $accPoints = (float) $sourceAccount->current_points;
+                $pointsMoved += $accPoints;
 
                 $targetAccount->update([
-                    'current_points' => (float) $targetAccount->current_points + $pointsMoved,
+                    'current_points' => (float) $targetAccount->current_points + $accPoints,
                     'lifetime_points' => (float) $targetAccount->lifetime_points + (float) $sourceAccount->lifetime_points,
                     'redeemed_points' => (float) $targetAccount->redeemed_points + (float) $sourceAccount->redeemed_points,
                 ]);
 
                 $sourceAccount->update([
                     'current_points' => 0.0,
+                    'lifetime_points' => 0.0,
+                    'redeemed_points' => 0.0,
                 ]);
 
-                // Alihkan semua transaksi loyalty ke target customer & account
                 LoyaltyTransaction::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('customer_id', $source->id)
+                    ->where('loyalty_account_id', $sourceAccount->id)
                     ->update([
                         'customer_id' => $target->id,
                         'loyalty_account_id' => $targetAccount->id,
                     ]);
             }
 
-            // 3. Pindahkan Akun Piutang / Rekening Pelanggan jika ada
+            // Pastikan seluruh transaksi loyalty tersisa milik source ikut berpindah ke target
+            $defaultTargetAccount = $this->loyaltyService->getOrCreateAccount($tenantId, $target->id);
+            LoyaltyTransaction::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $source->id)
+                ->update([
+                    'customer_id' => $target->id,
+                    'loyalty_account_id' => $defaultTargetAccount->id,
+                ]);
+
+            // 3. Pindahkan Akun Piutang, Penerima Barang, dan Piutang Usaha Pelanggan (CRM-10)
             $accountsMoved = 0;
             if (DB::getSchemaBuilder()->hasTable('customer_accounts')) {
                 $accountsMoved = DB::table('customer_accounts')
+                    ->where('tenant_id', $tenantId)
+                    ->where('customer_id', $source->id)
+                    ->update(['customer_id' => $target->id]);
+            }
+            if (DB::getSchemaBuilder()->hasTable('customer_recipients')) {
+                DB::table('customer_recipients')
+                    ->where('tenant_id', $tenantId)
+                    ->where('customer_id', $source->id)
+                    ->update(['customer_id' => $target->id]);
+            }
+            if (DB::getSchemaBuilder()->hasTable('receivables')) {
+                DB::table('receivables')
                     ->where('tenant_id', $tenantId)
                     ->where('customer_id', $source->id)
                     ->update(['customer_id' => $target->id]);

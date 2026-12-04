@@ -17,7 +17,7 @@ class CustomerRecipientController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $query = CustomerRecipient::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -43,7 +43,7 @@ class CustomerRecipientController extends Controller
     public function store(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'customer_id' => 'sometimes|nullable|integer|exists:customers,id',
@@ -89,7 +89,7 @@ class CustomerRecipientController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $recipient = CustomerRecipient::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -98,5 +98,18 @@ class CustomerRecipientController extends Controller
         $recipient->delete();
 
         return ApiResponse::success(null, 'Penerima barang berhasil dihapus.');
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+        return $tenantId;
     }
 }

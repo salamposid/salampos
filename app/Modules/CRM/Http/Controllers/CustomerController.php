@@ -37,7 +37,7 @@ class CustomerController
      */
     public function search(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $query = $request->query('q', '');
 
         $results = $this->searchService->search($tenantId, $query, (int) $request->query('limit', 10));
@@ -56,7 +56,7 @@ class CustomerController
             'amount' => ['required', 'numeric', 'min:0'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $evaluation = $this->creditCheckService->evaluateCredit(
             tenantId: $tenantId,
@@ -73,7 +73,7 @@ class CustomerController
      */
     public function index(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $search = $request->query('q');
         $verificationStatus = $request->query('verification_status');
         $trashed = $request->query('trashed');
@@ -138,7 +138,7 @@ class CustomerController
             'payment_term_days' => ['nullable', 'integer', 'min:0'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $settings = $this->settingsService->getSettings($tenantId);
         $normalizedPhone = PhoneNumber::normalizeE164($validated['phone'] ?? null);
         $phoneLast4 = PhoneNumber::last4($normalizedPhone);
@@ -247,7 +247,7 @@ class CustomerController
      */
     public function update(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $customer = Customer::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -396,7 +396,7 @@ class CustomerController
      */
     public function loyaltyInfo(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $customer = Customer::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -414,7 +414,7 @@ class CustomerController
      */
     public function merge(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
         $validated = $request->validate([
@@ -459,7 +459,7 @@ class CustomerController
      */
     public function mergeHistory(Request $request, ?int $id = null): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $history = $this->mergeService->getMergeHistory($tenantId, $id);
 
@@ -472,7 +472,7 @@ class CustomerController
      */
     public function getSettings(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $settings = $this->settingsService->getSettings($tenantId);
 
         return ApiResponse::success($settings, 'Pengaturan pelanggan dan loyalitas berhasil diambil.');
@@ -507,7 +507,7 @@ class CustomerController
             'recipientMode' => ['nullable', 'in:off,optional,required'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $saved = $this->settingsService->saveSettings($tenantId, $validated);
 
         return ApiResponse::success($saved, 'Pengaturan pelanggan, member, dan poin loyalitas berhasil disimpan.');
@@ -525,7 +525,7 @@ class CustomerController
      */
     public function resellerRegistrationLink(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $tenant = DB::table('tenants')
             ->where('id', $tenantId)
             ->first(['id', 'name', 'slug', 'business_code', 'phone', 'email', 'address', 'logo']);
@@ -609,7 +609,7 @@ class CustomerController
             'payment_term_days' => ['nullable', 'integer', 'min:0'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $customer = Customer::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', $id)
@@ -683,7 +683,7 @@ class CustomerController
             'reason' => ['required', 'string', 'max:500'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $customer = Customer::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', $id)
@@ -757,7 +757,7 @@ class CustomerController
             'mode' => ['nullable', 'in:soft,hard,auto'],
         ]);
 
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $mode = $validated['mode'] ?? (string) $request->query('mode', 'auto');
 
         try {
@@ -783,7 +783,7 @@ class CustomerController
      */
     public function restore(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? $request->header('X-Tenant-ID') ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         try {
             $customer = $this->deletionService->restore($tenantId, $id);
@@ -796,5 +796,18 @@ class CustomerController
                 errorCode: $e->errorCode
             );
         }
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+        return $tenantId;
     }
 }
