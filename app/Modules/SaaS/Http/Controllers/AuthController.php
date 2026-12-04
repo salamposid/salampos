@@ -4,6 +4,7 @@ namespace App\Modules\SaaS\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Models\User;
+use App\Modules\SaaS\Application\Services\ExperienceConfigurationService;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use App\Modules\SaaS\Application\Services\TenantOnboardingService;
 use Illuminate\Http\JsonResponse;
@@ -12,6 +13,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 class AuthController
@@ -30,6 +32,7 @@ class AuthController
             'store_name' => ['required', 'string', 'max:150'],
             'business_type' => ['nullable', 'in:retail,fnb,pharmacy,wholesale'],
             'city' => ['nullable', 'string', 'max:100'],
+            'experience_mode' => ['nullable', 'string', Rule::in(ExperienceConfigurationService::VALID_MODES)],
             'plan_code' => ['nullable', 'in:trial,starter,pro'],
             'device_identifier' => ['nullable', 'string', 'max:100'],
         ]);
@@ -80,6 +83,7 @@ class AuthController
                 'end_date' => $subscription->end_date,
             ],
             'business_type' => $provisioned['business_type'],
+            'experience_mode' => $provisioned['experience_mode'],
             'role' => 'owner',
             'roles' => ['owner'],
             'abilities' => $tokenAbilities,

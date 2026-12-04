@@ -404,7 +404,11 @@ export const App: React.FC = () => {
     }
     setIsOnboardingOpen(false);
     setAppContext('tenant');
-    navigateToBusinessTab('dashboard');
+    fetchExperienceConfig();
+    const nextRole = normalizeUserRole(userPayload?.role, userPayload?.email);
+    const targetTab: BusinessTab = canAccessBusinessTab(nextRole, 'dashboard') ? 'dashboard' : 'pos';
+    setActiveTabState(targetTab);
+    setHashRoute('tenant', targetTab);
   };
 
   // Rute Publik Pendaftaran Mandiri Reseller (tidak membutuhkan login)

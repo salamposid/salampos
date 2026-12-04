@@ -1,58 +1,58 @@
 {
-  "_OfflineBanner-CkJoBzTo.js": {
-    "file": "assets/OfflineBanner-CkJoBzTo.js",
+  "_OfflineBanner-By4GJ-1z.js": {
+    "file": "assets/OfflineBanner-By4GJ-1z.js",
     "name": "OfflineBanner",
     "imports": [
-      "_apiClient-dnkn464J.js"
+      "_apiClient-fGaUQ4OW.js"
     ]
   },
-  "_PublicStorefrontPage-C7ZlumRb.js": {
-    "file": "assets/PublicStorefrontPage-C7ZlumRb.js",
+  "_PublicStorefrontPage-BucCu1W3.js": {
+    "file": "assets/PublicStorefrontPage-BucCu1W3.js",
     "name": "PublicStorefrontPage",
     "imports": [
-      "_apiClient-dnkn464J.js"
+      "_apiClient-fGaUQ4OW.js"
     ]
   },
   "_apiClient-!~{004}~.js": {
-    "file": "assets/apiClient-BzuoGXVN.css",
+    "file": "assets/apiClient-CT3QfbfH.css",
     "src": "_apiClient-!~{004}~.js"
   },
-  "_apiClient-dnkn464J.js": {
-    "file": "assets/apiClient-dnkn464J.js",
+  "_apiClient-fGaUQ4OW.js": {
+    "file": "assets/apiClient-fGaUQ4OW.js",
     "name": "apiClient",
     "css": [
-      "assets/apiClient-BzuoGXVN.css"
+      "assets/apiClient-CT3QfbfH.css"
     ]
   },
   "console.html": {
-    "file": "assets/console-DFSDqLK5.js",
+    "file": "assets/console-ww-TPexs.js",
     "name": "console",
     "src": "console.html",
     "isEntry": true,
     "imports": [
-      "_apiClient-dnkn464J.js",
-      "_OfflineBanner-CkJoBzTo.js"
+      "_apiClient-fGaUQ4OW.js",
+      "_OfflineBanner-By4GJ-1z.js"
     ]
   },
   "index.html": {
-    "file": "assets/main-Dvix3219.js",
+    "file": "assets/main-DjPEihGA.js",
     "name": "main",
     "src": "index.html",
     "isEntry": true,
     "imports": [
-      "_apiClient-dnkn464J.js",
-      "_OfflineBanner-CkJoBzTo.js",
-      "_PublicStorefrontPage-C7ZlumRb.js"
+      "_apiClient-fGaUQ4OW.js",
+      "_OfflineBanner-By4GJ-1z.js",
+      "_PublicStorefrontPage-BucCu1W3.js"
     ]
   },
   "storefront.html": {
-    "file": "assets/storefront-DG2eQaAL.js",
+    "file": "assets/storefront-m6MMzBbj.js",
     "name": "storefront",
     "src": "storefront.html",
     "isEntry": true,
     "imports": [
-      "_apiClient-dnkn464J.js",
-      "_PublicStorefrontPage-C7ZlumRb.js"
+      "_apiClient-fGaUQ4OW.js",
+      "_PublicStorefrontPage-BucCu1W3.js"
     ]
   }
 }
