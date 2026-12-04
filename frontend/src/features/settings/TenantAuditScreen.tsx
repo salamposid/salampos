@@ -315,13 +315,6 @@ export const TenantAuditScreen: React.FC = () => {
             <span className={activeDomain === 'internal' ? 'text-white' : 'text-slate-700'}>
               Aktivitas Internal Toko (Operasional &amp; Staf)
             </span>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
-                activeDomain === 'internal' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-              }`}
-            >
-              {(payload?.internal_activities.length ?? 0).toLocaleString('id-ID')}
-            </span>
           </button>
 
           <button
