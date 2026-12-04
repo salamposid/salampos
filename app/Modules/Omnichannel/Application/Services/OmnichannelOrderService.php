@@ -204,6 +204,16 @@ class OmnichannelOrderService
                 throw new RuntimeException("Hanya pesanan berstatus 'pending' yang dapat dikonfirmasi.");
             }
 
+            // API-07: Pastikan 1 sales_order_id tidak menghasilkan transaksi Sale ganda
+            $existingSale = Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_order_id', $order->id)
+                ->lockForUpdate()
+                ->first();
+            if ($existingSale) {
+                throw new RuntimeException("Pesanan #{$order->order_number} sudah pernah dikonversi menjadi transaksi penjualan ({$existingSale->invoice_number}).");
+            }
+
             // 1. Dapatkan reservasi aktif pesanan ini
             $reservations = InventoryReservation::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)

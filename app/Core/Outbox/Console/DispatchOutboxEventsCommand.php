@@ -31,6 +31,16 @@ class DispatchOutboxEventsCommand extends Command
         $batchSize = (int) $this->option('batch-size');
         $maxAttempts = (int) $this->option('max-attempts');
 
+        // API-02: Pulihkan event 'processing' yang macet (>10 menit) akibat worker mati mendadak
+        DB::table('integration_outbox')
+            ->where('status', 'processing')
+            ->where('updated_at', '<', now()->subMinutes(10))
+            ->where('attempts', '<', $maxAttempts)
+            ->update([
+                'status' => 'pending',
+                'updated_at' => now(),
+            ]);
+
         // Ambil pending events yang belum melampaui max attempts
         $events = DB::table('integration_outbox')
             ->where('status', 'pending')
@@ -50,14 +60,18 @@ class DispatchOutboxEventsCommand extends Command
         $failedCount = 0;
 
         foreach ($events as $event) {
-            // Tandai processing
-            DB::table('integration_outbox')
+            // API-02: Claim event secara atomik — hanya lanjutkan jika baris benar-benar ter-update oleh worker ini
+            $claimed = DB::table('integration_outbox')
                 ->where('id', $event->id)
                 ->where('status', 'pending')
                 ->update([
                     'status' => 'processing',
                     'updated_at' => now(),
                 ]);
+
+            if ($claimed === 0) {
+                continue;
+            }
 
             try {
                 $payload = json_decode($event->payload, true, 512, JSON_THROW_ON_ERROR);

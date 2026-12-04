@@ -17,7 +17,7 @@ Artisan::command('inspire', function () {
 */
 
 // Dispatch Transactional Outbox Events setiap menit (idempotent, no overlap)
-Schedule::command('outbox:dispatch --batch=50')
+Schedule::command('outbox:dispatch --batch-size=50')
     ->everyMinute()
     ->withoutOverlapping()
     ->runInBackground();

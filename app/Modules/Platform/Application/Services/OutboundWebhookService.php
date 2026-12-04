@@ -5,6 +5,7 @@ namespace App\Modules\Platform\Application\Services;
 use App\Modules\Platform\Domain\Models\OutboundWebhook;
 use App\Modules\Platform\Domain\Models\WebhookDelivery;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -65,8 +66,51 @@ class OutboundWebhookService
             $idempotencyKey = (string) Str::uuid();
 
             // Hitung signature HMAC-SHA256
-            $jsonPayload = json_encode($payload);
-            $signature = hash_hmac('sha256', $jsonPayload, $webhook->secret_key);
+            $jsonPayload = json_encode($payload, JSON_THROW_ON_ERROR);
+            $signature = hash_hmac('sha256', $jsonPayload, (string) $webhook->secret_key);
+
+            $headers = array_merge(
+                is_array($webhook->headers) ? $webhook->headers : [],
+                [
+                    'Content-Type' => 'application/json',
+                    'X-SalamPOS-Event' => $eventName,
+                    'X-SalamPOS-Signature' => $signature,
+                    'X-SalamPOS-Idempotency-Key' => $idempotencyKey,
+                ]
+            );
+
+            $timeout = max(1, (int) ($webhook->timeout_seconds ?? 10));
+            $retryLimit = max(1, (int) ($webhook->retry_limit ?? 5));
+
+            $responseStatus = 0;
+            $responseBody = null;
+            $deliveryStatus = 'failed';
+            $nextRetryAt = null;
+            $lastError = null;
+
+            // API-03: Kirim HTTP request sungguhan ke target_url dengan timeout & HMAC signature
+            try {
+                $response = Http::timeout($timeout)
+                    ->withHeaders($headers)
+                    ->withBody($jsonPayload, 'application/json')
+                    ->post($webhook->target_url);
+
+                $responseStatus = $response->status();
+                $responseBody = substr((string) $response->body(), 0, 10000);
+
+                if ($response->successful()) {
+                    $deliveryStatus = 'success';
+                } else {
+                    $deliveryStatus = (1 < $retryLimit) ? 'retrying' : 'failed';
+                    $nextRetryAt = ($deliveryStatus === 'retrying') ? Carbon::now()->addMinutes(2) : null;
+                    $lastError = "HTTP {$responseStatus} dari endpoint webhook.";
+                }
+            } catch (\Throwable $e) {
+                $responseStatus = 0;
+                $deliveryStatus = (1 < $retryLimit) ? 'retrying' : 'failed';
+                $nextRetryAt = ($deliveryStatus === 'retrying') ? Carbon::now()->addMinutes(2) : null;
+                $lastError = substr($e->getMessage(), 0, 1000);
+            }
 
             $delivery = WebhookDelivery::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
@@ -74,12 +118,12 @@ class OutboundWebhookService
                 'event_name' => $eventName,
                 'idempotency_key' => $idempotencyKey,
                 'payload' => $payload,
-                'response_status' => 200, // Simulasi mock respons sukses jika belum ada endpoint riil
-                'response_body' => json_encode(['acknowledged' => true, 'timestamp' => now()->toIso8601String()]),
+                'response_status' => $responseStatus,
+                'response_body' => $responseBody,
                 'attempt_count' => 1,
-                'delivery_status' => 'success',
-                'next_retry_at' => null,
-                'last_error' => null,
+                'delivery_status' => $deliveryStatus,
+                'next_retry_at' => $nextRetryAt,
+                'last_error' => $lastError,
             ]);
 
             $deliveries[] = $delivery;

@@ -29,7 +29,7 @@ class OmnichannelOrderController extends Controller
     public function orders(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $status = $request->query('status');
         $search = $request->query('q');
 
@@ -98,7 +98,7 @@ class OmnichannelOrderController extends Controller
     public function confirmOrder(Request $request, int $id): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         // Cabang, gudang, dan metode pembayaran wajib milik tenant pemanggil
         $validated = $request->validate([
@@ -161,7 +161,7 @@ class OmnichannelOrderController extends Controller
     public function channels(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         // Pastikan 5 saluran default ada untuk tenant
         $this->ensureDefaultChannels($tenantId);
@@ -200,7 +200,7 @@ class OmnichannelOrderController extends Controller
      */
     public function updateChannelRules(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $channel = SalesChannel::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -258,7 +258,7 @@ class OmnichannelOrderController extends Controller
      */
     public function getChannelSkuMappings(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $channel = SalesChannel::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -301,7 +301,7 @@ class OmnichannelOrderController extends Controller
      */
     public function saveChannelSkuMapping(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $channel = SalesChannel::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -335,7 +335,7 @@ class OmnichannelOrderController extends Controller
      */
     public function deleteChannelSkuMapping(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $extSku = strtoupper(trim((string) ($request->query('external_sku') ?? $request->input('external_sku') ?? '')));
 
         $allMappings = $this->readSkuMappings($tenantId);
@@ -383,7 +383,7 @@ class OmnichannelOrderController extends Controller
      */
     public function createChannel(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'name' => 'required|string|max:100',
             'channel_type' => 'required|in:marketplace,social_commerce,webstore',
@@ -428,7 +428,7 @@ class OmnichannelOrderController extends Controller
      */
     public function deleteChannel(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $channel = SalesChannel::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -456,7 +456,7 @@ class OmnichannelOrderController extends Controller
     public function toggleChannel(Request $request, int $id): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $channel = SalesChannel::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -479,7 +479,7 @@ class OmnichannelOrderController extends Controller
     public function syncChannels(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $settings = $this->readOmnichannelSettings($tenantId);
         $warehouseId = (int) ($settings['default_warehouse_id'] ?? 1);
 
@@ -542,7 +542,7 @@ class OmnichannelOrderController extends Controller
      */
     public function accounts(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $this->ensureDefaultChannels($tenantId);
 
         $accounts = SalesChannelAccount::withoutGlobalScopes()
@@ -568,7 +568,7 @@ class OmnichannelOrderController extends Controller
      */
     public function saveAccount(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'id' => 'sometimes|nullable|integer',
             'sales_channel_id' => 'required|integer',
@@ -620,7 +620,7 @@ class OmnichannelOrderController extends Controller
      */
     public function toggleAccount(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $account = SalesChannelAccount::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', $id)
@@ -637,7 +637,7 @@ class OmnichannelOrderController extends Controller
      */
     public function deleteAccount(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $account = SalesChannelAccount::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', $id)
@@ -654,7 +654,7 @@ class OmnichannelOrderController extends Controller
      */
     public function syncLogs(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $logs = ChannelSyncLog::withoutGlobalScopes()
             ->with('account.channel')
@@ -672,7 +672,7 @@ class OmnichannelOrderController extends Controller
      */
     public function getSettings(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $settings = $this->readOmnichannelSettings($tenantId);
 
         // Hanya karyawan yang merupakan anggota aktif tenant ini yang boleh ditugaskan
@@ -699,7 +699,7 @@ class OmnichannelOrderController extends Controller
      */
     public function updateSettings(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'default_branch_id' => 'required|integer|min:1',
@@ -774,7 +774,7 @@ class OmnichannelOrderController extends Controller
     public function getStore(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $store = OnlineStore::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -815,7 +815,7 @@ class OmnichannelOrderController extends Controller
      */
     public function updateOrderStatus(Request $request, int $id): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'status' => 'required|in:processing,shipped,delivered',
             'courier_name' => 'nullable|string|max:100',
@@ -858,7 +858,7 @@ class OmnichannelOrderController extends Controller
     public function cashierQueue(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $settings = $this->readOmnichannelSettings($tenantId);
         $requestedBranchId = (int) ($request->query('branch_id') ?? 0);
         $targetBranchId = (int) $settings['default_branch_id'];
@@ -936,6 +936,16 @@ class OmnichannelOrderController extends Controller
             'notes' => 'nullable|string|max:500',
         ]);
 
+        // API-04: Wajibkan identitas akun marketplace eksplisit (external_shop_id atau tenant_id) dan tolak bila ambigu
+        if (empty($validated['external_shop_id']) && empty($validated['tenant_id'])) {
+            return ApiResponse::error(
+                title: 'Identitas Akun Webhook Wajib Diisi',
+                message: 'Webhook marketplace wajib menyertakan external_shop_id atau tenant_id.',
+                statusCode: 401,
+                errorCode: 'ERR_AMBIGUOUS_WEBHOOK_ACCOUNT'
+            );
+        }
+
         // Resolusi akun saluran & verifikasi signature/secret webhook (tanpa fallback ke tenant 1)
         $accountQuery = SalesChannelAccount::withoutGlobalScopes()
             ->where('is_active', true)
@@ -945,11 +955,22 @@ class OmnichannelOrderController extends Controller
 
         if (!empty($validated['external_shop_id'])) {
             $accountQuery->where('external_shop_id', $validated['external_shop_id']);
-        } elseif (!empty($validated['tenant_id'])) {
+        }
+        if (!empty($validated['tenant_id'])) {
             $accountQuery->where('tenant_id', (int) $validated['tenant_id']);
         }
 
-        $account = $accountQuery->first();
+        $matchingAccounts = $accountQuery->limit(2)->get();
+        if ($matchingAccounts->count() > 1) {
+            return ApiResponse::error(
+                title: 'Akun Saluran Ambigu',
+                message: 'Terdapat lebih dari satu akun marketplace yang cocok. Sertakan external_shop_id dan tenant_id yang unik.',
+                statusCode: 409,
+                errorCode: 'ERR_AMBIGUOUS_WEBHOOK_ACCOUNT'
+            );
+        }
+
+        $account = $matchingAccounts->first();
         if (!$account) {
             return ApiResponse::error(
                 title: 'Akun Saluran Tidak Ditemukan',
@@ -1087,7 +1108,7 @@ class OmnichannelOrderController extends Controller
     public function simulateMarketplaceOrder(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $channelId = (int) ($request->input('sales_channel_id') ?? 0);
 
         $channel = SalesChannel::withoutGlobalScopes()
@@ -1252,7 +1273,7 @@ class OmnichannelOrderController extends Controller
     public function updateStore(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'name' => 'required|string|max:150',
@@ -1310,7 +1331,7 @@ class OmnichannelOrderController extends Controller
      */
     public function getWebstoreCatalog(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $config = $this->readWebstoreCatalogConfig($tenantId);
 
         $products = DB::table('product_variants as pv')
@@ -1350,7 +1371,7 @@ class OmnichannelOrderController extends Controller
      */
     public function saveWebstoreCatalog(Request $request): JsonResponse
     {
-        $tenantId = (int) ($request->user()?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'visibility_mode' => 'required|in:all_except_excluded,selected_only',
             'excluded_variant_ids' => 'array',
@@ -1428,5 +1449,18 @@ class OmnichannelOrderController extends Controller
                 SalesChannel::withoutGlobalScopes()->create(array_merge($item, ['tenant_id' => $tenantId]));
             }
         }
+    }
+
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+        if ($user && !$user->canAccessTenant($tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+        return $tenantId;
     }
 }
