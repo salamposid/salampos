@@ -165,12 +165,12 @@ class TenantReportsController extends Controller
             'inventory_opname' => $this->inventoryOpname($tenantId, $startDate, $endDate, $effectiveWarehouseIds, $search),
 
             // 3. PEMBELIAN & SUPPLIER
-            'procurement_orders' => $this->procurementOrders($tenantId, $startDate, $endDate, $effectiveBranchIds, $search),
-            'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $effectiveBranchIds, $search),
+            'procurement_orders' => $this->procurementOrders($tenantId, $startDate, $endDate, $effectiveBranchIds, $effectiveWarehouseIds, $selectedWarehouseId, $search),
+            'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $effectiveBranchIds, $effectiveWarehouseIds, $search),
 
             // 4. KEUANGAN & PAJAK
             'finance_pnl' => $this->financePnl($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds),
-            'finance_cashflow' => $this->financeCashflow($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
+            'finance_cashflow' => $this->financeCashflow($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
             'finance_ar_ap' => $this->financeArAp($tenantId, $effectiveBranchIds, $search),
             'finance_tax' => $this->financeTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
 
@@ -1250,23 +1250,43 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function procurementOrders(int $tenantId, string $start, string $end, ?array $branchIds, string $search): array
-    {
-        $q = DB::table('purchase_orders as po')
+    private function procurementOrders(
+        int $tenantId,
+        string $start,
+        string $end,
+        ?array $branchIds,
+        ?array $warehouseIds,
+        ?int $selectedWarehouseId,
+        string $search
+    ): array {
+        // 1. Pembelian melalui PO
+        $poQ = DB::table('purchase_orders as po')
             ->leftJoin('suppliers as s', 's.id', '=', 'po.supplier_id')
             ->leftJoin('branches as b', 'b.id', '=', 'po.branch_id')
             ->where('po.tenant_id', $tenantId)
+            ->where('po.status', '!=', 'cancelled')
             ->whereBetween(DB::raw('DATE(po.po_date)'), [$start, $end]);
-        $this->applyIdScope($q, 'po.branch_id', $branchIds);
+        $this->applyIdScope($poQ, 'po.branch_id', $branchIds);
 
-        if ($search !== '') {
-            $q->where(function ($sub) use ($search) {
-                $sub->where('po.po_number', 'like', "%{$search}%")
-                    ->orWhere('s.name', 'like', "%{$search}%");
+        if ($selectedWarehouseId !== null && $selectedWarehouseId > 0) {
+            $poQ->whereExists(function ($sub) use ($tenantId, $selectedWarehouseId) {
+                $sub->select(DB::raw(1))
+                    ->from('goods_receipts as gr_f')
+                    ->whereColumn('gr_f.purchase_order_id', 'po.id')
+                    ->where('gr_f.tenant_id', $tenantId)
+                    ->where('gr_f.warehouse_id', $selectedWarehouseId);
             });
         }
 
-        $rows = $q->orderByDesc('po.id')
+        if ($search !== '') {
+            $poQ->where(function ($sub) use ($search) {
+                $sub->where('po.po_number', 'like', "%{$search}%")
+                    ->orWhere('s.name', 'like', "%{$search}%")
+                    ->orWhere('b.name', 'like', "%{$search}%");
+            });
+        }
+
+        $poRows = $poQ->orderByDesc('po.id')
             ->limit(200)
             ->get([
                 'po.po_number',
@@ -1278,6 +1298,7 @@ class TenantReportsController extends Controller
             ])
             ->map(fn ($r) => [
                 'po_number' => $r->po_number,
+                'purchase_type' => 'Pembelian melalui PO',
                 'po_date' => $r->po_date,
                 'supplier_name' => $r->supplier_name,
                 'branch_name' => $r->branch_name,
@@ -1285,16 +1306,68 @@ class TenantReportsController extends Controller
                 'total_amount' => round((float) $r->total_amount, 2),
             ])->values()->all();
 
+        // 2. Pembelian Cepat (Goods Receipt tanpa PO: purchase_order_id IS NULL)
+        $qpQ = DB::table('goods_receipts as gr')
+            ->leftJoin('suppliers as s', 's.id', '=', 'gr.supplier_id')
+            ->leftJoin('branches as b', 'b.id', '=', 'gr.branch_id')
+            ->where('gr.tenant_id', $tenantId)
+            ->whereNull('gr.purchase_order_id')
+            ->where('gr.status', '!=', 'cancelled')
+            ->whereBetween(DB::raw('DATE(gr.receipt_date)'), [$start, $end]);
+        $this->applyIdScope($qpQ, 'gr.branch_id', $branchIds);
+        $this->applyIdScope($qpQ, 'gr.warehouse_id', $warehouseIds);
+
+        if ($search !== '') {
+            $qpQ->where(function ($sub) use ($search) {
+                $sub->where('gr.receipt_number', 'like', "%{$search}%")
+                    ->orWhere('s.name', 'like', "%{$search}%")
+                    ->orWhere('b.name', 'like', "%{$search}%");
+            });
+        }
+
+        $qpReceipts = $qpQ->orderByDesc('gr.id')
+            ->limit(200)
+            ->get([
+                'gr.id',
+                'gr.receipt_number',
+                'gr.receipt_date',
+                DB::raw('COALESCE(s.name, "Tanpa Supplier") as supplier_name'),
+                DB::raw('COALESCE(b.name, "-") as branch_name'),
+                'gr.status',
+            ]);
+
+        $qpIds = $qpReceipts->pluck('id')->all();
+        $qpTotals = empty($qpIds) ? collect() : DB::table('goods_receipt_items')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('goods_receipt_id', $qpIds)
+            ->groupBy('goods_receipt_id')
+            ->selectRaw('goods_receipt_id, SUM(total_cost) as total_amount')
+            ->pluck('total_amount', 'goods_receipt_id');
+
+        $qpRows = $qpReceipts->map(fn ($r) => [
+            'po_number' => $r->receipt_number,
+            'purchase_type' => 'Pembelian Cepat',
+            'po_date' => is_string($r->receipt_date) ? substr($r->receipt_date, 0, 10) : (string) $r->receipt_date,
+            'supplier_name' => $r->supplier_name,
+            'branch_name' => $r->branch_name,
+            'status' => strtoupper((string) $r->status),
+            'total_amount' => round((float) ($qpTotals->get($r->id) ?? 0), 2),
+        ])->values()->all();
+
+        $rows = array_merge($poRows, $qpRows);
+        usort($rows, fn ($a, $b) => strcmp((string) $b['po_date'], (string) $a['po_date']));
+
         return [
-            'title' => 'Rekap Purchase Order (PO)',
-            'subtitle' => 'Daftar pesanan pembelian barang ke supplier',
+            'title' => 'Rekap Pembelian Barang (PO & Pembelian Cepat)',
+            'subtitle' => 'Daftar pesanan pembelian (PO) dan pembelian cepat (non-PO) tanpa duplikasi GRN',
             'kpis' => [
-                ['label' => 'Total Dokumen PO', 'value' => count($rows), 'format' => 'number'],
-                ['label' => 'Total Nilai Pembelian', 'value' => array_sum(array_column($rows, 'total_amount')), 'format' => 'currency'],
+                ['label' => 'Total Dokumen Pembelian', 'value' => count($rows), 'format' => 'number'],
+                ['label' => 'Total Nilai Pembelian', 'value' => round(array_sum(array_column($rows, 'total_amount')), 2), 'format' => 'currency'],
             ],
             'columns' => [
-                ['key' => 'po_number', 'label' => 'No. PO', 'align' => 'left'],
-                ['key' => 'po_date', 'label' => 'Tanggal PO', 'align' => 'left'],
+                ['key' => 'po_number', 'label' => 'No. Dokumen', 'align' => 'left'],
+                ['key' => 'purchase_type', 'label' => 'Jenis Transaksi', 'align' => 'left'],
+                ['key' => 'po_date', 'label' => 'Tanggal', 'align' => 'left'],
                 ['key' => 'supplier_name', 'label' => 'Supplier', 'align' => 'left'],
                 ['key' => 'branch_name', 'label' => 'Cabang', 'align' => 'left'],
                 ['key' => 'status', 'label' => 'Status', 'align' => 'left'],
@@ -1304,15 +1377,57 @@ class TenantReportsController extends Controller
         ];
     }
 
-    private function procurementBySupplier(int $tenantId, string $start, string $end, ?array $branchIds, string $search): array
-    {
+    private function procurementBySupplier(
+        int $tenantId,
+        string $start,
+        string $end,
+        ?array $branchIds,
+        ?array $warehouseIds,
+        string $search
+    ): array {
+        // 1. Pembelian melalui PO per supplier
         $poQ = DB::table('purchase_orders as po')
             ->join('suppliers as s', 's.id', '=', 'po.supplier_id')
             ->where('po.tenant_id', $tenantId)
+            ->where('po.status', '!=', 'cancelled')
             ->whereBetween(DB::raw('DATE(po.po_date)'), [$start, $end]);
         $this->applyIdScope($poQ, 'po.branch_id', $branchIds);
         if ($search !== '') {
             $poQ->where('s.name', 'like', "%{$search}%");
+        }
+
+        $poAgg = $poQ->groupBy('s.id', 's.name', 's.phone')
+            ->selectRaw('s.id as supplier_id, s.name as supplier_name, COALESCE(s.phone, "-") as phone, COUNT(po.id) as tx_count, SUM(po.total_amount) as total_purchase')
+            ->get()
+            ->keyBy('supplier_id');
+
+        // 2. Pembelian Cepat (non-PO) per supplier (termasuk tanpa supplier untuk total keseluruhan)
+        $qpBase = DB::table('goods_receipts as gr')
+            ->join('goods_receipt_items as gri', 'gri.goods_receipt_id', '=', 'gr.id')
+            ->leftJoin('suppliers as s', 's.id', '=', 'gr.supplier_id')
+            ->where('gr.tenant_id', $tenantId)
+            ->whereNull('gr.purchase_order_id')
+            ->where('gr.status', '!=', 'cancelled')
+            ->whereBetween(DB::raw('DATE(gr.receipt_date)'), [$start, $end]);
+        $this->applyIdScope($qpBase, 'gr.branch_id', $branchIds);
+        $this->applyIdScope($qpBase, 'gr.warehouse_id', $warehouseIds);
+
+        $qpWithSupplierQ = (clone $qpBase)->whereNotNull('gr.supplier_id');
+        if ($search !== '') {
+            $qpWithSupplierQ->where('s.name', 'like', "%{$search}%");
+        }
+        $qpAgg = $qpWithSupplierQ
+            ->groupBy('s.id', 's.name', 's.phone')
+            ->selectRaw('s.id as supplier_id, s.name as supplier_name, COALESCE(s.phone, "-") as phone, COUNT(DISTINCT gr.id) as tx_count, SUM(gri.total_cost) as total_purchase')
+            ->get()
+            ->keyBy('supplier_id');
+
+        // Pembelian Cepat tanpa supplier: masuk total pembelian keseluruhan, tidak masuk kelompok pemasok tertentu
+        $withoutSupplierTotal = 0.0;
+        if ($search === '') {
+            $withoutSupplierTotal = (float) (clone $qpBase)
+                ->whereNull('gr.supplier_id')
+                ->sum('gri.total_cost');
         }
 
         $payablesQ = DB::table('payables')
@@ -1325,30 +1440,38 @@ class TenantReportsController extends Controller
             ->selectRaw('supplier_id, SUM(remaining_amount) as remaining')
             ->pluck('remaining', 'supplier_id');
 
-        $rows = $poQ->groupBy('s.id', 's.name', 's.phone')
-            ->selectRaw('s.id as supplier_id, s.name as supplier_name, COALESCE(s.phone, "-") as phone, COUNT(po.id) as po_count, SUM(po.total_amount) as total_purchase')
-            ->orderByDesc('total_purchase')
-            ->get()
-            ->map(fn ($r) => [
-                'supplier_name' => $r->supplier_name,
-                'phone' => $r->phone,
-                'po_count' => (int) $r->po_count,
-                'total_purchase' => round((float) $r->total_purchase, 2),
-                'remaining_ap' => round((float) ($payablesBySup[$r->supplier_id] ?? 0), 2),
-            ])->values()->all();
+        $supplierIds = collect(array_merge($poAgg->keys()->all(), $qpAgg->keys()->all()))->unique()->values();
+        $rows = $supplierIds->map(function ($supId) use ($poAgg, $qpAgg, $payablesBySup) {
+            $poRow = $poAgg->get($supId);
+            $qpRow = $qpAgg->get($supId);
+            $name = $poRow?->supplier_name ?? $qpRow?->supplier_name ?? 'Supplier';
+            $phone = $poRow?->phone ?? $qpRow?->phone ?? '-';
+            $txCount = (int) ($poRow?->tx_count ?? 0) + (int) ($qpRow?->tx_count ?? 0);
+            $totalPurchase = (float) ($poRow?->total_purchase ?? 0) + (float) ($qpRow?->total_purchase ?? 0);
+
+            return [
+                'supplier_name' => $name,
+                'phone' => $phone,
+                'po_count' => $txCount,
+                'total_purchase' => round($totalPurchase, 2),
+                'remaining_ap' => round((float) ($payablesBySup[$supId] ?? 0), 2),
+            ];
+        })->sortByDesc('total_purchase')->values()->all();
+
+        $grandTotalPurchase = round(array_sum(array_column($rows, 'total_purchase')) + $withoutSupplierTotal, 2);
 
         return [
             'title' => 'Rekap Pembelian & Utang per Supplier',
-            'subtitle' => 'Total belanja dan sisa kewajiban utang usaha per pemasok',
+            'subtitle' => 'Total belanja (PO & Pembelian Cepat) dan sisa kewajiban utang usaha per pemasok',
             'kpis' => [
                 ['label' => 'Total Supplier Aktif', 'value' => count($rows), 'format' => 'number'],
-                ['label' => 'Total Pembelian', 'value' => array_sum(array_column($rows, 'total_purchase')), 'format' => 'currency'],
-                ['label' => 'Total Sisa Utang', 'value' => array_sum(array_column($rows, 'remaining_ap')), 'format' => 'currency'],
+                ['label' => 'Total Pembelian', 'value' => $grandTotalPurchase, 'format' => 'currency'],
+                ['label' => 'Total Sisa Utang', 'value' => round(array_sum(array_column($rows, 'remaining_ap')), 2), 'format' => 'currency'],
             ],
             'columns' => [
                 ['key' => 'supplier_name', 'label' => 'Supplier', 'align' => 'left'],
                 ['key' => 'phone', 'label' => 'Telepon', 'align' => 'left'],
-                ['key' => 'po_count', 'label' => 'Jumlah PO', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'po_count', 'label' => 'Jumlah Transaksi', 'align' => 'right', 'format' => 'number'],
                 ['key' => 'total_purchase', 'label' => 'Total Pembelian', 'align' => 'right', 'format' => 'currency'],
                 ['key' => 'remaining_ap', 'label' => 'Sisa Utang (AP)', 'align' => 'right', 'format' => 'currency'],
             ],
@@ -1426,6 +1549,7 @@ class TenantReportsController extends Controller
         string $startBound,
         string $exclusiveEndBound,
         ?array $branchIds,
+        ?array $warehouseIds,
         string $search,
         string $tenantTz,
         string $appTz
@@ -1456,6 +1580,85 @@ class TenantReportsController extends Controller
                 'amount' => round(-(float) $e->total_amount, 2),
             ])->values()->all();
 
+        // Pembayaran Quick Purchase (dari financial_transactions, tidak duplikat dengan expenses)
+        $qpPayQ = DB::table('financial_transactions as ft')
+            ->join('goods_receipts as gr', function ($join) use ($tenantId) {
+                $join->on('gr.id', '=', 'ft.source_id')
+                    ->where('gr.tenant_id', $tenantId);
+            })
+            ->where('ft.tenant_id', $tenantId)
+            ->where('ft.direction', 'out')
+            ->where('ft.source_type', 'quick_purchase')
+            ->where('ft.transaction_date', '>=', $startBound)
+            ->where('ft.transaction_date', '<', $exclusiveEndBound);
+        $this->applyIdScope($qpPayQ, 'gr.branch_id', $branchIds);
+        $this->applyIdScope($qpPayQ, 'gr.warehouse_id', $warehouseIds);
+
+        if ($search !== '') {
+            $qpPayQ->where(function ($sub) use ($search) {
+                $sub->where('ft.transaction_number', 'like', "%{$search}%")
+                    ->orWhere('gr.receipt_number', 'like', "%{$search}%")
+                    ->orWhere('ft.notes', 'like', "%{$search}%");
+            });
+        }
+
+        $qpOutRows = $qpPayQ->orderByDesc('ft.id')
+            ->limit(150)
+            ->get([
+                'ft.transaction_date',
+                'ft.transaction_number',
+                'gr.receipt_number',
+                'ft.amount',
+                'ft.notes',
+            ])
+            ->map(fn ($ft) => [
+                'tx_date' => $this->toTenantDateString($ft->transaction_date, $tenantTz, $appTz),
+                'ref_number' => $ft->receipt_number ?: $ft->transaction_number,
+                'tx_type' => 'Kas Keluar (Pembelian Cepat)',
+                'description' => $ft->notes ?: 'Pembayaran pembelian cepat',
+                'amount' => round(-(float) $ft->amount, 2),
+            ])->values()->all();
+
+        // Pelunasan Utang Usaha Supplier (dari financial_transactions pada tanggal pembayaran)
+        $apPayQ = DB::table('financial_transactions as ft')
+            ->join('payables as p', function ($join) use ($tenantId) {
+                $join->on('p.id', '=', 'ft.source_id')
+                    ->where('p.tenant_id', $tenantId);
+            })
+            ->where('ft.tenant_id', $tenantId)
+            ->where('ft.direction', 'out')
+            ->where('ft.source_type', 'payable_payment')
+            ->where('ft.transaction_date', '>=', $startBound)
+            ->where('ft.transaction_date', '<', $exclusiveEndBound);
+        $this->applyIdScope($apPayQ, 'p.branch_id', $branchIds);
+
+        if ($search !== '') {
+            $apPayQ->where(function ($sub) use ($search) {
+                $sub->where('ft.transaction_number', 'like', "%{$search}%")
+                    ->orWhere('p.payable_number', 'like', "%{$search}%")
+                    ->orWhere('ft.notes', 'like', "%{$search}%");
+            });
+        }
+
+        $apOutRows = $apPayQ->orderByDesc('ft.id')
+            ->limit(150)
+            ->get([
+                'ft.transaction_date',
+                'ft.transaction_number',
+                'p.payable_number',
+                'ft.amount',
+                'ft.notes',
+            ])
+            ->map(fn ($ft) => [
+                'tx_date' => $this->toTenantDateString($ft->transaction_date, $tenantTz, $appTz),
+                'ref_number' => $ft->payable_number ?: $ft->transaction_number,
+                'tx_type' => 'Kas Keluar (Pelunasan Utang)',
+                'description' => $ft->notes ?: 'Pembayaran utang supplier',
+                'amount' => round(-(float) $ft->amount, 2),
+            ])->values()->all();
+
+        $outRows = array_merge($expenseRows, $qpOutRows, $apOutRows);
+
         $salesQ = DB::table('sales')
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed');
@@ -1477,15 +1680,15 @@ class TenantReportsController extends Controller
                 'amount' => round((float) $s->paid_amount, 2),
             ])->values()->all();
 
-        $rows = array_merge($incomeRows, $expenseRows);
+        $rows = array_merge($incomeRows, $outRows);
         usort($rows, fn ($a, $b) => strcmp($b['tx_date'], $a['tx_date']));
 
         $totalIn = array_sum(array_column($incomeRows, 'amount'));
-        $totalOut = abs(array_sum(array_column($expenseRows, 'amount')));
+        $totalOut = abs(array_sum(array_column($outRows, 'amount')));
 
         return [
             'title' => 'Laporan Arus Kas Masuk & Keluar',
-            'subtitle' => 'Penerimaan penjualan dan pengeluaran operasional toko',
+            'subtitle' => 'Penerimaan penjualan serta kas keluar beban, pembelian cepat, dan pelunasan utang',
             'kpis' => [
                 ['label' => 'Total Kas Masuk', 'value' => round($totalIn, 2), 'format' => 'currency'],
                 ['label' => 'Total Kas Keluar', 'value' => round($totalOut, 2), 'format' => 'currency'],
@@ -1522,6 +1725,8 @@ class TenantReportsController extends Controller
             'party' => $r->name ?? 'Pelanggan',
             'ref_number' => $r->receivable_number,
             'due_date' => $r->due_date ?: '-',
+            'original_amount' => round((float) $r->original_amount, 2),
+            'paid_amount' => round((float) $r->paid_amount, 2),
             'remaining_amount' => round((float) $r->remaining_amount, 2),
             'status' => strtoupper((string) $r->status),
         ])->values()->all();
@@ -1544,6 +1749,8 @@ class TenantReportsController extends Controller
             'party' => $p->name ?? 'Supplier',
             'ref_number' => $p->payable_number,
             'due_date' => $p->due_date ?: '-',
+            'original_amount' => round((float) $p->original_amount, 2),
+            'paid_amount' => round((float) $p->paid_amount, 2),
             'remaining_amount' => round((float) $p->remaining_amount, 2),
             'status' => strtoupper((string) $p->status),
         ])->values()->all();
@@ -1554,7 +1761,7 @@ class TenantReportsController extends Controller
 
         return [
             'title' => 'Piutang Pelanggan & Utang Supplier',
-            'subtitle' => 'Daftar tagihan belum lunas yang harus ditagih atau dibayar',
+            'subtitle' => 'Daftar tagihan belum lunas beserta nilai awal, jumlah dibayar, dan sisa tagihan',
             'kpis' => [
                 ['label' => 'Total Piutang (AR)', 'value' => round($totalAr, 2), 'format' => 'currency'],
                 ['label' => 'Total Utang (AP)', 'value' => round($totalAp, 2), 'format' => 'currency'],
@@ -1565,6 +1772,8 @@ class TenantReportsController extends Controller
                 ['key' => 'ref_number', 'label' => 'No. Dokumen', 'align' => 'left'],
                 ['key' => 'due_date', 'label' => 'Jatuh Tempo', 'align' => 'left'],
                 ['key' => 'status', 'label' => 'Status', 'align' => 'left'],
+                ['key' => 'original_amount', 'label' => 'Nilai Awal', 'align' => 'right', 'format' => 'currency'],
+                ['key' => 'paid_amount', 'label' => 'Dibayar', 'align' => 'right', 'format' => 'currency'],
                 ['key' => 'remaining_amount', 'label' => 'Sisa Tagihan', 'align' => 'right', 'format' => 'currency'],
             ],
             'rows' => $rows,

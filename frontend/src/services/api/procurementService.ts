@@ -140,6 +140,74 @@ export interface SupplierInvoiceRecord {
   created_at: string;
 }
 
+export interface QuickPurchaseFormOptions {
+  branch_id: number;
+  suppliers: Array<{
+    id: number;
+    code?: string | null;
+    name: string;
+    phone?: string | null;
+    payment_terms_days?: number;
+  }>;
+  warehouses: Array<{
+    id: number;
+    warehouse_code: string;
+    name: string;
+    warehouse_type?: string;
+    is_default: boolean;
+  }>;
+  requires_warehouse_selection: boolean;
+  financial_accounts: Array<{
+    id: number;
+    account_code: string;
+    account_name: string;
+    account_type: 'cash' | 'bank' | 'ewallet' | string;
+    bank_name?: string | null;
+    current_balance: number;
+  }>;
+  payment_methods: Array<{
+    code: 'cash' | 'bank' | 'ewallet' | 'credit' | 'partial';
+    label: string;
+  }>;
+}
+
+export interface QuickPurchasePayload {
+  client_purchase_uuid: string;
+  branch_id: number;
+  warehouse_id?: number | null;
+  supplier_id?: number | null;
+  purchase_date: string;
+  due_date?: string | null;
+  discount_amount?: number;
+  additional_cost?: number;
+  payment_method: 'cash' | 'bank' | 'ewallet' | 'credit' | 'partial';
+  financial_account_id?: number | null;
+  paid_amount?: number | null;
+  notes?: string;
+  items: Array<{
+    product_variant_id: number;
+    quantity: number;
+    unit_price: number;
+    discount_amount?: number;
+  }>;
+}
+
+export interface QuickPurchaseResult {
+  purchase_id: number;
+  goods_receipt_id: number;
+  receipt_number: string;
+  purchase_date: string;
+  supplier: { id: number; code?: string | null; name: string } | null;
+  branch: { id: number; branch_code?: string | null; name: string };
+  warehouse: { id: number; warehouse_code?: string | null; name: string };
+  total_amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  payment_status: 'paid' | 'partially_paid' | 'unpaid';
+  inventory_transaction_reference: Array<{ transaction_id: number; transaction_number: string }>;
+  idempotent_replay: boolean;
+}
+
 export const procurementService = {
   async getSuppliers(search?: string, includeInactive = false): Promise<SupplierItem[]> {
     const res: any = await apiClient.get('/procurement/suppliers', {
@@ -306,4 +374,111 @@ export const procurementService = {
     const res: any = await apiClient.post(`/procurement/receipts/${goodsReceiptId}/landed-costs`, payload);
     return res.data?.data || res.data;
   },
+
+  async getQuickPurchaseFormOptions(branchId?: number): Promise<QuickPurchaseFormOptions> {
+    const res: any = await apiClient.get('/procurement/quick-purchases/form-options', {
+      params: branchId && branchId > 0 ? { branch_id: branchId } : {},
+    });
+    return res.data?.data || res.data;
+  },
+
+  async createQuickPurchase(payload: QuickPurchasePayload): Promise<QuickPurchaseResult> {
+    const res: any = await apiClient.post('/procurement/quick-purchases', payload);
+    return res.data?.data || res.data;
+  },
+
+  async listQuickPurchases(params?: QuickPurchaseListParams): Promise<QuickPurchasePaginatedResponse> {
+    const res: any = await apiClient.get('/procurement/quick-purchases', { params });
+    return res.data?.data || res.data;
+  },
+
+  async getQuickPurchaseDetail(id: number): Promise<QuickPurchaseDetail> {
+    const res: any = await apiClient.get(`/procurement/quick-purchases/${id}`);
+    return res.data?.data || res.data;
+  },
 };
+
+export interface QuickPurchaseListParams {
+  branch_id?: number;
+  warehouse_id?: number;
+  supplier_id?: number;
+  payment_status?: 'paid' | 'partially_paid' | 'unpaid' | '';
+  date_from?: string;
+  date_to?: string;
+  search?: string;
+  per_page?: number;
+  page?: number;
+}
+
+export interface QuickPurchaseListItem {
+  id: number;
+  receipt_number: string;
+  purchase_date: string;
+  branch: { id: number; name: string };
+  warehouse: { id: number; warehouse_code: string; name: string };
+  supplier: { id: number; name: string } | null;
+  item_count: number;
+  total_amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  payment_status: 'paid' | 'partially_paid' | 'unpaid';
+  notes: string | null;
+}
+
+export interface QuickPurchasePaginatedResponse {
+  current_page: number;
+  data: QuickPurchaseListItem[];
+  per_page: number;
+  total: number;
+  last_page: number;
+}
+
+export interface QuickPurchaseDetail {
+  id: number;
+  receipt_number: string;
+  purchase_date: string;
+  branch: { id: number; branch_code?: string; name: string };
+  warehouse: { id: number; warehouse_code: string; name: string };
+  supplier: { id: number; code?: string; name: string } | null;
+  notes: string | null;
+  items: Array<{
+    id: number;
+    product_variant_id: number;
+    sku: string;
+    product_name: string;
+    quantity: number;
+    unit_price: number;
+    total_cost: number;
+  }>;
+  total_amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  payment_status: 'paid' | 'partially_paid' | 'unpaid';
+  payments: Array<{
+    id: number;
+    transaction_number: string;
+    transaction_date: string;
+    amount: number;
+    source_type: 'quick_purchase' | 'payable_payment';
+    account_name: string | null;
+    account_type: string | null;
+    notes: string | null;
+  }>;
+  payable: {
+    id: number;
+    payable_number: string;
+    due_date: string | null;
+    original_amount: number;
+    paid_amount: number;
+    remaining_amount: number;
+    status: string;
+  } | null;
+  journals: Array<{
+    id: number;
+    entry_number: string;
+    entry_date: string;
+    source_type: string;
+    description: string | null;
+    status: string;
+  }>;
+}

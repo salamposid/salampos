@@ -9,6 +9,8 @@ import {
   OptionalFormattedNumberInput,
 } from '../../components/common/FormattedNumberInput';
 import { QuickAddStockModal } from './QuickAddStockModal';
+import { QuickPurchaseModal } from '../procurement/QuickPurchaseModal';
+import { QuickPurchaseHistorySection } from '../procurement/QuickPurchaseHistorySection';
 import {
   Boxes,
   ArrowDownUp,
@@ -27,6 +29,7 @@ import {
   Sliders,
   Check,
   ChevronRight,
+  ShoppingBag,
   ChevronUp,
   ChevronDown,
   ClipboardList,
@@ -40,7 +43,8 @@ export const InventoryScreen: React.FC = () => {
   const { mode: experienceMode } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
 
-  const [tab, setTab] = useState<'balances' | 'transfers' | 'alerts' | 'mutations' | 'stockCounts' | 'warehouses'>('balances');
+  const [tab, setTab] = useState<'balances' | 'transfers' | 'alerts' | 'mutations' | 'stockCounts' | 'warehouses' | 'quickPurchases'>('balances');
+  const [quickPurchaseRefreshKey, setQuickPurchaseRefreshKey] = useState(0);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [branchMappings, setBranchMappings] = useState<any[]>([]);
   const [unmappedWarehouses, setUnmappedWarehouses] = useState<any[]>([]);
@@ -70,6 +74,7 @@ export const InventoryScreen: React.FC = () => {
 
   // Modal State
   const [isQuickStockOpen, setIsQuickStockOpen] = useState(false);
+  const [isQuickPurchaseOpen, setIsQuickPurchaseOpen] = useState(false);
   const [quickStockVariantId, setQuickStockVariantId] = useState<number | null>(null);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
@@ -742,6 +747,15 @@ export const InventoryScreen: React.FC = () => {
               <span>{isSimpleMode ? 'Koreksi Stok' : 'Koreksi Cepat'}</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => setIsQuickPurchaseOpen(true)}
+              className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 flex items-center space-x-1.5 transition-all cursor-pointer"
+            >
+              <PackagePlus className="w-4 h-4" />
+              <span>Pembelian Cepat</span>
+            </button>
+
             {isSimpleMode && (
               <button
                 type="button"
@@ -930,9 +944,22 @@ export const InventoryScreen: React.FC = () => {
               <Building2 className="w-3.5 h-3.5 text-teal-600" />
               <span>Master Gudang</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTab('quickPurchases')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
+                tab === 'quickPurchases'
+                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-teal-600" />
+              <span>Pembelian Cepat</span>
+            </button>
           </div>
 
           {/* Baris 2: Filter Gudang, Pencarian & Info Ringkas */}
+          {tab !== 'quickPurchases' && (
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-2.5 flex-1">
               {tab !== 'warehouses' && (
@@ -997,6 +1024,7 @@ export const InventoryScreen: React.FC = () => {
               {tab === 'warehouses' && `Menampilkan ${filteredWarehouses.length.toLocaleString('id-ID')} Gudang`}
             </div>
           </div>
+          )}
         </div>
 
         {/* Tab 1: Balances */}
@@ -1718,6 +1746,14 @@ export const InventoryScreen: React.FC = () => {
               </table>
             </div>
           </div>
+        )}
+
+        {/* Tab 7: Riwayat Pembelian Cepat */}
+        {tab === 'quickPurchases' && (
+          <QuickPurchaseHistorySection
+            onOpenCreate={() => setIsQuickPurchaseOpen(true)}
+            refreshTrigger={quickPurchaseRefreshKey}
+          />
         )}
       </div>
 
@@ -3333,6 +3369,18 @@ export const InventoryScreen: React.FC = () => {
         branchId={activeBranchId > 0 ? activeBranchId : undefined}
         onSuccess={async (msg) => {
           showAppNotice(msg);
+          await loadData();
+        }}
+      />
+      {/* Modal Pembelian Cepat */}
+      <QuickPurchaseModal
+        isOpen={isQuickPurchaseOpen}
+        onClose={() => setIsQuickPurchaseOpen(false)}
+        products={catalogVariants}
+        backButtonLabel="Kembali ke Persediaan"
+        onSuccess={async (res) => {
+          showAppNotice(`Pembelian Cepat ${res.receipt_number} berhasil diproses.`);
+          setQuickPurchaseRefreshKey((prev) => prev + 1);
           await loadData();
         }}
       />

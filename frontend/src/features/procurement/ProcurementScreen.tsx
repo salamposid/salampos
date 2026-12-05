@@ -26,6 +26,7 @@ import {
   Pencil,
   Eye,
   Power,
+  ShoppingBag,
 } from 'lucide-react';
 import {
   procurementService,
@@ -36,9 +37,12 @@ import {
 } from '../../services/api/procurementService';
 import { inventoryService } from '../../services/api/inventoryService';
 import { catalogService } from '../../services/api/catalogService';
+import { QuickPurchaseModal } from './QuickPurchaseModal';
+import { QuickPurchaseHistorySection } from './QuickPurchaseHistorySection';
 
 export const ProcurementScreen: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'orders' | 'receipts' | 'suppliers' | 'invoices'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'receipts' | 'quickPurchases' | 'suppliers' | 'invoices'>('orders');
+  const [quickPurchaseRefreshKey, setQuickPurchaseRefreshKey] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
 
@@ -56,6 +60,7 @@ export const ProcurementScreen: React.FC = () => {
 
   // Modals
   const [isPoModalOpen, setIsPoModalOpen] = useState(false);
+  const [isQuickPurchaseOpen, setIsQuickPurchaseOpen] = useState(false);
   const [isReceiptModalOpen, setIsReceiptModalOpen] = useState(false);
   const [isSupplierModalOpen, setIsSupplierModalOpen] = useState(false);
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
@@ -606,6 +611,15 @@ export const ProcurementScreen: React.FC = () => {
             </button>
 
             <button
+              type="button"
+              onClick={() => setIsQuickPurchaseOpen(true)}
+              className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-900 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#0D9488]" />
+              <span>Pembelian Cepat</span>
+            </button>
+
+            <button
               onClick={() => {
                 setInvItems([]);
                 setInvSupplierId('');
@@ -624,6 +638,15 @@ export const ProcurementScreen: React.FC = () => {
             >
               <Receipt className="w-4 h-4 text-teal-700" />
               <span>Catat Tagihan (Bill)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsQuickPurchaseOpen(true)}
+              className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-900 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-[#0D9488]" />
+              <span>Pembelian Cepat</span>
             </button>
 
             <button
@@ -693,9 +716,23 @@ export const ProcurementScreen: React.FC = () => {
               <Building2 className="w-4 h-4" />
               <span className="tabular-nums">Daftar Supplier ({suppliers.length})</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('quickPurchases')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                activeTab === 'quickPurchases'
+                  ? 'bg-[#0D9488] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>Pembelian Cepat</span>
+            </button>
           </div>
 
           {/* Search Bar */}
+          {activeTab !== 'quickPurchases' && (
           <div className="relative min-w-[260px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -716,6 +753,7 @@ export const ProcurementScreen: React.FC = () => {
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* Main Tab Content */}
@@ -1230,6 +1268,16 @@ export const ProcurementScreen: React.FC = () => {
               </div>
             )}
           </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* TAB 5: RIWAYAT PEMBELIAN CEPAT */}
+        {/* ========================================================================= */}
+        {activeTab === 'quickPurchases' && (
+          <QuickPurchaseHistorySection
+            onOpenCreate={() => setIsQuickPurchaseOpen(true)}
+            refreshTrigger={quickPurchaseRefreshKey}
+          />
         )}
         </div>
       </div>
@@ -2243,6 +2291,18 @@ export const ProcurementScreen: React.FC = () => {
           </div>
         </div>
       )}
+
+      <QuickPurchaseModal
+        isOpen={isQuickPurchaseOpen}
+        onClose={() => setIsQuickPurchaseOpen(false)}
+        products={catalogVariants}
+        backButtonLabel="Kembali ke Pembelian"
+        onSuccess={async (res) => {
+          showNotification(`Pembelian Cepat ${res.receipt_number} berhasil diproses.`);
+          setQuickPurchaseRefreshKey((prev) => prev + 1);
+          await loadData();
+        }}
+      />
     </div>
   );
 };

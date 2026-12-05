@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Procurement\Http\Controllers\ProcurementController;
+use App\Modules\Procurement\Http\Controllers\QuickPurchaseController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/ping', function () {
@@ -24,4 +25,9 @@ Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->gr
     Route::get('/invoices', [ProcurementController::class, 'invoices']);
     Route::post('/invoices', [ProcurementController::class, 'storeInvoice']);
     Route::get('/invoices/{id}', [ProcurementController::class, 'showInvoice']);
+
+    Route::get('/quick-purchases/form-options', [QuickPurchaseController::class, 'formOptions']);
+    Route::get('/quick-purchases', [QuickPurchaseController::class, 'index']);
+    Route::get('/quick-purchases/{id}', [QuickPurchaseController::class, 'show'])->whereNumber('id');
+    Route::post('/quick-purchases', [QuickPurchaseController::class, 'store']);
 });
