@@ -181,6 +181,56 @@ class PosCashierController extends Controller
     }
 
     /**
+     * Daftar Gudang Aktif Cabang untuk Kasir (Shared Warehouse + Hak Akses Pengguna)
+     * GET /api/v2/pos/warehouses
+     */
+    public function warehouses(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
+        $requestedBranchId = $request->query('branch_id')
+            ? (int) $request->query('branch_id')
+            : null;
+        $branchId = $this->resolveBranchId($request, $tenantId, $requestedBranchId);
+
+        $allowedWarehouseIds = $user ? $user->accessibleWarehouseIds($tenantId, $branchId) : null;
+        if ($allowedWarehouseIds !== null && empty($allowedWarehouseIds)) {
+            return ApiResponse::success([], 'Tidak ada gudang aktif yang dapat diakses pada cabang ini.');
+        }
+
+        $query = DB::table('branch_warehouse as bw')
+            ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+            ->where('bw.tenant_id', $tenantId)
+            ->where('bw.branch_id', $branchId)
+            ->where('bw.status', 'active')
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active')
+            ->where('b.tenant_id', $tenantId)
+            ->where('b.status', 'active')
+            ->orderByDesc('bw.is_default')
+            ->orderBy('w.id');
+
+        if ($allowedWarehouseIds !== null) {
+            $query->whereIn('w.id', $allowedWarehouseIds);
+        }
+
+        $warehouses = $query->get([
+            'w.id',
+            'w.warehouse_code',
+            'w.name',
+            'w.warehouse_type',
+            'bw.is_default',
+        ])->map(function ($w) {
+            $w->id = (int) $w->id;
+            $w->is_default = (bool) $w->is_default;
+            return $w;
+        })->values();
+
+        return ApiResponse::success($warehouses, 'Daftar gudang aktif cabang untuk kasir.');
+    }
+
+    /**
      * Transaksi Kasir POS (Checkout & Pemotongan Stok Persediaan)
      */
     public function checkout(Request $request): JsonResponse
@@ -243,31 +293,80 @@ class PosCashierController extends Controller
         $branchId = $this->resolveBranchId($request, $tenantId, isset($validated['branch_id']) ? (int) $validated['branch_id'] : null);
         $requestedWarehouseId = (int) ($validated['warehouse_id'] ?? 0);
 
-        // OFF-03: Gudang wajib aktif dan milik cabang aktif (tanpa fallback ke gudang cabang lain)
+        // Tahap 4: Resolusi gudang via branch_warehouse dan hak akses user (tanpa fallback ke warehouses.branch_id)
         if ($requestedWarehouseId > 0) {
-            $warehouse = DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('id', $requestedWarehouseId)
-                ->where('status', 'active')
+            $warehouse = DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+                ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.branch_id', $branchId)
+                ->where('bw.warehouse_id', $requestedWarehouseId)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active')
+                ->where('b.tenant_id', $tenantId)
+                ->where('b.status', 'active')
+                ->select('w.*')
                 ->first();
-        } else {
-            $warehouse = DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
-                ->where('status', 'active')
-                ->orderByDesc('is_default')
-                ->orderBy('id')
-                ->first();
-        }
 
-        if (!$warehouse) {
-            return ApiResponse::error(
-                title: 'Gudang Cabang Tidak Tersedia',
-                message: 'Gudang tidak valid atau tidak ada gudang aktif pada cabang ini.',
-                statusCode: 422,
-                errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
-            );
+            if (!$warehouse) {
+                return ApiResponse::error(
+                    title: 'Gudang Cabang Tidak Tersedia',
+                    message: 'Gudang tidak valid, tidak aktif, atau tidak terhubung dengan cabang ini.',
+                    statusCode: 422,
+                    errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
+                );
+            }
+
+            if ($user && !$user->canAccessWarehouse($requestedWarehouseId, $branchId, $tenantId)) {
+                return ApiResponse::error(
+                    title: 'Akses Gudang Ditolak',
+                    message: 'Anda tidak memiliki hak akses untuk menggunakan gudang ini.',
+                    statusCode: 403,
+                    errorCode: 'ERR_FORBIDDEN_WAREHOUSE_ACCESS'
+                );
+            }
+        } else {
+            $defaultQuery = DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+                ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.branch_id', $branchId)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active')
+                ->where('b.tenant_id', $tenantId)
+                ->where('b.status', 'active');
+
+            if ($user) {
+                $allowedWarehouseIds = $user->accessibleWarehouseIds($tenantId, $branchId);
+                if ($allowedWarehouseIds !== null) {
+                    if (empty($allowedWarehouseIds)) {
+                        return ApiResponse::error(
+                            title: 'Gudang Cabang Tidak Tersedia',
+                            message: 'Tidak ada gudang aktif yang dapat Anda akses pada cabang ini.',
+                            statusCode: 422,
+                            errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
+                        );
+                    }
+                    $defaultQuery->whereIn('w.id', $allowedWarehouseIds);
+                }
+            }
+
+            $warehouse = $defaultQuery
+                ->orderByDesc('bw.is_default')
+                ->orderBy('w.id')
+                ->select('w.*')
+                ->first();
+
+            if (!$warehouse) {
+                return ApiResponse::error(
+                    title: 'Gudang Cabang Tidak Tersedia',
+                    message: 'Gudang default aktif tidak ditemukan untuk cabang ini.',
+                    statusCode: 422,
+                    errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
+                );
+            }
         }
 
         $warehouseId = (int) $warehouse->id;

@@ -3,6 +3,7 @@ import { usePosStore } from '../../stores/usePosStore';
 import { useExperience } from '../../hooks/useExperience';
 import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import { posService, type ApiPaymentMethod } from '../../services/api/posService';
+import { isNetworkRequestError } from '../../services/api/apiClient';
 import { syncService } from '../../services/api/syncService';
 import { calculatePointsEarned } from '../../utils/crmSettings';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
@@ -31,6 +32,10 @@ export const PaymentModal: React.FC = () => {
     setLastSale,
     activeShift,
     activeBranchId,
+    availableWarehouses,
+    activeWarehouseId,
+    setAvailableWarehouses,
+    setActiveWarehouseId,
     getSubtotal,
     getTierDiscountAmount,
     getTotalDiscounts,
@@ -92,6 +97,28 @@ export const PaymentModal: React.FC = () => {
       attemptUuidRef.current = null;
 
       let active = true;
+      posService
+        .getWarehouses(activeBranchId)
+        .then((warehouses) => {
+          if (!active || !Array.isArray(warehouses)) return;
+          setAvailableWarehouses(warehouses);
+        })
+        .catch(() => {
+          try {
+            if (activeBranchId > 0) {
+              const cached = localStorage.getItem(`salampos_branch_warehouses_${activeBranchId}`);
+              if (cached) {
+                const parsed = JSON.parse(cached);
+                if (Array.isArray(parsed)) {
+                  setAvailableWarehouses(parsed);
+                }
+              }
+            }
+          } catch {
+            // Abaikan error cache lokal
+          }
+        });
+
       posService
         .getPaymentMethods()
         .then((methods) => {
@@ -240,6 +267,11 @@ export const PaymentModal: React.FC = () => {
       return;
     }
 
+    if (availableWarehouses.length > 1 && !activeWarehouseId) {
+      setErrorMessage('Pilih gudang pengambilan stok terlebih dahulu sebelum menyelesaikan transaksi.');
+      return;
+    }
+
     submitLockRef.current = true;
     setIsSubmitting(true);
     setErrorMessage(null);
@@ -277,6 +309,7 @@ export const PaymentModal: React.FC = () => {
       offline_sale_id: offlineSaleId,
       offline_sale_uuid: offlineSaleId,
       ...(activeBranchId && activeBranchId > 0 ? { branch_id: activeBranchId } : {}),
+      ...(activeWarehouseId && activeWarehouseId > 0 ? { warehouse_id: activeWarehouseId } : {}),
       cashier_shift_id: activeShift ? activeShift.id : undefined,
       customer_id: customerId || undefined,
       recipient_id: recipientMode !== 'off' ? recipientId || undefined : undefined,
@@ -332,15 +365,24 @@ export const PaymentModal: React.FC = () => {
             receivableInfo = sale.receivable;
           }
         } catch (onlineErr: any) {
-          // Hanya jika murni kesalahan koneksi jaringan (bukan penolakan validasi server)
-          const isNetworkFailure = !onlineErr.response || onlineErr.code === 'ERR_NETWORK' || !window.navigator.onLine;
-          if (isNetworkFailure) {
+          // Hanya jika murni kesalahan koneksi jaringan (HTTP 4xx/5xx bukan kegagalan jaringan)
+          if (isNetworkRequestError(onlineErr)) {
             console.warn('[PaymentModal] Jaringan offline/terputus, menyimpan transaksi ke antrean lokal:', onlineErr);
             await syncService.queueOfflineSale(offlineSaleId, payload);
             invoiceNumber = `OFF-${offlineSaleId.slice(0, 8).toUpperCase()}`;
           } else {
-            // Error dari server (misalnya: validasi gagal, shift belum buka, stok tidak cukup)
-            const serverMsg = onlineErr.response?.data?.message || onlineErr.message || 'Transaksi checkout ditolak oleh server.';
+            if (
+              onlineErr?.error_code === 'ERR_FORBIDDEN_WAREHOUSE_ACCESS' ||
+              onlineErr?.error_code === 'ERR_WAREHOUSE_NOT_FOUND' ||
+              onlineErr?.status === 403
+            ) {
+              setActiveWarehouseId(null);
+              posService
+                .getWarehouses(activeBranchId)
+                .then((whs) => Array.isArray(whs) && setAvailableWarehouses(whs))
+                .catch(() => {});
+            }
+            const serverMsg = onlineErr?.message || 'Transaksi checkout ditolak oleh server.';
             throw new Error(serverMsg);
           }
         }
@@ -468,6 +510,27 @@ export const PaymentModal: React.FC = () => {
               </span>
             )}
           </div>
+
+          {/* Pemilih Gudang Aktif Cabang (hanya tampil bila > 1 gudang aktif yang dapat diakses) */}
+          {availableWarehouses.length > 1 && (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5">
+              <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">
+                Gudang Pengambilan Stok
+              </label>
+              <select
+                value={activeWarehouseId ?? ''}
+                onChange={(e) => setActiveWarehouseId(e.target.value ? Number(e.target.value) : null)}
+                className="w-full h-10 px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+              >
+                <option value="">-- Pilih Gudang --</option>
+                {availableWarehouses.map((wh) => (
+                  <option key={wh.id} value={wh.id}>
+                    {wh.name} ({wh.warehouse_code}){wh.is_default ? ' — Default' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Mode Switcher: Single vs Split Payment */}
           {!isSimpleMode ? (

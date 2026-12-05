@@ -75,6 +75,7 @@ const REPORT_GROUPS: Array<{
       { id: 'sales_by_product', label: 'Produk & Laba Kotor' },
       { id: 'sales_by_customer', label: 'Top Pelanggan' },
       { id: 'sales_discounts_returns', label: 'Diskon & Pajak' },
+      { id: 'sales_returns', label: 'Retur Penjualan' },
     ],
   },
   {
@@ -82,7 +83,10 @@ const REPORT_GROUPS: Array<{
     label: 'Stok & Gudang',
     icon: Boxes,
     reports: [
-      { id: 'inventory_valuation', label: 'Valuasi Aset Stok (FIFO)' },
+      { id: 'inventory_valuation', label: 'Valuasi Aset Stok (MAC)' },
+      { id: 'inventory_consolidation', label: 'Konsolidasi Stok & In-Transit' },
+      { id: 'inventory_by_branch', label: 'Stok per Cabang' },
+      { id: 'inventory_transfers', label: 'Transfer Antar Gudang' },
       { id: 'inventory_stock_card', label: 'Kartu Stok & Mutasi' },
       { id: 'inventory_turnover', label: 'Fast vs Slow / Dead Stock' },
       { id: 'inventory_critical', label: 'Stok Kritis & Rekomendasi' },

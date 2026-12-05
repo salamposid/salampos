@@ -16,13 +16,7 @@ class StoreSettingsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->admin = User::where('email', 'admin@salampos.id')->firstOrFail();
-
-        // Pastikan admin tenant-wide pada fixture test ini tidak dibatasi single-branch dari seeder
-        DB::table('user_branch_access')
-            ->where('tenant_id', 1)
-            ->where('user_id', $this->admin->id)
-            ->delete();
+        $this->admin = User::where('email', 'owner@salampos.id')->firstOrFail();
 
         // Pastikan kuota cabang/kasir Tenant 1 memadai di dalam transaksi test ini
         foreach (['addon_extra_branches' => '10', 'addon_extra_cashiers' => '10'] as $key => $val) {
@@ -197,7 +191,7 @@ class StoreSettingsTest extends TestCase
     public function test_employee_list_scopes_to_requested_tenant_header(): void
     {
         $suffix = substr((string) uniqid(), -7);
-        [$otherTenantId, $otherStaff] = $this->createTenantWithMember($suffix, 'admin');
+        [$otherTenantId, $otherStaff] = $this->createTenantWithMember($suffix, 'owner');
 
         $localStaff = User::factory()->create([
             'email' => 'karyawan-lokal2-' . $suffix . '@example.test',
@@ -295,9 +289,10 @@ class StoreSettingsTest extends TestCase
 
         $empId = (int) $createResponse->json('data.id');
 
-        $this->assertDatabaseMissing('user_branch_access', [
+        $this->assertDatabaseHas('user_branch_access', [
             'tenant_id' => 1,
             'user_id' => $empId,
+            'branch_id' => $branch2Id,
         ]);
 
         // 3. Login ke cabang kedua harus berhasil
@@ -343,9 +338,10 @@ class StoreSettingsTest extends TestCase
             ])
             ->assertStatus(200);
 
-        $this->assertDatabaseMissing('user_branch_access', [
+        $this->assertDatabaseHas('user_branch_access', [
             'tenant_id' => 1,
             'user_id' => $empId,
+            'branch_id' => $branch2Id,
         ]);
     }
 }

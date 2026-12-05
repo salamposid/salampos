@@ -212,6 +212,11 @@ class StoreSettingsController
         $employees = [];
         if ($this->isAdminRole($request)) {
             $employeeBranchMap = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
+            $employeeWarehouseMap = DB::table('user_warehouse_access')
+                ->where('tenant_id', $tenantId)
+                ->get(['user_id', 'warehouse_id'])
+                ->groupBy('user_id')
+                ->map(static fn ($rows) => $rows->pluck('warehouse_id')->map(static fn ($id) => (int) $id)->values()->all());
             $joinedAtMap = DB::table('tenant_users')
                 ->where('tenant_id', $tenantId)
                 ->pluck('joined_at', 'user_id');
@@ -222,7 +227,7 @@ class StoreSettingsController
                 ->whereIn('id', $this->tenantMemberIds($tenantId))
                 ->orderBy('id')
                 ->get()
-                ->map(function ($u) use ($employeeBranchMap, $joinedAtMap) {
+                ->map(function ($u) use ($employeeBranchMap, $employeeWarehouseMap, $joinedAtMap) {
                     $joinedAt = $joinedAtMap[$u->id] ?? null;
                     return [
                         'id' => $u->id,
@@ -232,6 +237,7 @@ class StoreSettingsController
                         'role' => $u->role,
                         'status' => $u->status ?? 'active',
                         'branch_id' => $employeeBranchMap[(string) $u->id] ?? null,
+                        'warehouse_ids' => $employeeWarehouseMap[$u->id] ?? [],
                         'last_login_at' => $u->last_login_at,
                         'joined_at' => $joinedAt ?: ($u->created_at ? $u->created_at->toIso8601String() : null),
                     ];
@@ -750,6 +756,8 @@ class StoreSettingsController
             'password' => ['required', 'string', 'min:6'],
             'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
             'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
+            'warehouse_ids' => ['sometimes', 'array'],
+            'warehouse_ids.*' => ['integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         $authUser = $request->user();
@@ -807,6 +815,26 @@ class StoreSettingsController
                     'created_at' => now(),
                     'updated_at' => now(),
                 ]);
+            } else {
+                $activeBranchIds = DB::table('branches')
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'active')
+                    ->pluck('id');
+                $now = now();
+                $rows = $activeBranchIds->map(fn ($bid) => [
+                    'tenant_id' => $tenantId,
+                    'user_id' => $user->id,
+                    'branch_id' => (int) $bid,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ])->all();
+                if (!empty($rows)) {
+                    DB::table('user_branch_access')->insert($rows);
+                }
+            }
+
+            if (array_key_exists('warehouse_ids', $validated)) {
+                $this->syncEmployeeWarehouseAccess($tenantId, (int) $user->id, $validated['warehouse_ids']);
             }
 
             return $user;
@@ -859,6 +887,8 @@ class StoreSettingsController
             'password' => ['nullable', 'string', 'min:6'],
             'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
             'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
+            'warehouse_ids' => ['sometimes', 'array'],
+            'warehouse_ids.*' => ['integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
         ]);
 
         $authUser = $request->user();
@@ -946,6 +976,26 @@ class StoreSettingsController
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+        } else {
+            $activeBranchIds = DB::table('branches')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->pluck('id');
+            $now = now();
+            $rows = $activeBranchIds->map(fn ($bid) => [
+                'tenant_id' => $tenantId,
+                'user_id' => $user->id,
+                'branch_id' => (int) $bid,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ])->all();
+            if (!empty($rows)) {
+                DB::table('user_branch_access')->insert($rows);
+            }
+        }
+
+        if (array_key_exists('warehouse_ids', $validated)) {
+            $this->syncEmployeeWarehouseAccess($tenantId, (int) $user->id, $validated['warehouse_ids']);
         }
 
         $isCriticalStaff = ($oldStaffValues['role'] !== $validated['role'])
@@ -970,6 +1020,95 @@ class StoreSettingsController
         );
 
         return ApiResponse::success($user->fresh(), 'Data karyawan berhasil diperbarui.');
+    }
+
+    /**
+     * Kelola Hak Akses Gudang Karyawan
+     * PUT /api/v2/saas/store-settings/employees/{id}/warehouses
+     */
+    public function updateEmployeeWarehouses(Request $request, int $id): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $user = User::query()
+            ->where('id', $id)
+            ->where('role', '!=', 'super_admin')
+            ->whereIn('id', $this->tenantMemberIds($tenantId))
+            ->first();
+
+        if (!$user) {
+            return ApiResponse::error(
+                title: 'Karyawan Tidak Ditemukan',
+                message: 'Akun karyawan tidak ditemukan.',
+                statusCode: Response::HTTP_NOT_FOUND
+            );
+        }
+
+        $validated = $request->validate([
+            'warehouse_ids' => ['present', 'array'],
+            'warehouse_ids.*' => ['integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+        ]);
+
+        $authUser = $request->user();
+        $allowedBranchIds = $authUser ? $authUser->accessibleBranchIds($tenantId) : null;
+        if ($allowedBranchIds !== null) {
+            foreach ($validated['warehouse_ids'] as $whId) {
+                if (!$authUser->canAccessWarehouse((int) $whId, null, $tenantId)) {
+                    return ApiResponse::error(
+                        title: 'Akses Gudang Ditolak',
+                        message: 'Anda hanya dapat memberikan akses gudang yang menjadi hak akses Anda.',
+                        statusCode: Response::HTTP_FORBIDDEN,
+                        errorCode: 'ERR_WAREHOUSE_FORBIDDEN'
+                    );
+                }
+            }
+        }
+
+        $syncedIds = $this->syncEmployeeWarehouseAccess($tenantId, (int) $user->id, $validated['warehouse_ids']);
+
+        return ApiResponse::success([
+            'user_id' => (int) $user->id,
+            'warehouse_ids' => $syncedIds,
+        ], 'Hak akses gudang karyawan berhasil diperbarui.');
+    }
+
+    /**
+     * @param array<int, int|string> $warehouseIds
+     * @return array<int, int>
+     */
+    private function syncEmployeeWarehouseAccess(int $tenantId, int $userId, array $warehouseIds): array
+    {
+        $cleanIds = collect($warehouseIds)
+            ->map(static fn ($id): int => (int) $id)
+            ->filter(static fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        DB::transaction(function () use ($tenantId, $userId, $cleanIds) {
+            DB::table('user_warehouse_access')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $userId)
+                ->delete();
+
+            if (!empty($cleanIds)) {
+                $now = now();
+                $rows = array_map(static fn (int $whId): array => [
+                    'tenant_id' => $tenantId,
+                    'user_id' => $userId,
+                    'warehouse_id' => $whId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $cleanIds);
+
+                DB::table('user_warehouse_access')->insert($rows);
+            }
+        });
+
+        return $cleanIds;
     }
 
     /**

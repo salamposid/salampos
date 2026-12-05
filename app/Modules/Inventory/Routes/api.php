@@ -16,8 +16,17 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/warehouses', [InventoryController::class, 'warehouses']);
     Route::post('/warehouses', [InventoryController::class, 'createWarehouse']);
     Route::put('/warehouses/{id}', [InventoryController::class, 'updateWarehouse']);
+    Route::get('/branch-warehouses', [InventoryController::class, 'branchWarehouses']);
+    Route::post('/branch-warehouses', [InventoryController::class, 'attachBranchWarehouse']);
+    Route::put('/branch-warehouses/{id}', [InventoryController::class, 'updateBranchWarehouse']);
+    Route::delete('/branch-warehouses/{id}', [InventoryController::class, 'detachBranchWarehouse']);
     Route::get('/transfers', [InventoryController::class, 'transfers']);
     Route::post('/transfers', [InventoryController::class, 'createTransfer']);
+    Route::get('/transfers/{id}', [InventoryController::class, 'showTransfer']);
+    Route::post('/transfers/{id}/approve', [InventoryController::class, 'approveTransfer']);
+    Route::post('/transfers/{id}/ship', [InventoryController::class, 'shipTransfer']);
+    Route::post('/transfers/{id}/receive', [InventoryController::class, 'receiveTransfer']);
+    Route::post('/transfers/{id}/cancel', [InventoryController::class, 'cancelTransfer']);
     
     // Auto-Reorder Point & Low Stock Alerts
     Route::get('/alerts/low-stock', [InventoryController::class, 'lowStockAlerts']);

@@ -112,6 +112,27 @@ class SimplePosAndHistoryWorkflowTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        DB::table('branch_warehouse')->insert([
+            [
+                'tenant_id' => $tenantId,
+                'branch_id' => $branch1Id,
+                'warehouse_id' => $warehouse1Id,
+                'is_default' => true,
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'tenant_id' => $tenantId,
+                'branch_id' => $branch2Id,
+                'warehouse_id' => $warehouse2Id,
+                'is_default' => true,
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
         $cashMethodId = DB::table('payment_methods')->insertGetId([
             'tenant_id' => $tenantId,
             'code' => 'CASH',

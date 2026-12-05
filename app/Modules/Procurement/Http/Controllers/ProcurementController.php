@@ -294,15 +294,25 @@ class ProcurementController
     public function orders(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $request->header('X-Branch-ID');
+        $scope = $this->resolveBranchScope(
+            $request,
+            $tenantId,
+            $request->header('X-Branch-ID') ?? $request->query('branch_id')
+        );
 
         $query = PurchaseOrder::withoutGlobalScopes()
             ->with(['supplier', 'items.variant.product', 'items.unit'])
             ->where('tenant_id', $tenantId)
             ->orderByDesc('id');
 
-        if ($branchId) {
-            $query->where('branch_id', (int) $branchId);
+        if ($scope['branch_id'] !== null) {
+            $query->where('branch_id', $scope['branch_id']);
+        } elseif ($scope['allowed_branch_ids'] !== null) {
+            if (empty($scope['allowed_branch_ids'])) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('branch_id', $scope['allowed_branch_ids']);
+            }
         }
 
         $orders = $query->paginate(20);
@@ -317,12 +327,17 @@ class ProcurementController
     public function showOrder(Request $request, int $id): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
 
         $order = PurchaseOrder::withoutGlobalScopes()
             ->with(['supplier', 'items.variant.product', 'items.unit'])
             ->where('tenant_id', $tenantId)
             ->where('id', $id)
             ->firstOrFail();
+
+        if ($user && !$user->canAccessBranch((int) $order->branch_id, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke Purchase Order cabang ini.');
+        }
 
         return ApiResponse::success($order, 'Detail Purchase Order.');
     }
@@ -334,12 +349,28 @@ class ProcurementController
     public function receipts(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $scope = $this->resolveBranchScope(
+            $request,
+            $tenantId,
+            $request->header('X-Branch-ID') ?? $request->query('branch_id')
+        );
 
-        $receipts = GoodsReceipt::withoutGlobalScopes()
+        $query = GoodsReceipt::withoutGlobalScopes()
             ->with(['supplier', 'warehouse', 'purchaseOrder', 'items.variant.product'])
             ->where('tenant_id', $tenantId)
-            ->orderByDesc('id')
-            ->paginate(20);
+            ->orderByDesc('id');
+
+        if ($scope['branch_id'] !== null) {
+            $query->where('branch_id', $scope['branch_id']);
+        } elseif ($scope['allowed_branch_ids'] !== null) {
+            if (empty($scope['allowed_branch_ids'])) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('branch_id', $scope['allowed_branch_ids']);
+            }
+        }
+
+        $receipts = $query->paginate(20);
 
         return ApiResponse::success($receipts, 'Daftar Penerimaan Barang.');
     }
@@ -366,10 +397,44 @@ class ProcurementController
         $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
+        $po = PurchaseOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', (int) $validated['purchase_order_id'])
+            ->firstOrFail();
+
+        if ($user && !$user->canAccessBranch((int) $po->branch_id, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses untuk menerima barang pada cabang Purchase Order ini.');
+        }
+
+        $warehouse = DB::table('warehouses')
+            ->where('id', (int) $validated['warehouse_id'])
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->first();
+
+        if (!$warehouse) {
+            abort(422, 'Gudang penerimaan tidak ditemukan atau tidak aktif pada toko ini.');
+        }
+
+        $hasBranchMapping = DB::table('branch_warehouse')
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', (int) $po->branch_id)
+            ->where('warehouse_id', (int) $warehouse->id)
+            ->where('status', 'active')
+            ->exists();
+
+        if (!$hasBranchMapping) {
+            abort(422, 'Gudang penerimaan tidak terhubung aktif dengan cabang pada Purchase Order.');
+        }
+
+        if ($user && !$user->canAccessWarehouse((int) $warehouse->id, (int) $po->branch_id, $tenantId)) {
+            abort(403, 'Akun Anda tidak memiliki akses ke gudang penerimaan untuk cabang ini.');
+        }
+
         $gr = $this->grService->receiveFromPurchaseOrder(
             tenantId: $tenantId,
-            purchaseOrderId: (int) $validated['purchase_order_id'],
-            warehouseId: (int) $validated['warehouse_id'],
+            purchaseOrderId: (int) $po->id,
+            warehouseId: (int) $warehouse->id,
             receivedItems: $validated['items'],
             deliveryOrderNumber: $validated['delivery_order_number'] ?? null,
             userId: $user?->id,
@@ -520,5 +585,43 @@ class ProcurementController
         }
 
         return $branchId;
+    }
+
+    /**
+     * Resolusi cakupan cabang untuk daftar PO dan penerimaan barang.
+     *
+     * @return array{branch_id: int|null, allowed_branch_ids: array<int, int>|null}
+     */
+    private function resolveBranchScope(Request $request, int $tenantId, mixed $rawBranch = null): array
+    {
+        $user = $request->user();
+
+        if ($rawBranch !== null && $rawBranch !== '' && $rawBranch !== 'all') {
+            $branchId = (int) $rawBranch;
+            if ($branchId <= 0) {
+                abort(403, 'Cabang tidak valid.');
+            }
+            if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
+                abort(403, 'Akun Anda tidak memiliki akses ke cabang ini.');
+            }
+
+            return [
+                'branch_id' => $branchId,
+                'allowed_branch_ids' => [$branchId],
+            ];
+        }
+
+        $allowed = $user ? $user->accessibleBranchIds($tenantId) : null;
+        if ($allowed === null) {
+            return [
+                'branch_id' => null,
+                'allowed_branch_ids' => null,
+            ];
+        }
+
+        return [
+            'branch_id' => count($allowed) === 1 ? $allowed[0] : null,
+            'allowed_branch_ids' => $allowed,
+        ];
     }
 }

@@ -103,15 +103,47 @@ class TenantReportsController extends Controller
         }
         $branches = $branchesQuery->get(['id', 'name']);
 
-        $warehousesQuery = DB::table('warehouses')
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->orderByDesc('is_default')
-            ->orderBy('id');
-        if ($effectiveBranchIds !== null) {
-            $warehousesQuery->whereIn('branch_id', $effectiveBranchIds);
+        $accessibleWhForDropdown = $user instanceof \App\Models\User
+            ? $user->accessibleWarehouseIds($tenantId, $branchScope['branch_id'])
+            : null;
+
+        if ($accessibleWhForDropdown !== null && empty($accessibleWhForDropdown)) {
+            $warehouses = collect();
+        } else {
+            $warehousesQuery = DB::table('warehouses as w')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active')
+                ->orderByDesc('w.is_default')
+                ->orderBy('w.id');
+
+            if ($branchScope['branch_id'] !== null) {
+                $warehousesQuery->whereExists(function ($sub) use ($tenantId, $branchScope) {
+                    $sub->select(DB::raw(1))
+                        ->from('branch_warehouse as bw')
+                        ->whereColumn('bw.warehouse_id', 'w.id')
+                        ->where('bw.tenant_id', $tenantId)
+                        ->where('bw.branch_id', $branchScope['branch_id'])
+                        ->where('bw.status', 'active');
+                });
+            } elseif ($effectiveBranchIds !== null) {
+                $warehousesQuery->whereExists(function ($sub) use ($tenantId, $effectiveBranchIds) {
+                    $sub->select(DB::raw(1))
+                        ->from('branch_warehouse as bw')
+                        ->whereColumn('bw.warehouse_id', 'w.id')
+                        ->where('bw.tenant_id', $tenantId)
+                        ->whereIn('bw.branch_id', $effectiveBranchIds)
+                        ->where('bw.status', 'active');
+                });
+            }
+
+            if ($accessibleWhForDropdown !== null) {
+                $warehousesQuery->whereIn('w.id', $accessibleWhForDropdown);
+            }
+
+            $warehouses = $warehousesQuery->get(['w.id', 'w.name', 'w.warehouse_code']);
         }
-        $warehouses = $warehousesQuery->get(['id', 'name', 'warehouse_code']);
+
+        $selectedWarehouseId = $warehouseScope['warehouse_id'];
 
         $payload = match ($report) {
             // 1. PENJUALAN
@@ -120,9 +152,13 @@ class TenantReportsController extends Controller
             'sales_by_product' => $this->salesByProduct($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
             'sales_by_customer' => $this->salesByCustomer($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
             'sales_discounts_returns' => $this->salesDiscountsTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
+            'sales_returns' => $this->salesReturns($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
 
             // 2. STOK & GUDANG
             'inventory_valuation' => $this->inventoryValuation($tenantId, $effectiveWarehouseIds, $search),
+            'inventory_consolidation' => $this->inventoryConsolidation($tenantId, $effectiveWarehouseIds, $search),
+            'inventory_by_branch' => $this->inventoryByBranch($tenantId, $effectiveBranchIds, $effectiveWarehouseIds, $search),
+            'inventory_transfers' => $this->inventoryTransfers($tenantId, $startDate, $endDate, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
             'inventory_stock_card' => $this->inventoryStockCard($tenantId, $startBound, $exclusiveEndBound, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
             'inventory_turnover' => $this->inventoryTurnover($tenantId, $startBound, $exclusiveEndBound, $effectiveWarehouseIds, $search),
             'inventory_critical' => $this->inventoryCritical($tenantId, $effectiveWarehouseIds, $search),
@@ -138,7 +174,7 @@ class TenantReportsController extends Controller
             'finance_ar_ap' => $this->financeArAp($tenantId, $effectiveBranchIds, $search),
             'finance_tax' => $this->financeTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
 
-            default => $this->salesSummary($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
+            default => $this->salesSummary($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $selectedWarehouseId, $search, $tenantTz, $appTz),
         };
 
         $payload['group'] = $group;
@@ -207,6 +243,9 @@ class TenantReportsController extends Controller
         ?array $effectiveBranchIds
     ): array {
         $user = $request->user();
+        $singleBranchId = ($effectiveBranchIds !== null && count($effectiveBranchIds) === 1)
+            ? (int) $effectiveBranchIds[0]
+            : null;
 
         if ($rawWarehouse !== null && $rawWarehouse !== '' && $rawWarehouse !== 'all') {
             $warehouseId = (int) $rawWarehouse;
@@ -214,28 +253,29 @@ class TenantReportsController extends Controller
                 abort(403, 'Gudang tidak valid.');
             }
 
-            $warehouse = DB::table('warehouses')
+            $warehouseExists = DB::table('warehouses')
                 ->where('id', $warehouseId)
                 ->where('tenant_id', $tenantId)
                 ->where('status', 'active')
-                ->first(['id', 'branch_id']);
+                ->exists();
 
-            if (!$warehouse) {
+            if (!$warehouseExists) {
                 abort(403, 'Gudang tidak ditemukan atau bukan milik tenant aktif.');
             }
 
-            if ($warehouse->branch_id !== null) {
-                $whBranchId = (int) $warehouse->branch_id;
-                if ($user && !$user->canAccessBranch($whBranchId, $tenantId)) {
-                    abort(403, 'Akun Anda tidak memiliki akses ke gudang cabang ini.');
-                }
-                if ($effectiveBranchIds !== null && !in_array($whBranchId, $effectiveBranchIds, true)) {
-                    abort(403, 'Gudang tidak berada dalam cakupan cabang yang dipilih.');
-                }
-            } else {
-                $userAllowedBranches = $user ? $user->accessibleBranchIds($tenantId) : null;
-                if ($userAllowedBranches !== null) {
-                    abort(403, 'Akun Anda tidak memiliki akses ke gudang lintas cabang ini.');
+            if ($user instanceof \App\Models\User && !$user->canAccessWarehouse($warehouseId, $singleBranchId, $tenantId)) {
+                abort(403, 'Akun Anda tidak memiliki akses ke gudang yang dipilih.');
+            }
+
+            if ($effectiveBranchIds !== null && $singleBranchId === null) {
+                $mappedToAnyAllowedBranch = DB::table('branch_warehouse')
+                    ->where('tenant_id', $tenantId)
+                    ->where('warehouse_id', $warehouseId)
+                    ->whereIn('branch_id', $effectiveBranchIds)
+                    ->where('status', 'active')
+                    ->exists();
+                if (!$mappedToAnyAllowedBranch) {
+                    abort(403, 'Gudang tidak terhubung dengan cakupan cabang yang dipilih.');
                 }
             }
 
@@ -246,19 +286,47 @@ class TenantReportsController extends Controller
         }
 
         if ($effectiveBranchIds !== null) {
-            $allowedWarehouseIds = DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->whereIn('branch_id', $effectiveBranchIds)
-                ->pluck('id')
+            if (empty($effectiveBranchIds)) {
+                return [
+                    'warehouse_id' => null,
+                    'allowed_warehouse_ids' => [],
+                ];
+            }
+
+            $mappedWarehouseIds = DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active')
+                ->whereIn('bw.branch_id', $effectiveBranchIds)
+                ->distinct()
+                ->pluck('w.id')
                 ->map(static fn ($id): int => (int) $id)
                 ->values()
                 ->all();
 
+            if ($user instanceof \App\Models\User) {
+                $userAllowed = $user->accessibleWarehouseIds($tenantId, $singleBranchId);
+                if ($userAllowed !== null) {
+                    $mappedWarehouseIds = array_values(array_intersect($mappedWarehouseIds, $userAllowed));
+                }
+            }
+
             return [
                 'warehouse_id' => null,
-                'allowed_warehouse_ids' => $allowedWarehouseIds,
+                'allowed_warehouse_ids' => $mappedWarehouseIds,
             ];
+        }
+
+        if ($user instanceof \App\Models\User) {
+            $userAllowed = $user->accessibleWarehouseIds($tenantId);
+            if ($userAllowed !== null) {
+                return [
+                    'warehouse_id' => null,
+                    'allowed_warehouse_ids' => $userAllowed,
+                ];
+            }
         }
 
         return [
@@ -381,6 +449,7 @@ class TenantReportsController extends Controller
         string $startBound,
         string $exclusiveEndBound,
         ?array $branchIds,
+        ?int $warehouseId,
         string $search,
         string $tenantTz,
         string $appTz
@@ -391,6 +460,9 @@ class TenantReportsController extends Controller
             ->where('s.status', 'completed');
         $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($q, 's.branch_id', $branchIds);
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $q->where('s.warehouse_id', $warehouseId);
+        }
 
         if ($search !== '') {
             $q->where('b.name', 'like', "%{$search}%");
@@ -1555,6 +1627,461 @@ class TenantReportsController extends Controller
                 ['key' => 'customer_name', 'label' => 'Pelanggan', 'align' => 'left'],
                 ['key' => 'dpp', 'label' => 'DPP (Net)', 'align' => 'right', 'format' => 'currency'],
                 ['key' => 'tax_amount', 'label' => 'PPN', 'align' => 'right', 'format' => 'currency'],
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Laporan Retur Penjualan berdasarkan Cabang dan Gudang Asal Transaksi
+     */
+    private function salesReturns(
+        int $tenantId,
+        string $startBound,
+        string $exclusiveEndBound,
+        ?array $branchIds,
+        ?array $warehouseIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
+        $q = DB::table('sales_returns as sr')
+            ->join('sales as s', 's.id', '=', 'sr.sale_id')
+            ->leftJoin('branches as b', 'b.id', '=', 's.branch_id')
+            ->leftJoin('warehouses as w', 'w.id', '=', 's.warehouse_id')
+            ->where('sr.tenant_id', $tenantId)
+            ->where('sr.status', '!=', 'cancelled');
+        $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 'sr.return_date', 'sr.created_at');
+        $this->applyIdScope($q, 's.branch_id', $branchIds);
+        $this->applyIdScope($q, 's.warehouse_id', $warehouseIds);
+
+        if ($search !== '') {
+            $q->where(function ($sub) use ($search) {
+                $sub->where('sr.return_number', 'like', "%{$search}%")
+                    ->orWhere('s.invoice_number', 'like', "%{$search}%")
+                    ->orWhere('b.name', 'like', "%{$search}%")
+                    ->orWhere('w.name', 'like', "%{$search}%");
+            });
+        }
+
+        $returns = $q->orderByDesc('sr.id')->limit(250)->get([
+            'sr.id',
+            'sr.return_number',
+            'sr.return_date',
+            'sr.created_at',
+            'sr.total_refund_amount',
+            'sr.reason',
+            's.invoice_number',
+            's.branch_id',
+            's.warehouse_id',
+            DB::raw('COALESCE(b.name, "-") as branch_name'),
+            DB::raw('COALESCE(w.name, "-") as warehouse_name'),
+        ]);
+
+        $returnIds = $returns->pluck('id')->all();
+        $qtyByReturn = empty($returnIds) ? collect() : DB::table('sales_return_items')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('sales_return_id', $returnIds)
+            ->groupBy('sales_return_id')
+            ->selectRaw('sales_return_id, SUM(quantity) as total_qty')
+            ->pluck('total_qty', 'sales_return_id');
+
+        $rows = $returns->map(fn ($r) => [
+            'return_day' => $this->toTenantDateString($r->return_date ?: $r->created_at, $tenantTz, $appTz),
+            'return_number' => $r->return_number,
+            'invoice_number' => $r->invoice_number,
+            'branch_name' => $r->branch_name,
+            'warehouse_name' => $r->warehouse_name,
+            'total_qty' => round((float) ($qtyByReturn->get($r->id) ?? 0), 2),
+            'total_refund_amount' => round((float) $r->total_refund_amount, 2),
+            'reason' => $r->reason ?: '-',
+        ])->values()->all();
+
+        return [
+            'title' => 'Laporan Retur Penjualan (Cabang & Gudang Asal)',
+            'subtitle' => 'Rekap retur barang dan pengembalian dana berdasarkan cabang dan gudang transaksi asli',
+            'kpis' => [
+                ['label' => 'Total Dokumen Retur', 'value' => count($rows), 'format' => 'number'],
+                ['label' => 'Total Qty Diretur', 'value' => array_sum(array_column($rows, 'total_qty')), 'format' => 'number'],
+                ['label' => 'Total Nilai Refund', 'value' => array_sum(array_column($rows, 'total_refund_amount')), 'format' => 'currency'],
+            ],
+            'columns' => [
+                ['key' => 'return_day', 'label' => 'Tanggal', 'align' => 'left'],
+                ['key' => 'return_number', 'label' => 'No. Retur', 'align' => 'left'],
+                ['key' => 'invoice_number', 'label' => 'No. Faktur Asli', 'align' => 'left'],
+                ['key' => 'branch_name', 'label' => 'Cabang Asal', 'align' => 'left'],
+                ['key' => 'warehouse_name', 'label' => 'Gudang Asal', 'align' => 'left'],
+                ['key' => 'total_qty', 'label' => 'Qty Retur', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'total_refund_amount', 'label' => 'Nilai Refund', 'align' => 'right', 'format' => 'currency'],
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Konsolidasi Stok Unik Seluruh Tenant & Stok In-Transit (Shared Warehouse Safe)
+     * Tidak menduplikasi stok gudang bersama lintas cabang, dan memisahkan stok in-transit dari stok tersedia.
+     */
+    private function inventoryConsolidation(int $tenantId, ?array $warehouseIds, string $search): array
+    {
+        $mappings = DB::table('branch_warehouse as bw')
+            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+            ->where('bw.tenant_id', $tenantId)
+            ->where('bw.status', 'active')
+            ->where('b.tenant_id', $tenantId)
+            ->where('b.status', 'active')
+            ->get(['bw.warehouse_id', 'b.name as branch_name'])
+            ->groupBy('warehouse_id');
+
+        $balQ = DB::table('inventory_balances as ib')
+            ->join('warehouses as w', 'w.id', '=', 'ib.warehouse_id')
+            ->join('product_variants as pv', 'pv.id', '=', 'ib.product_variant_id')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->where('ib.tenant_id', $tenantId)
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active');
+        $this->applyIdScope($balQ, 'ib.warehouse_id', $warehouseIds);
+
+        if ($search !== '') {
+            $balQ->where(function ($sub) use ($search) {
+                $sub->where('p.product_name', 'like', "%{$search}%")
+                    ->orWhere('pv.sku', 'like', "%{$search}%")
+                    ->orWhere('w.name', 'like', "%{$search}%");
+            });
+        }
+
+        $costQ = DB::table('inventory_cost_balances')->where('tenant_id', $tenantId);
+        $this->applyIdScope($costQ, 'warehouse_id', $warehouseIds);
+        $costs = $costQ->get(['warehouse_id', 'product_variant_id', 'moving_average_cost', 'total_value', 'total_quantity'])
+            ->keyBy(fn ($r) => $r->warehouse_id . '_' . $r->product_variant_id);
+
+        // In-transit menuju gudang tujuan (tidak dihitung sebagai available_qty)
+        $inTransitQ = DB::table('stock_transfer_items as sti')
+            ->join('stock_transfers as st', 'st.id', '=', 'sti.stock_transfer_id')
+            ->where('st.tenant_id', $tenantId)
+            ->whereIn('st.status', ['in_transit', 'partially_received']);
+        $this->applyIdScope($inTransitQ, 'st.destination_warehouse_id', $warehouseIds);
+        $inTransitRows = $inTransitQ->groupBy('st.destination_warehouse_id', 'sti.product_variant_id')
+            ->selectRaw('
+                st.destination_warehouse_id as warehouse_id,
+                sti.product_variant_id,
+                SUM(GREATEST(0, sti.shipped_qty - sti.received_qty)) as in_transit_qty,
+                SUM(GREATEST(0, sti.shipped_qty - sti.received_qty) * sti.unit_cost) as in_transit_value
+            ')
+            ->get()
+            ->keyBy(fn ($r) => $r->warehouse_id . '_' . $r->product_variant_id);
+
+        $rows = $balQ->orderBy('w.name')->orderBy('p.product_name')->get([
+            'ib.warehouse_id',
+            'ib.product_variant_id',
+            'w.name as warehouse_name',
+            'w.warehouse_code',
+            'pv.sku',
+            'p.product_name',
+            'pv.variant_name',
+            'ib.on_hand_qty',
+            'ib.available_qty',
+        ])->map(function ($r) use ($costs, $inTransitRows, $mappings) {
+            $key = $r->warehouse_id . '_' . $r->product_variant_id;
+            $costRow = $costs->get($key);
+            $mac = 0.0;
+            if ($costRow) {
+                $mac = (float) ($costRow->moving_average_cost ?: ((float) $costRow->total_quantity > 0 ? (float) $costRow->total_value / (float) $costRow->total_quantity : 0.0));
+            }
+            $availQty = (float) $r->available_qty;
+            $assetVal = max(0.0, $availQty) * $mac;
+
+            $transit = $inTransitRows->get($key);
+            $inTransitQty = $transit ? (float) $transit->in_transit_qty : 0.0;
+            $inTransitVal = $transit ? (float) $transit->in_transit_value : 0.0;
+
+            $served = $mappings->get($r->warehouse_id);
+            $servedCount = $served ? $served->count() : 0;
+            $servedNames = $served ? $served->pluck('branch_name')->implode(', ') : 'Belum Terpetakan';
+
+            return [
+                'warehouse_id' => (int) $r->warehouse_id,
+                'warehouse_name' => $r->warehouse_name,
+                'warehouse_scope' => $servedCount > 1 ? "Gudang Bersama ({$servedCount} Cabang)" : 'Gudang Cabang',
+                'served_branches' => $servedNames,
+                'sku' => $r->sku ?: '-',
+                'product_name' => $r->product_name . ($r->variant_name ? " ({$r->variant_name})" : ''),
+                'available_qty' => round($availQty, 2),
+                'in_transit_qty' => round($inTransitQty, 2),
+                'moving_average_cost' => round($mac, 2),
+                'asset_value' => round($assetVal, 2),
+                'in_transit_value' => round($inTransitVal, 2),
+            ];
+        })->values()->all();
+
+        $uniqueSharedWarehouses = $mappings->filter(fn ($list) => $list->count() > 1)->keys()->all();
+        if ($warehouseIds !== null) {
+            $uniqueSharedWarehouses = array_values(array_intersect($uniqueSharedWarehouses, $warehouseIds));
+        }
+
+        return [
+            'title' => 'Konsolidasi Stok Unik & In-Transit',
+            'subtitle' => 'Saldo stok unik per gudang berdasarkan MAC, terpisah dari stok transfer dalam perjalanan',
+            'kpis' => [
+                ['label' => 'Total Unit Tersedia (Unik)', 'value' => round(array_sum(array_column($rows, 'available_qty')), 2), 'format' => 'number'],
+                ['label' => 'Total Nilai Aset Tersedia', 'value' => round(array_sum(array_column($rows, 'asset_value')), 2), 'format' => 'currency'],
+                ['label' => 'Total Unit In-Transit', 'value' => round(array_sum(array_column($rows, 'in_transit_qty')), 2), 'format' => 'number'],
+                ['label' => 'Nilai In-Transit', 'value' => round(array_sum(array_column($rows, 'in_transit_value')), 2), 'format' => 'currency'],
+                ['label' => 'Gudang Bersama Aktif', 'value' => count($uniqueSharedWarehouses), 'format' => 'number'],
+            ],
+            'columns' => [
+                ['key' => 'warehouse_name', 'label' => 'Gudang', 'align' => 'left'],
+                ['key' => 'warehouse_scope', 'label' => 'Tipe Relasi', 'align' => 'left'],
+                ['key' => 'served_branches', 'label' => 'Cabang Dilayani', 'align' => 'left'],
+                ['key' => 'sku', 'label' => 'SKU', 'align' => 'left'],
+                ['key' => 'product_name', 'label' => 'Produk', 'align' => 'left'],
+                ['key' => 'available_qty', 'label' => 'Stok Tersedia', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'in_transit_qty', 'label' => 'In-Transit', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'moving_average_cost', 'label' => 'MAC / Unit', 'align' => 'right', 'format' => 'currency'],
+                ['key' => 'asset_value', 'label' => 'Nilai Tersedia', 'align' => 'right', 'format' => 'currency'],
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Laporan Stok per Cabang berbasis branch_warehouse tanpa menjumlahkan ganda gudang bersama pada KPI konsolidasi
+     */
+    private function inventoryByBranch(
+        int $tenantId,
+        ?array $branchIds,
+        ?array $warehouseIds,
+        string $search
+    ): array {
+        $branchCountByWarehouse = DB::table('branch_warehouse')
+            ->where('tenant_id', $tenantId)
+            ->where('status', 'active')
+            ->groupBy('warehouse_id')
+            ->selectRaw('warehouse_id, COUNT(DISTINCT branch_id) as branch_count')
+            ->pluck('branch_count', 'warehouse_id');
+
+        $q = DB::table('branch_warehouse as bw')
+            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+            ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+            ->where('bw.tenant_id', $tenantId)
+            ->where('bw.status', 'active')
+            ->where('b.tenant_id', $tenantId)
+            ->where('b.status', 'active')
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active');
+
+        $this->applyIdScope($q, 'bw.branch_id', $branchIds);
+        $this->applyIdScope($q, 'bw.warehouse_id', $warehouseIds);
+
+        if ($search !== '') {
+            $q->where(function ($sub) use ($search) {
+                $sub->where('b.name', 'like', "%{$search}%")
+                    ->orWhere('w.name', 'like', "%{$search}%");
+            });
+        }
+
+        $mappings = $q->orderBy('b.name')->orderByDesc('bw.is_default')->orderBy('w.name')->get([
+            'bw.branch_id',
+            'bw.warehouse_id',
+            'bw.is_default',
+            'b.name as branch_name',
+            'w.name as warehouse_name',
+            'w.warehouse_code',
+        ]);
+
+        $mappedWhIds = $mappings->pluck('warehouse_id')->unique()->values()->all();
+
+        $stockByWh = empty($mappedWhIds) ? collect() : DB::table('inventory_balances as ib')
+            ->leftJoin('inventory_cost_balances as icb', function ($join) {
+                $join->on('icb.tenant_id', '=', 'ib.tenant_id')
+                    ->on('icb.warehouse_id', '=', 'ib.warehouse_id')
+                    ->on('icb.product_variant_id', '=', 'ib.product_variant_id');
+            })
+            ->where('ib.tenant_id', $tenantId)
+            ->whereIn('ib.warehouse_id', $mappedWhIds)
+            ->groupBy('ib.warehouse_id')
+            ->selectRaw('
+                ib.warehouse_id,
+                COUNT(DISTINCT ib.product_variant_id) as sku_count,
+                SUM(ib.available_qty) as total_available_qty,
+                SUM(GREATEST(0, ib.available_qty) * COALESCE(icb.moving_average_cost, 0)) as total_asset_value
+            ')
+            ->get()
+            ->keyBy('warehouse_id');
+
+        $rows = $mappings->map(function ($m) use ($stockByWh, $branchCountByWarehouse) {
+            $st = $stockByWh->get($m->warehouse_id);
+            $servedCount = (int) ($branchCountByWarehouse->get($m->warehouse_id) ?? 1);
+
+            return [
+                'branch_id' => (int) $m->branch_id,
+                'warehouse_id' => (int) $m->warehouse_id,
+                'branch_name' => $m->branch_name,
+                'warehouse_name' => $m->warehouse_name . ' (' . $m->warehouse_code . ')',
+                'relation_type' => $servedCount > 1 ? "Gudang Bersama ({$servedCount} Cabang)" : 'Gudang Cabang',
+                'is_shared' => $servedCount > 1,
+                'is_default_label' => $m->is_default ? 'Ya' : 'Tidak',
+                'sku_count' => $st ? (int) $st->sku_count : 0,
+                'available_qty' => round((float) ($st->total_available_qty ?? 0), 2),
+                'asset_value' => round((float) ($st->total_asset_value ?? 0), 2),
+            ];
+        })->values()->all();
+
+        // Konsolidasi unik lintas gudang (menghindari penjumlahan ganda untuk gudang bersama)
+        $uniqueQty = 0.0;
+        $uniqueAssetValue = 0.0;
+        foreach ($mappedWhIds as $whId) {
+            $st = $stockByWh->get($whId);
+            if ($st) {
+                $uniqueQty += (float) $st->total_available_qty;
+                $uniqueAssetValue += (float) $st->total_asset_value;
+            }
+        }
+
+        return [
+            'title' => 'Stok per Cabang (Relasi Shared Warehouse)',
+            'subtitle' => 'Menampilkan gudang terhubung per cabang; total konsolidasi dihitung unik tanpa duplikasi gudang bersama',
+            'kpis' => [
+                ['label' => 'Total Unit Konsolidasi (Unik)', 'value' => round($uniqueQty, 2), 'format' => 'number'],
+                ['label' => 'Nilai Aset Konsolidasi (Unik)', 'value' => round($uniqueAssetValue, 2), 'format' => 'currency'],
+                ['label' => 'Gudang Unik Terhubung', 'value' => count($mappedWhIds), 'format' => 'number'],
+            ],
+            'columns' => [
+                ['key' => 'branch_name', 'label' => 'Cabang', 'align' => 'left'],
+                ['key' => 'warehouse_name', 'label' => 'Gudang Terhubung', 'align' => 'left'],
+                ['key' => 'relation_type', 'label' => 'Jenis Gudang', 'align' => 'left'],
+                ['key' => 'is_default_label', 'label' => 'Default Cabang', 'align' => 'center'],
+                ['key' => 'sku_count', 'label' => 'Jumlah SKU', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'available_qty', 'label' => 'Stok Tersedia', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'asset_value', 'label' => 'Nilai Aset (MAC)', 'align' => 'right', 'format' => 'currency'],
+            ],
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Laporan Transfer Antar Gudang (Workflow Tahap 3A: draft, approved, in_transit, partially_received, completed, cancelled)
+     */
+    private function inventoryTransfers(
+        int $tenantId,
+        string $start,
+        string $end,
+        ?array $warehouseIds,
+        string $search,
+        string $tenantTz,
+        string $appTz
+    ): array {
+        $q = DB::table('stock_transfers as st')
+            ->join('warehouses as ws', 'ws.id', '=', 'st.source_warehouse_id')
+            ->join('warehouses as wd', 'wd.id', '=', 'st.destination_warehouse_id')
+            ->leftJoin('users as uc', 'uc.id', '=', 'st.created_by_user_id')
+            ->leftJoin('users as ua', 'ua.id', '=', 'st.approved_by_user_id')
+            ->where('st.tenant_id', $tenantId)
+            ->whereBetween('st.transfer_date', [$start, $end]);
+
+        if ($warehouseIds !== null) {
+            if (empty($warehouseIds)) {
+                $q->whereRaw('1 = 0');
+            } else {
+                $q->where(function ($sub) use ($warehouseIds) {
+                    $sub->whereIn('st.source_warehouse_id', $warehouseIds)
+                        ->orWhereIn('st.destination_warehouse_id', $warehouseIds);
+                });
+            }
+        }
+
+        if ($search !== '') {
+            $q->where(function ($sub) use ($search) {
+                $sub->where('st.transfer_number', 'like', "%{$search}%")
+                    ->orWhere('st.status', 'like', "%{$search}%")
+                    ->orWhere('ws.name', 'like', "%{$search}%")
+                    ->orWhere('wd.name', 'like', "%{$search}%");
+            });
+        }
+
+        $transfers = $q->orderByDesc('st.id')->limit(250)->get([
+            'st.id',
+            'st.transfer_number',
+            'st.transfer_date',
+            'st.status',
+            'st.shipped_at',
+            'st.completed_at',
+            'ws.name as source_warehouse_name',
+            'wd.name as destination_warehouse_name',
+            DB::raw('COALESCE(uc.name, "-") as creator_name'),
+            DB::raw('COALESCE(ua.name, "-") as approver_name'),
+        ]);
+
+        $transferIds = $transfers->pluck('id')->all();
+        $itemAggs = empty($transferIds) ? collect() : DB::table('stock_transfer_items')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('stock_transfer_id', $transferIds)
+            ->groupBy('stock_transfer_id')
+            ->selectRaw('
+                stock_transfer_id,
+                SUM(requested_qty) as requested_qty,
+                SUM(shipped_qty) as shipped_qty,
+                SUM(received_qty) as received_qty,
+                SUM(GREATEST(0, shipped_qty - received_qty)) as in_transit_qty,
+                SUM(shipped_qty * unit_cost) as transfer_value,
+                SUM(GREATEST(0, shipped_qty - received_qty) * unit_cost) as in_transit_value
+            ')
+            ->get()
+            ->keyBy('stock_transfer_id');
+
+        $latestReceipts = empty($transferIds) ? collect() : DB::table('stock_transfer_receipts')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('stock_transfer_id', $transferIds)
+            ->groupBy('stock_transfer_id')
+            ->selectRaw('stock_transfer_id, MAX(received_date) as last_received_at')
+            ->pluck('last_received_at', 'stock_transfer_id');
+
+        $rows = $transfers->map(function ($t) use ($itemAggs, $latestReceipts, $tenantTz, $appTz) {
+            $agg = $itemAggs->get($t->id);
+            $lastRec = $latestReceipts->get($t->id);
+
+            return [
+                'transfer_number' => $t->transfer_number,
+                'status' => $t->status,
+                'source_warehouse_name' => $t->source_warehouse_name,
+                'destination_warehouse_name' => $t->destination_warehouse_name,
+                'creator_name' => $t->creator_name,
+                'approver_name' => $t->approver_name,
+                'shipped_at' => $t->shipped_at ? $this->toTenantDateString($t->shipped_at, $tenantTz, $appTz) : '-',
+                'received_at' => $lastRec ? $this->toTenantDateString($lastRec, $tenantTz, $appTz) : ($t->completed_at ? $this->toTenantDateString($t->completed_at, $tenantTz, $appTz) : '-'),
+                'requested_qty' => round((float) ($agg->requested_qty ?? 0), 2),
+                'shipped_qty' => round((float) ($agg->shipped_qty ?? 0), 2),
+                'received_qty' => round((float) ($agg->received_qty ?? 0), 2),
+                'in_transit_qty' => round((float) ($agg->in_transit_qty ?? 0), 2),
+                'transfer_value' => round((float) ($agg->transfer_value ?? 0), 2),
+                'in_transit_value' => round((float) ($agg->in_transit_value ?? 0), 2),
+            ];
+        })->values()->all();
+
+        return [
+            'title' => 'Laporan Transfer Stok & Barang Dalam Perjalanan',
+            'subtitle' => 'Monitoring workflow transfer antar gudang (draft, approved, in_transit, partially_received, completed, cancelled)',
+            'kpis' => [
+                ['label' => 'Total Transfer', 'value' => count($rows), 'format' => 'number'],
+                ['label' => 'Qty Dikirim', 'value' => round(array_sum(array_column($rows, 'shipped_qty')), 2), 'format' => 'number'],
+                ['label' => 'Qty Diterima', 'value' => round(array_sum(array_column($rows, 'received_qty')), 2), 'format' => 'number'],
+                ['label' => 'Qty Dalam Perjalanan', 'value' => round(array_sum(array_column($rows, 'in_transit_qty')), 2), 'format' => 'number'],
+                ['label' => 'Nilai Dalam Perjalanan', 'value' => round(array_sum(array_column($rows, 'in_transit_value')), 2), 'format' => 'currency'],
+            ],
+            'columns' => [
+                ['key' => 'transfer_number', 'label' => 'No. Transfer', 'align' => 'left'],
+                ['key' => 'status', 'label' => 'Status', 'align' => 'left'],
+                ['key' => 'source_warehouse_name', 'label' => 'Gudang Asal', 'align' => 'left'],
+                ['key' => 'destination_warehouse_name', 'label' => 'Gudang Tujuan', 'align' => 'left'],
+                ['key' => 'creator_name', 'label' => 'Pembuat', 'align' => 'left'],
+                ['key' => 'approver_name', 'label' => 'Penyetuju', 'align' => 'left'],
+                ['key' => 'shipped_at', 'label' => 'Tgl Kirim', 'align' => 'left'],
+                ['key' => 'received_at', 'label' => 'Tgl Terima', 'align' => 'left'],
+                ['key' => 'requested_qty', 'label' => 'Diminta', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'shipped_qty', 'label' => 'Dikirim', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'received_qty', 'label' => 'Diterima', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'in_transit_qty', 'label' => 'In-Transit', 'align' => 'right', 'format' => 'number'],
+                ['key' => 'transfer_value', 'label' => 'Nilai Transfer', 'align' => 'right', 'format' => 'currency'],
             ],
             'rows' => $rows,
         ];

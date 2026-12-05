@@ -138,6 +138,37 @@ export const inventoryService = {
     return res.data?.data || res.data;
   },
 
+  async getBranchWarehouses(params?: { branch_id?: number; warehouse_id?: number }): Promise<{
+    mappings: any[];
+    unmapped_warehouses: any[];
+  }> {
+    const res: any = await apiClient.get('/inventory/branch-warehouses', { params: params || {} });
+    return res.data?.data || res.data || { mappings: [], unmapped_warehouses: [] };
+  },
+
+  async attachBranchWarehouse(payload: {
+    branch_id: number;
+    warehouse_id: number;
+    is_default?: boolean;
+    status?: 'active' | 'inactive';
+  }): Promise<any> {
+    const res: any = await apiClient.post('/inventory/branch-warehouses', payload);
+    return res.data?.data || res.data;
+  },
+
+  async updateBranchWarehouse(
+    id: number,
+    payload: { is_default?: boolean; status?: 'active' | 'inactive' }
+  ): Promise<any> {
+    const res: any = await apiClient.put(`/inventory/branch-warehouses/${id}`, payload);
+    return res.data?.data || res.data;
+  },
+
+  async detachBranchWarehouse(id: number): Promise<any> {
+    const res: any = await apiClient.delete(`/inventory/branch-warehouses/${id}`);
+    return res.data;
+  },
+
   async getTransfers(): Promise<any[]> {
     const res: any = await apiClient.get('/inventory/transfers');
     return res.data?.data || res.data || [];
@@ -151,6 +182,37 @@ export const inventoryService = {
   }): Promise<any> {
     const res: any = await apiClient.post('/inventory/transfers', payload);
     return res.data;
+  },
+
+  async getTransferDetail(id: number): Promise<any> {
+    const res: any = await apiClient.get(`/inventory/transfers/${id}`);
+    return res.data?.data || res.data;
+  },
+
+  async approveTransfer(id: number): Promise<any> {
+    const res: any = await apiClient.post(`/inventory/transfers/${id}/approve`);
+    return res.data?.data || res.data;
+  },
+
+  async shipTransfer(id: number): Promise<any> {
+    const res: any = await apiClient.post(`/inventory/transfers/${id}/ship`);
+    return res.data?.data || res.data;
+  },
+
+  async receiveTransfer(
+    id: number,
+    payload?: {
+      items?: Array<{ item_id?: number; product_variant_id?: number; quantity: number }>;
+      notes?: string;
+    }
+  ): Promise<any> {
+    const res: any = await apiClient.post(`/inventory/transfers/${id}/receive`, payload || {});
+    return res.data?.data || res.data;
+  },
+
+  async cancelTransfer(id: number, reason?: string): Promise<any> {
+    const res: any = await apiClient.post(`/inventory/transfers/${id}/cancel`, { reason });
+    return res.data?.data || res.data;
   },
 
   async getLowStockAlerts(warehouseId?: number): Promise<any[]> {

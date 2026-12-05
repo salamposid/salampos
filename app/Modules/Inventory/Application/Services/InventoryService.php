@@ -497,6 +497,50 @@ class InventoryService
             $notes,
             $userId
         ) {
+            $sourceWarehouse = DB::table('warehouses')
+                ->where('id', $sourceWarehouseId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first();
+
+            if (!$sourceWarehouse) {
+                throw ValidationException::withMessages([
+                    'source_warehouse_id' => 'Gudang asal tidak ditemukan atau tidak aktif pada toko ini.',
+                ]);
+            }
+
+            $destWarehouse = DB::table('warehouses')
+                ->where('id', $destWarehouseId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->first();
+
+            if (!$destWarehouse) {
+                throw ValidationException::withMessages([
+                    'destination_warehouse_id' => 'Gudang tujuan tidak ditemukan atau tidak aktif pada toko ini.',
+                ]);
+            }
+
+            foreach ($items as $item) {
+                $variantId = (int) $item['product_variant_id'];
+                $quantity = (float) $item['quantity'];
+
+                if ($quantity <= 0) {
+                    continue;
+                }
+
+                $variantExists = DB::table('product_variants')
+                    ->where('id', $variantId)
+                    ->where('tenant_id', $tenantId)
+                    ->exists();
+
+                if (!$variantExists) {
+                    throw ValidationException::withMessages([
+                        'items' => "Varian produk #{$variantId} tidak ditemukan pada toko ini.",
+                    ]);
+                }
+            }
+
             $transferNumber = 'TRF-' . date('Ymd') . '-' . strtoupper(Str::random(5));
 
             $transfer = \App\Modules\Inventory\Domain\Models\StockTransfer::withoutGlobalScopes()->create([
@@ -505,12 +549,12 @@ class InventoryService
                 'source_warehouse_id' => $sourceWarehouseId,
                 'destination_warehouse_id' => $destWarehouseId,
                 'transfer_date' => now()->toDateString(),
-                'status' => 'completed',
+                'status' => 'draft',
                 'notes' => $notes,
                 'created_by_user_id' => $userId,
-                'approved_by_user_id' => $userId,
-                'shipped_at' => now(),
-                'completed_at' => now(),
+                'approved_by_user_id' => null,
+                'shipped_at' => null,
+                'completed_at' => null,
             ]);
 
             foreach ($items as $item) {
@@ -521,62 +565,319 @@ class InventoryService
                     continue;
                 }
 
-                // Mutasi Keluar dari Gudang Asal
-                $outResult = $this->recordStockOut(
-                    tenantId: $tenantId,
-                    warehouseId: $sourceWarehouseId,
-                    productVariantId: $variantId,
-                    quantity: $quantity,
-                    transactionType: 'transfer_out',
-                    referenceType: 'stock_transfers',
-                    referenceId: $transfer->id,
-                    userId: $userId,
-                    notes: "Transfer keluar ke Gudang #{$destWarehouseId} ({$transferNumber})"
-                );
-
-                $unitCost = (float) ($outResult['unit_cost'] ?? 0.0);
-
-                // Mutasi Masuk ke Gudang Tujuan
-                $this->recordStockIn(
-                    tenantId: $tenantId,
-                    warehouseId: $destWarehouseId,
-                    productVariantId: $variantId,
-                    quantity: $quantity,
-                    unitCost: $unitCost,
-                    transactionType: 'transfer_in',
-                    referenceType: 'stock_transfers',
-                    referenceId: $transfer->id,
-                    userId: $userId,
-                    notes: "Transfer masuk dari Gudang #{$sourceWarehouseId} ({$transferNumber})"
-                );
-
-                // Rekam detail item transfer
                 \App\Modules\Inventory\Domain\Models\StockTransferItem::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
                     'stock_transfer_id' => $transfer->id,
                     'product_variant_id' => $variantId,
                     'requested_qty' => $quantity,
-                    'shipped_qty' => $quantity,
-                    'received_qty' => $quantity,
-                    'unit_cost' => $unitCost,
+                    'shipped_qty' => 0,
+                    'received_qty' => 0,
+                    'unit_cost' => 0,
                 ]);
             }
 
-            return $transfer->load(['sourceWarehouse', 'destinationWarehouse', 'items.variant.product']);
+            return $transfer->load(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product']);
+        });
+    }
+
+    /**
+     * Tahap 2 Workflow Transfer: Draft -> Approved (belum ada mutasi stok)
+     */
+    public function approveTransfer(int $tenantId, int $transferId, ?int $userId = null): \App\Modules\Inventory\Domain\Models\StockTransfer
+    {
+        return DB::transaction(function () use ($tenantId, $transferId, $userId) {
+            $transfer = \App\Modules\Inventory\Domain\Models\StockTransfer::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $transferId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($transfer->status !== 'draft') {
+                throw ValidationException::withMessages([
+                    'status' => "Transfer {$transfer->transfer_number} berstatus '{$transfer->status}' dan tidak dapat disetujui.",
+                ]);
+            }
+
+            $transfer->update([
+                'status' => 'approved',
+                'approved_by_user_id' => $userId,
+            ]);
+
+            return $transfer->fresh()->load(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product']);
+        });
+    }
+
+    /**
+     * Tahap 3 Workflow Transfer: Approved -> In Transit (potong stok gudang sumber satu kali)
+     */
+    public function shipTransfer(int $tenantId, int $transferId, ?int $userId = null): \App\Modules\Inventory\Domain\Models\StockTransfer
+    {
+        return DB::transaction(function () use ($tenantId, $transferId, $userId) {
+            $transfer = \App\Modules\Inventory\Domain\Models\StockTransfer::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $transferId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($transfer->status !== 'approved') {
+                throw ValidationException::withMessages([
+                    'status' => "Transfer {$transfer->transfer_number} berstatus '{$transfer->status}' dan hanya transfer berstatus 'approved' yang dapat dikirim.",
+                ]);
+            }
+
+            $sourceActive = DB::table('warehouses')
+                ->where('id', $transfer->source_warehouse_id)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+            $destActive = DB::table('warehouses')
+                ->where('id', $transfer->destination_warehouse_id)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+
+            if (!$sourceActive || !$destActive) {
+                throw ValidationException::withMessages([
+                    'warehouse_id' => 'Gudang sumber atau tujuan sudah tidak aktif.',
+                ]);
+            }
+
+            $items = \App\Modules\Inventory\Domain\Models\StockTransferItem::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('stock_transfer_id', $transfer->id)
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($items as $item) {
+                $qty = (float) $item->requested_qty;
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                $outResult = $this->recordStockOut(
+                    tenantId: $tenantId,
+                    warehouseId: (int) $transfer->source_warehouse_id,
+                    productVariantId: (int) $item->product_variant_id,
+                    quantity: $qty,
+                    transactionType: 'transfer_out',
+                    referenceType: 'stock_transfers',
+                    referenceId: (int) $transfer->id,
+                    userId: $userId,
+                    notes: "Pengiriman transfer keluar ke Gudang #{$transfer->destination_warehouse_id} ({$transfer->transfer_number})"
+                );
+
+                $item->update([
+                    'shipped_qty' => $qty,
+                    'unit_cost' => (float) ($outResult['unit_cost'] ?? 0.0),
+                ]);
+            }
+
+            $transfer->update([
+                'status' => 'in_transit',
+                'shipped_at' => now(),
+            ]);
+
+            return $transfer->fresh()->load(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product']);
+        });
+    }
+
+    /**
+     * Tahap 4 Workflow Transfer: In Transit / Partially Received -> Partially Received / Completed
+     * Menambah stok gudang tujuan sesuai jumlah yang benar-benar diterima & mencatat ke stock_transfer_receipts.
+     */
+    public function receiveTransfer(
+        int $tenantId,
+        int $transferId,
+        array $receivedItems = [],
+        ?int $userId = null,
+        ?string $notes = null
+    ): \App\Modules\Inventory\Domain\Models\StockTransfer {
+        return DB::transaction(function () use ($tenantId, $transferId, $receivedItems, $userId, $notes) {
+            $transfer = \App\Modules\Inventory\Domain\Models\StockTransfer::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $transferId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (!in_array($transfer->status, ['in_transit', 'partially_received'], true)) {
+                throw ValidationException::withMessages([
+                    'status' => "Transfer {$transfer->transfer_number} berstatus '{$transfer->status}' dan tidak dapat menerima barang.",
+                ]);
+            }
+
+            $destActive = DB::table('warehouses')
+                ->where('id', $transfer->destination_warehouse_id)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+
+            if (!$destActive) {
+                throw ValidationException::withMessages([
+                    'destination_warehouse_id' => 'Gudang tujuan sudah tidak aktif.',
+                ]);
+            }
+
+            $items = \App\Modules\Inventory\Domain\Models\StockTransferItem::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('stock_transfer_id', $transfer->id)
+                ->lockForUpdate()
+                ->get();
+
+            $itemsById = $items->keyBy('id');
+            $itemsByVariant = $items->keyBy('product_variant_id');
+
+            // Jika payload kosong, terima seluruh sisa dalam perjalanan
+            if (empty($receivedItems)) {
+                foreach ($items as $item) {
+                    $rem = max(0.0, (float) $item->shipped_qty - (float) $item->received_qty);
+                    if ($rem > 0) {
+                        $receivedItems[] = [
+                            'item_id' => $item->id,
+                            'quantity' => $rem,
+                        ];
+                    }
+                }
+            }
+
+            $receiptNumber = 'TRR-' . date('Ymd') . '-' . strtoupper(Str::random(5));
+            $receiptId = DB::table('stock_transfer_receipts')->insertGetId([
+                'tenant_id' => $tenantId,
+                'stock_transfer_id' => $transfer->id,
+                'receipt_number' => $receiptNumber,
+                'received_date' => now(),
+                'received_by_user_id' => $userId,
+                'notes' => $notes,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            $totalNewlyReceived = 0.0;
+            $receiptSummary = [];
+
+            foreach ($receivedItems as $reqItem) {
+                $qty = (float) ($reqItem['quantity'] ?? $reqItem['received_qty'] ?? 0);
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                $item = null;
+                if (!empty($reqItem['item_id'])) {
+                    $item = $itemsById->get((int) $reqItem['item_id']);
+                } elseif (!empty($reqItem['product_variant_id'])) {
+                    $item = $itemsByVariant->get((int) $reqItem['product_variant_id']);
+                }
+
+                if (!$item) {
+                    throw ValidationException::withMessages([
+                        'items' => 'Item transfer tidak ditemukan pada dokumen transfer ini.',
+                    ]);
+                }
+
+                $remainingInTransit = (float) $item->shipped_qty - (float) $item->received_qty;
+                if ($qty > $remainingInTransit + 0.000001) {
+                    throw ValidationException::withMessages([
+                        'items' => "Kuantitas diterima ({$qty}) melebihi sisa dalam perjalanan ({$remainingInTransit}).",
+                    ]);
+                }
+
+                $this->recordStockIn(
+                    tenantId: $tenantId,
+                    warehouseId: (int) $transfer->destination_warehouse_id,
+                    productVariantId: (int) $item->product_variant_id,
+                    quantity: $qty,
+                    unitCost: (float) $item->unit_cost,
+                    transactionType: 'transfer_in',
+                    referenceType: 'stock_transfer_receipts',
+                    referenceId: (int) $receiptId,
+                    userId: $userId,
+                    notes: "Penerimaan transfer masuk dari Gudang #{$transfer->source_warehouse_id} ({$transfer->transfer_number} / {$receiptNumber})"
+                );
+
+                $newReceived = min((float) $item->shipped_qty, (float) $item->received_qty + $qty);
+                $item->update(['received_qty' => $newReceived]);
+
+                $totalNewlyReceived += $qty;
+                $receiptSummary[] = [
+                    'product_variant_id' => (int) $item->product_variant_id,
+                    'received_qty' => $qty,
+                ];
+            }
+
+            if ($totalNewlyReceived <= 0) {
+                throw ValidationException::withMessages([
+                    'items' => 'Minimal satu barang harus diterima dengan kuantitas lebih dari 0.',
+                ]);
+            }
+
+            if (!$notes && !empty($receiptSummary)) {
+                DB::table('stock_transfer_receipts')
+                    ->where('id', $receiptId)
+                    ->update(['notes' => json_encode($receiptSummary)]);
+            }
+
+            $allReceived = $items->every(function ($it) {
+                $fresh = $it->fresh();
+                return (float) $fresh->received_qty >= (float) $fresh->shipped_qty - 0.000001;
+            });
+
+            $transfer->update([
+                'status' => $allReceived ? 'completed' : 'partially_received',
+                'completed_at' => $allReceived ? now() : null,
+            ]);
+
+            return $transfer->fresh()->load(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product']);
+        });
+    }
+
+    /**
+     * Pembatalan Transfer (hanya dari draft atau approved, tidak boleh jika sudah in_transit)
+     */
+    public function cancelTransfer(int $tenantId, int $transferId, ?int $userId = null, ?string $reason = null): \App\Modules\Inventory\Domain\Models\StockTransfer
+    {
+        return DB::transaction(function () use ($tenantId, $transferId, $reason) {
+            $transfer = \App\Modules\Inventory\Domain\Models\StockTransfer::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $transferId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (!in_array($transfer->status, ['draft', 'approved'], true)) {
+                throw ValidationException::withMessages([
+                    'status' => "Transfer {$transfer->transfer_number} berstatus '{$transfer->status}' dan tidak dapat dibatalkan.",
+                ]);
+            }
+
+            $updatedNotes = $transfer->notes;
+            if ($reason) {
+                $updatedNotes = trim(($updatedNotes ? $updatedNotes . ' | ' : '') . "Dibatalkan: {$reason}");
+            }
+
+            $transfer->update([
+                'status' => 'cancelled',
+                'notes' => $updatedNotes,
+            ]);
+
+            return $transfer->fresh()->load(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product']);
         });
     }
 
     /**
      * Dapatkan Peringatan Batas Stok Minimum & Rekomendasi Reorder Point
      */
-    public function getLowStockAlerts(int $tenantId, ?int $warehouseId = null): array
+    public function getLowStockAlerts(int $tenantId, ?int $warehouseId = null, ?array $allowedWarehouseIds = null): array
     {
+        if ($warehouseId === null && $allowedWarehouseIds !== null && empty($allowedWarehouseIds)) {
+            return [];
+        }
+
         $query = InventoryBalance::withoutGlobalScopes()
             ->with(['variant.product', 'variant.baseUnit', 'warehouse'])
             ->where('tenant_id', $tenantId);
 
         if ($warehouseId) {
             $query->where('warehouse_id', $warehouseId);
+        } elseif ($allowedWarehouseIds !== null) {
+            $query->whereIn('warehouse_id', $allowedWarehouseIds);
         }
 
         $balances = $query->get();

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
 import { useExperience } from '../../hooks/useExperience';
-import { posService } from '../../services/api/posService';
+import { posService, type PosWarehouseOption } from '../../services/api/posService';
+import { isNetworkRequestError } from '../../services/api/apiClient';
 import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import { syncService } from '../../services/api/syncService';
 import { calculatePointsEarned } from '../../utils/crmSettings';
@@ -43,6 +44,10 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     cart,
     activeShift,
     activeBranchId,
+    availableWarehouses,
+    activeWarehouseId,
+    setAvailableWarehouses,
+    setActiveWarehouseId,
     updateQuantity,
     setItemQuantity,
     setItemNote,
@@ -102,6 +107,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
   const [orderNoteDraft, setOrderNoteDraft] = useState('');
   const [isQuickPaying, setIsQuickPaying] = useState(false);
   const [quickPayError, setQuickPayError] = useState<string | null>(null);
+  const [showQuickWarehousePicker, setShowQuickWarehousePicker] = useState(false);
   const quickPayLockRef = useRef(false);
   const attemptUuidRef = useRef<string | null>(null);
 
@@ -115,6 +121,36 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
   useEffect(() => {
     attemptUuidRef.current = null;
   }, [cart, discounts, pointsDiscount, grandTotal, customerId, recipientId, recipientName, orderNote, disableRounding]);
+
+  useEffect(() => {
+    let active = true;
+    const loadBranchWarehouses = async () => {
+      try {
+        const warehouses = await posService.getWarehouses(activeBranchId);
+        if (active && Array.isArray(warehouses)) {
+          setAvailableWarehouses(warehouses);
+        }
+      } catch {
+        try {
+          if (activeBranchId > 0) {
+            const cached = localStorage.getItem(`salampos_branch_warehouses_${activeBranchId}`);
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (active && Array.isArray(parsed)) {
+                setAvailableWarehouses(parsed);
+              }
+            }
+          }
+        } catch {
+          // Abaikan error cache lokal
+        }
+      }
+    };
+    loadBranchWarehouses();
+    return () => {
+      active = false;
+    };
+  }, [activeBranchId, setAvailableWarehouses]);
 
   const handleHoldOrder = () => {
     if (cart.length === 0) return;
@@ -175,13 +211,45 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     }
   };
 
-  const handleExactCashCheckout = async () => {
+  const handleExactCashCheckout = async (overrideWarehouseId?: number) => {
     if (cart.length === 0 || isQuickPaying || quickPayLockRef.current) return;
     if (recipientMode === 'required' && !recipientName.trim()) {
       setQuickPayError('Penerima barang wajib dipilih atau diisi sebelum menyelesaikan transaksi.');
       onOpenRecipientModal?.();
       return;
     }
+
+    let warehousesList: PosWarehouseOption[] = availableWarehouses;
+    if (warehousesList.length === 0 && window.navigator.onLine) {
+      try {
+        const fetched = await posService.getWarehouses(activeBranchId);
+        if (Array.isArray(fetched)) {
+          warehousesList = fetched;
+          setAvailableWarehouses(fetched);
+        }
+      } catch {
+        // Biarkan ditangani validasi di bawah
+      }
+    }
+
+    let effectiveWarehouseId: number | null = null;
+    if (typeof overrideWarehouseId === 'number' && overrideWarehouseId > 0) {
+      effectiveWarehouseId = overrideWarehouseId;
+    } else if (warehousesList.length === 1) {
+      effectiveWarehouseId = warehousesList[0].id;
+    } else if (warehousesList.length > 1) {
+      const stillValid =
+        activeWarehouseId && warehousesList.some((w) => w.id === activeWarehouseId);
+      if (!stillValid) {
+        setShowQuickWarehousePicker(true);
+        return;
+      }
+      effectiveWarehouseId = activeWarehouseId;
+    } else {
+      setQuickPayError('Tidak ada gudang aktif yang dapat diakses pada cabang ini.');
+      return;
+    }
+
     quickPayLockRef.current = true;
     setIsQuickPaying(true);
     setQuickPayError(null);
@@ -202,6 +270,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
       offline_sale_id: offlineSaleId,
       offline_sale_uuid: offlineSaleId,
       ...(activeBranchId && activeBranchId > 0 ? { branch_id: activeBranchId } : {}),
+      ...(effectiveWarehouseId && effectiveWarehouseId > 0 ? { warehouse_id: effectiveWarehouseId } : {}),
       cashier_shift_id: activeShift ? activeShift.id : undefined,
       customer_id: customerId || undefined,
       recipient_id: recipientMode !== 'off' ? recipientId || undefined : undefined,
@@ -257,16 +326,22 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
             resolvedCashierName = sale.cashier_name;
           }
         } catch (onlineErr: any) {
-          const isNetworkFailure =
-            !onlineErr.response || onlineErr.code === 'ERR_NETWORK' || !window.navigator.onLine;
-          if (isNetworkFailure) {
+          if (isNetworkRequestError(onlineErr)) {
             await syncService.queueOfflineSale(offlineSaleId, payload);
             invoiceNumber = `OFF-${offlineSaleId.slice(0, 8).toUpperCase()}`;
           } else {
-            const serverMsg =
-              onlineErr.response?.data?.message ||
-              onlineErr.message ||
-              'Transaksi Tunai Pas ditolak oleh server.';
+            if (
+              onlineErr?.error_code === 'ERR_FORBIDDEN_WAREHOUSE_ACCESS' ||
+              onlineErr?.error_code === 'ERR_WAREHOUSE_NOT_FOUND' ||
+              onlineErr?.status === 403
+            ) {
+              setActiveWarehouseId(null);
+              posService
+                .getWarehouses(activeBranchId)
+                .then((whs) => Array.isArray(whs) && setAvailableWarehouses(whs))
+                .catch(() => {});
+            }
+            const serverMsg = onlineErr?.message || 'Transaksi Tunai Pas ditolak oleh server.';
             throw new Error(serverMsg);
           }
         }
@@ -1156,7 +1231,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         <div className="grid grid-cols-12 gap-2">
           <button
             type="button"
-            onClick={handleExactCashCheckout}
+            onClick={() => handleExactCashCheckout()}
             disabled={cart.length === 0 || isQuickPaying}
             title="Selesaikan langsung dengan uang tunai pas"
             className={`col-span-5 min-h-[48px] px-3 rounded-xl font-bold text-xs flex items-center justify-center space-x-1.5 transition-all ${
@@ -1197,6 +1272,51 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Lightweight Warehouse Picker for Quick Cash (Multi-Warehouse Branch) */}
+      {showQuickWarehousePicker && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs animate-fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 border border-slate-200">
+            <h3 className="text-base font-bold text-slate-900 mb-1">Pilih Gudang Pengambilan Stok</h3>
+            <p className="text-xs text-slate-600 mb-4">
+              Cabang ini memiliki beberapa gudang aktif. Pilih gudang sebelum melanjutkan Tunai Pas.
+            </p>
+            <div className="space-y-2 max-h-60 overflow-y-auto mb-4">
+              {availableWarehouses.map((wh) => (
+                <button
+                  key={wh.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveWarehouseId(wh.id);
+                    setShowQuickWarehousePicker(false);
+                    void handleExactCashCheckout(wh.id);
+                  }}
+                  className="w-full text-left px-3.5 py-2.5 rounded-xl border border-slate-200 hover:border-[#0D9488] hover:bg-teal-50/70 transition-all cursor-pointer flex items-center justify-between"
+                >
+                  <div>
+                    <p className="text-sm font-bold text-slate-800">{wh.name}</p>
+                    <p className="text-[11px] text-slate-500">{wh.warehouse_code}</p>
+                  </div>
+                  {wh.is_default && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">
+                      Default
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowQuickWarehousePicker(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Dialog for Clear Cart */}
       {showClearConfirm && (

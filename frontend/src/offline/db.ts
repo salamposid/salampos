@@ -29,6 +29,7 @@ export interface OfflineSalePayload {
   offline_sale_uuid: string;
   tenant_id: number;
   branch_id: number;
+  warehouse_id?: number;
   terminal_id: number;
   cashier_id: number;
   cashier_shift_id: number;

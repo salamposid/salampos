@@ -1,9 +1,11 @@
-import { apiClient } from './apiClient';
+import { apiClient, isNetworkRequestError } from './apiClient';
 import { offlineDb, type OfflineSaleQueueItem } from '../storage/offlineDb';
+import { usePosStore } from '../../stores/usePosStore';
 
 export const syncService = {
   /**
    * Mengirim batch transaksi penjualan offline yang tertunda ke server
+   * Menggunakan endpoint kanonikal POST /pos/sync/batch (PosOfflineSyncController::syncBatch)
    */
   async flushOfflineSales(): Promise<{ syncedCount: number; errors: string[] }> {
     if (!window.navigator.onLine) {
@@ -27,37 +29,60 @@ export const syncService = {
       .modify({ status: 'syncing' });
 
     try {
-      const payload = {
-        sales: pending.map((p) => p.payload),
+      const transactions: Array<Record<string, any>> = pending.map((p) => ({
+        ...p.payload,
+        offline_sale_uuid: p.payload.offline_sale_uuid || p.offline_sale_id,
+      }));
+
+      const firstBranchId =
+        transactions.find((t: any) => Number(t.branch_id) > 0)?.branch_id ||
+        usePosStore.getState().activeBranchId;
+
+      const batchPayload = {
+        batch_id: `batch_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        transactions,
       };
 
-      const response: any = await apiClient.post('/pos/sync/batch', payload);
-      const results = response.data?.results || [];
-
-      let syncedCount = 0;
-      const errors: string[] = [];
-
-      for (const res of results) {
-        if (res.status === 'success') {
-          syncedCount++;
-          await offlineDb.offlineSalesQueue.delete(res.offline_sale_id);
-        } else {
-          errors.push(res.message || 'Gagal sync transaksi');
-          await offlineDb.offlineSalesQueue.update(res.offline_sale_id, {
-            status: 'failed',
-            error_message: res.message,
-          });
-        }
+      const headers: Record<string, string> = {};
+      if (firstBranchId && Number(firstBranchId) > 0) {
+        headers['X-Branch-ID'] = String(firstBranchId);
       }
 
-      return { syncedCount, errors };
+      const response: any = await apiClient.post('/pos/sync/batch', batchPayload, { headers });
+      const data = response?.data || {};
+      const syncedUuids: string[] = Array.isArray(data.synced_uuids) ? data.synced_uuids : [];
+      const failedItems: Array<{ offline_sale_uuid: string; error_code?: string; message?: string }> =
+        Array.isArray(data.errors) ? data.errors : [];
+
+      for (const uuid of syncedUuids) {
+        await offlineDb.offlineSalesQueue.delete(uuid);
+      }
+
+      const errors: string[] = [];
+      for (const failed of failedItems) {
+        const msg = failed.error_code
+          ? `[${failed.error_code}] ${failed.message || 'Gagal sinkron'}`
+          : failed.message || 'Gagal sinkron transaksi';
+        errors.push(msg);
+        await offlineDb.offlineSalesQueue.update(failed.offline_sale_uuid, {
+          status: 'failed',
+          error_message: msg,
+        });
+      }
+
+      return { syncedCount: syncedUuids.length, errors };
     } catch (err: any) {
+      const errMsg =
+        !isNetworkRequestError(err) && err?.error_code
+          ? `[${err.error_code}] ${err.message}`
+          : err?.message || 'Koneksi sync gagal';
+
       await offlineDb.offlineSalesQueue
         .where('offline_sale_id')
         .anyOf(pending.map((p) => p.offline_sale_id))
-        .modify({ status: 'failed', error_message: err.message });
+        .modify({ status: 'failed', error_message: errMsg });
 
-      return { syncedCount: 0, errors: [err.message || 'Koneksi sync gagal'] };
+      return { syncedCount: 0, errors: [errMsg] };
     }
   },
 
@@ -65,9 +90,14 @@ export const syncService = {
    * Menyimpan transaksi offline baru ke IndexedDB
    */
   async queueOfflineSale(offlineSaleId: string, payload: Record<string, any>): Promise<void> {
+    const normalizedPayload = {
+      ...payload,
+      offline_sale_uuid: payload.offline_sale_uuid || offlineSaleId,
+    };
+
     const item: OfflineSaleQueueItem = {
       offline_sale_id: offlineSaleId,
-      payload,
+      payload: normalizedPayload,
       status: 'pending',
       created_at: new Date().toISOString(),
     };

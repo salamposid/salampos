@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { TenantSubscriptionTab } from './TenantSubscriptionTab';
 import { ExperienceSettingsTab } from './ExperienceSettingsTab';
+import { inventoryService } from '../../services/api/inventoryService';
 import {
   storeSettingsService,
   type StoreProfile,
@@ -66,6 +67,7 @@ export const StoreSettingsScreen: React.FC = () => {
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
 
   const [branches, setBranches] = useState<StoreBranch[]>([]);
+  const [warehouses, setWarehouses] = useState<any[]>([]);
   const [employees, setEmployees] = useState<StoreEmployee[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<StorePaymentMethod[]>([]);
   const [shiftSettings, setShiftSettings] = useState<StoreShiftSettings>({
@@ -121,6 +123,7 @@ export const StoreSettingsScreen: React.FC = () => {
     role: 'cashier' as 'cashier' | 'supervisor' | 'admin' | 'owner',
     status: 'active' as 'active' | 'inactive',
     branch_id: '' as string | number,
+    warehouse_ids: [] as number[],
     password: '',
     password_confirmation: '',
   });
@@ -133,10 +136,14 @@ export const StoreSettingsScreen: React.FC = () => {
   const loadAll = async () => {
     setIsLoading(true);
     try {
-      const data = await storeSettingsService.getAll();
+      const [data, whList] = await Promise.all([
+        storeSettingsService.getAll(),
+        inventoryService.getWarehouses().catch(() => []),
+      ]);
       setProfile(data.profile);
       setLogoPreview(data.profile.logo || null);
       setBranches(data.branches || []);
+      setWarehouses(Array.isArray(whList) ? whList : []);
       setEmployees(data.employees || []);
       setPaymentMethods(data.payment_methods || []);
       if (data.shift_settings) setShiftSettings(data.shift_settings);
@@ -280,6 +287,7 @@ export const StoreSettingsScreen: React.FC = () => {
         role: emp.role,
         status: emp.status,
         branch_id: emp.branch_id ?? '',
+        warehouse_ids: Array.isArray(emp.warehouse_ids) ? emp.warehouse_ids : [],
         password: '',
         password_confirmation: '',
       });
@@ -292,6 +300,7 @@ export const StoreSettingsScreen: React.FC = () => {
         role: 'cashier',
         status: 'active',
         branch_id: '',
+        warehouse_ids: [],
         password: '',
         password_confirmation: '',
       });
@@ -323,6 +332,7 @@ export const StoreSettingsScreen: React.FC = () => {
           role: empForm.role,
           status: empForm.status,
           branch_id: branchId,
+          warehouse_ids: empForm.warehouse_ids,
           ...(empForm.password
             ? { password: empForm.password, password_confirmation: empForm.password_confirmation }
             : {}),
@@ -341,6 +351,7 @@ export const StoreSettingsScreen: React.FC = () => {
           password: empForm.password,
           password_confirmation: empForm.password_confirmation,
           branch_id: branchId,
+          warehouse_ids: empForm.warehouse_ids,
         });
         showToast('Akun karyawan baru berhasil dibuat.');
       }
@@ -492,10 +503,8 @@ export const StoreSettingsScreen: React.FC = () => {
     if (isSimpleMode) {
       const simpleTabs: Array<{ id: SettingsTab; label: string; icon: any }> = [
         { id: 'profile', label: 'Profil & Struk', icon: Store },
+        { id: 'branches', label: 'Cabang', icon: Building2 },
       ];
-      if (branches.length > 1) {
-        simpleTabs.push({ id: 'branches', label: 'Cabang', icon: Building2 });
-      }
       simpleTabs.push(
         { id: 'employees', label: 'Karyawan', icon: Users },
         { id: 'payments', label: 'Metode Pembayaran', icon: Wallet },
@@ -1814,6 +1823,43 @@ export const StoreSettingsScreen: React.FC = () => {
                   </div>
                 )}
               </div>
+              {empForm.role !== 'owner' && warehouses.length > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Akses Gudang ({empForm.warehouse_ids.length} dipilih)
+                  </label>
+                  <div className="max-h-28 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1 bg-slate-50/70">
+                    {warehouses.map((wh) => {
+                      const checked = empForm.warehouse_ids.includes(Number(wh.id));
+                      return (
+                        <label
+                          key={wh.id}
+                          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-white cursor-pointer text-xs text-slate-700"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const id = Number(wh.id);
+                              setEmpForm((prev) => ({
+                                ...prev,
+                                warehouse_ids: e.target.checked
+                                  ? [...prev.warehouse_ids, id]
+                                  : prev.warehouse_ids.filter((x) => x !== id),
+                              }));
+                            }}
+                            className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488]"
+                          />
+                          <span className="font-semibold truncate">{wh.name}</span>
+                          {wh.branch_name && (
+                            <span className="text-[10px] text-slate-400 truncate">({wh.branch_name})</span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">

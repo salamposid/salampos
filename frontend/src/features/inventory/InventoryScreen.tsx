@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { inventoryService, StockCountRecord } from '../../services/api/inventoryService';
 import { catalogService } from '../../services/api/catalogService';
+import { storeSettingsService } from '../../services/api/storeSettingsService';
 import { usePosStore } from '../../stores/usePosStore';
 import { useExperience } from '../../hooks/useExperience';
 import {
@@ -41,6 +42,13 @@ export const InventoryScreen: React.FC = () => {
 
   const [tab, setTab] = useState<'balances' | 'transfers' | 'alerts' | 'mutations' | 'stockCounts' | 'warehouses'>('balances');
   const [warehouses, setWarehouses] = useState<any[]>([]);
+  const [branchMappings, setBranchMappings] = useState<any[]>([]);
+  const [unmappedWarehouses, setUnmappedWarehouses] = useState<any[]>([]);
+  const [branchList, setBranchList] = useState<any[]>([]);
+  const [mappingWarehouse, setMappingWarehouse] = useState<any | null>(null);
+  const [attachBranchId, setAttachBranchId] = useState<number | ''>('');
+  const [attachIsDefault, setAttachIsDefault] = useState(false);
+  const [isMappingSaving, setIsMappingSaving] = useState(false);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | 'all'>('all');
   const [balances, setBalances] = useState<any[]>([]);
   const [catalogVariants, setCatalogVariants] = useState<Array<{ product_variant_id: number; product_name: string; sku: string; stock_available?: number; unit_symbol?: string }>>([]);
@@ -65,6 +73,11 @@ export const InventoryScreen: React.FC = () => {
   const [quickStockVariantId, setQuickStockVariantId] = useState<number | null>(null);
   const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [transferDetailModal, setTransferDetailModal] = useState<any | null>(null);
+  const [receiveTransferModal, setReceiveTransferModal] = useState<any | null>(null);
+  const [receiveQtys, setReceiveQtys] = useState<Record<number, number>>({});
+  const [receiveNotes, setReceiveNotes] = useState('');
+  const [isTransferActionLoading, setIsTransferActionLoading] = useState(false);
   const [isReorderModalOpen, setIsReorderModalOpen] = useState(false);
   const [isCreateCountModalOpen, setIsCreateCountModalOpen] = useState(false);
   const [isCountSheetModalOpen, setIsCountSheetModalOpen] = useState(false);
@@ -148,10 +161,19 @@ export const InventoryScreen: React.FC = () => {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      // 1. Warehouses
-      const whs = await inventoryService.getWarehouses();
+      // 1. Warehouses & Branch-Warehouse Mappings
+      const [whs, bwRes, settingsRes] = await Promise.all([
+        inventoryService.getWarehouses(),
+        inventoryService.getBranchWarehouses().catch(() => ({ mappings: [], unmapped_warehouses: [] })),
+        storeSettingsService.getAll().catch(() => null),
+      ]);
       const whList = Array.isArray(whs) ? whs : [];
       setWarehouses(whList);
+      setBranchMappings(Array.isArray(bwRes?.mappings) ? bwRes.mappings : []);
+      setUnmappedWarehouses(Array.isArray(bwRes?.unmapped_warehouses) ? bwRes.unmapped_warehouses : []);
+      if (settingsRes?.branches) {
+        setBranchList(settingsRes.branches);
+      }
       if (whList.length > 0) {
         const defaultWh = whList.find((w: any) => w.is_default) || whList[0];
         setNewCountWhId((prev) => (whList.some((w: any) => w.id === prev) ? prev : defaultWh.id));
@@ -207,7 +229,7 @@ export const InventoryScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isSimpleMode && (tab === 'transfers' || tab === 'stockCounts' || tab === 'warehouses')) {
+    if (isSimpleMode && (tab === 'transfers' || tab === 'stockCounts')) {
       setTab('balances');
     }
   }, [isSimpleMode, tab]);
@@ -894,20 +916,20 @@ export const InventoryScreen: React.FC = () => {
                     </span>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setTab('warehouses')}
-                  className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
-                    tab === 'warehouses'
-                      ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5 text-teal-600" />
-                  <span>Master Gudang</span>
-                </button>
               </>
             )}
+            <button
+              type="button"
+              onClick={() => setTab('warehouses')}
+              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
+                tab === 'warehouses'
+                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5 text-teal-600" />
+              <span>Master Gudang</span>
+            </button>
           </div>
 
           {/* Baris 2: Filter Gudang, Pencarian & Info Ringkas */}
@@ -1081,8 +1103,8 @@ export const InventoryScreen: React.FC = () => {
           <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Riwayat Surat Jalan & Transfer Antar Gudang</h3>
-                <p className="text-xs text-slate-500">Mutasi langsung dengan pemotongan stok otomatis di gudang asal dan penambahan di tujuan.</p>
+                <h3 className="text-sm font-bold text-slate-900">Surat Jalan &amp; Transfer Antar Gudang</h3>
+                <p className="text-xs text-slate-500">Alur bertahap: Draft → Disetujui → Dalam Perjalanan → Diterima Sebagian / Selesai.</p>
               </div>
               <button
                 onClick={() => setIsTransferModalOpen(true)}
@@ -1097,12 +1119,12 @@ export const InventoryScreen: React.FC = () => {
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
-                    <th className="py-3.5 px-4">No. Dokumen Transfer</th>
-                    <th className="py-3.5 px-4">Gudang Asal</th>
-                    <th className="py-3.5 px-4">Gudang Tujuan</th>
-                    <th className="py-3.5 px-4">Item & Kuantitas</th>
+                    <th className="py-3.5 px-4">No. Dokumen &amp; Pembuat</th>
+                    <th className="py-3.5 px-4">Gudang Asal → Tujuan</th>
+                    <th className="py-3.5 px-4">Kuantitas (Minta / Kirim / Terima / Perjalanan)</th>
                     <th className="py-3.5 px-4 text-center">Status</th>
-                    <th className="py-3.5 px-4">Tanggal & Waktu</th>
+                    <th className="py-3.5 px-4">Tanggal Kirim</th>
+                    <th className="py-3.5 px-4 text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1113,37 +1135,186 @@ export const InventoryScreen: React.FC = () => {
                       </td>
                     </tr>
                   ) : (
-                    filteredTransfers.map((tr) => (
-                      <tr key={tr.id} className="hover:bg-slate-50/70 transition-colors">
-                        <td className="py-3.5 px-4 font-mono font-bold text-teal-800">
-                          {tr.transfer_number}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold text-slate-700">
-                          {tr.source_warehouse?.name || `Gudang #${tr.source_warehouse_id}`}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold text-slate-700">
-                          {tr.destination_warehouse?.name || `Gudang #${tr.destination_warehouse_id}`}
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-900 font-medium">
-                          {tr.items && tr.items.length > 0
-                            ? tr.items.map((i: any, idx: number) => (
-                                <div key={idx} className="tabular-nums">
-                                  {i.variant?.product?.product_name || i.variant?.product?.name || i.variant?.variant_name || `Varian #${i.product_variant_id}`}:{' '}
-                                  <span className="font-bold text-[#0D9488]">{Number(i.shipped_qty || i.requested_qty).toLocaleString('id-ID')} Unit</span>
-                                </div>
-                              ))
-                            : '-'}
-                        </td>
-                        <td className="py-3.5 px-4 text-center">
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            {tr.status.toUpperCase()}
-                          </span>
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
-                          {tr.created_at ? new Date(tr.created_at).toLocaleString('id-ID') : '-'}
-                        </td>
-                      </tr>
-                    ))
+                    filteredTransfers.map((tr) => {
+                      const statusLabels: Record<string, { label: string; cls: string }> = {
+                        draft: { label: 'DRAFT', cls: 'bg-slate-100 text-slate-700 border-slate-300' },
+                        approved: { label: 'APPROVED', cls: 'bg-sky-50 text-sky-800 border-sky-200' },
+                        in_transit: { label: 'IN TRANSIT', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
+                        partially_received: { label: 'PARTIAL', cls: 'bg-indigo-50 text-indigo-800 border-indigo-200' },
+                        completed: { label: 'COMPLETED', cls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+                        cancelled: { label: 'CANCELLED', cls: 'bg-rose-50 text-rose-700 border-rose-200' },
+                      };
+                      const st = statusLabels[tr.status] || {
+                        label: String(tr.status || '').toUpperCase(),
+                        cls: 'bg-slate-100 text-slate-700 border-slate-200',
+                      };
+                      return (
+                        <tr key={tr.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-3.5 px-4">
+                            <div className="font-mono font-bold text-teal-800">{tr.transfer_number}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Oleh: {tr.creator?.name || '-'}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 font-bold text-slate-700">
+                            <div>{tr.source_warehouse?.name || `Gudang #${tr.source_warehouse_id}`}</div>
+                            <div className="text-[11px] text-slate-400 font-normal">
+                              → {tr.destination_warehouse?.name || `Gudang #${tr.destination_warehouse_id}`}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-900 font-medium">
+                            {tr.items && tr.items.length > 0
+                              ? tr.items.map((i: any, idx: number) => {
+                                  const reqQty = Number(i.requested_qty || 0);
+                                  const shipQty = Number(i.shipped_qty || 0);
+                                  const recQty = Number(i.received_qty || 0);
+                                  const inTransitQty = Math.max(0, shipQty - recQty);
+                                  return (
+                                    <div key={idx} className="tabular-nums text-[11px] leading-relaxed">
+                                      <span className="font-bold">
+                                        {i.variant?.product?.product_name || i.variant?.product?.name || i.variant?.variant_name || `Varian #${i.product_variant_id}`}
+                                      </span>
+                                      : {reqQty.toLocaleString('id-ID')} / {shipQty.toLocaleString('id-ID')} / {recQty.toLocaleString('id-ID')} /{' '}
+                                      <span className={inTransitQty > 0 ? 'font-bold text-amber-700' : 'text-slate-400'}>
+                                        {inTransitQty.toLocaleString('id-ID')}
+                                      </span>
+                                    </div>
+                                  );
+                                })
+                              : '-'}
+                          </td>
+                          <td className="py-3.5 px-4 text-center">
+                            <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black border ${st.cls}`}>
+                              {st.label}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-500 font-mono text-[11px]">
+                            {tr.shipped_at ? new Date(tr.shipped_at).toLocaleString('id-ID') : '-'}
+                          </td>
+                          <td className="py-3.5 px-4 text-center">
+                            <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
+                              {tr.status === 'draft' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isTransferActionLoading}
+                                    onClick={async () => {
+                                      setIsTransferActionLoading(true);
+                                      try {
+                                        await inventoryService.approveTransfer(tr.id);
+                                        await loadData();
+                                        showAppNotice('Transfer berhasil disetujui.');
+                                      } catch (err: any) {
+                                        showAppNotice(err?.response?.data?.message || 'Gagal menyetujui transfer.', 'error');
+                                      } finally {
+                                        setIsTransferActionLoading(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold"
+                                  >
+                                    Setujui
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isTransferActionLoading}
+                                    onClick={async () => {
+                                      setIsTransferActionLoading(true);
+                                      try {
+                                        await inventoryService.cancelTransfer(tr.id);
+                                        await loadData();
+                                        showAppNotice('Transfer dibatalkan.');
+                                      } catch (err: any) {
+                                        showAppNotice(err?.response?.data?.message || 'Gagal membatalkan transfer.', 'error');
+                                      } finally {
+                                        setIsTransferActionLoading(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold"
+                                  >
+                                    Batalkan
+                                  </button>
+                                </>
+                              )}
+                              {tr.status === 'approved' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={isTransferActionLoading}
+                                    onClick={async () => {
+                                      setIsTransferActionLoading(true);
+                                      try {
+                                        await inventoryService.shipTransfer(tr.id);
+                                        await loadData();
+                                        showAppNotice('Barang transfer dikirim (In Transit).');
+                                      } catch (err: any) {
+                                        showAppNotice(err?.response?.data?.message || 'Gagal mengirim barang.', 'error');
+                                      } finally {
+                                        setIsTransferActionLoading(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold"
+                                  >
+                                    Kirim Barang
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isTransferActionLoading}
+                                    onClick={async () => {
+                                      setIsTransferActionLoading(true);
+                                      try {
+                                        await inventoryService.cancelTransfer(tr.id);
+                                        await loadData();
+                                        showAppNotice('Transfer dibatalkan.');
+                                      } catch (err: any) {
+                                        showAppNotice(err?.response?.data?.message || 'Gagal membatalkan transfer.', 'error');
+                                      } finally {
+                                        setIsTransferActionLoading(false);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold"
+                                  >
+                                    Batalkan
+                                  </button>
+                                </>
+                              )}
+                              {(tr.status === 'in_transit' || tr.status === 'partially_received') && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const initQtys: Record<number, number> = {};
+                                    (tr.items || []).forEach((it: any) => {
+                                      initQtys[it.id] = Math.max(0, Number(it.shipped_qty || 0) - Number(it.received_qty || 0));
+                                    });
+                                    setReceiveQtys(initQtys);
+                                    setReceiveNotes('');
+                                    setReceiveTransferModal(tr);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#0D9488] hover:bg-[#0F766E] text-white text-[11px] font-bold"
+                                >
+                                  {tr.status === 'partially_received' ? 'Terima Sisa' : 'Terima Barang'}
+                                </button>
+                              )}
+                              {(tr.status === 'completed' || tr.status === 'cancelled') && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      const detail = await inventoryService.getTransferDetail(tr.id);
+                                      setTransferDetailModal(detail);
+                                    } catch {
+                                      setTransferDetailModal(tr);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-700 hover:border-teal-400 text-[11px] font-bold"
+                                >
+                                  Lihat Detail
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1426,6 +1597,20 @@ export const InventoryScreen: React.FC = () => {
               </button>
             </div>
 
+            {unmappedWarehouses.length > 0 && (
+              <div className="mx-4 mt-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {unmappedWarehouses.length} gudang belum terhubung ke cabang mana pun
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    Klik &ldquo;Atur Cabang&rdquo; pada gudang terkait untuk menentukan cabang yang dilayani oleh gudang tersebut.
+                  </p>
+                </div>
+              </div>
+            )}
+
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
@@ -1463,7 +1648,33 @@ export const InventoryScreen: React.FC = () => {
                           </div>
                         </td>
                         <td className="py-3.5 px-4 capitalize text-slate-600">{wh.warehouse_type || 'storage'}</td>
-                        <td className="py-3.5 px-4 text-slate-600">{wh.branch_name || '-'}</td>
+                        <td className="py-3.5 px-4 text-slate-600">
+                          {(() => {
+                            const whMaps = branchMappings.filter((m) => Number(m.warehouse_id) === Number(wh.id));
+                            if (whMaps.length === 0) {
+                              return <span className="text-slate-400">{wh.branch_name || 'Belum dipetakan'}</span>;
+                            }
+                            return (
+                              <div className="flex flex-wrap gap-1">
+                                {whMaps.map((m) => (
+                                  <span
+                                    key={m.id}
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border ${
+                                      m.status === 'inactive'
+                                        ? 'bg-slate-100 text-slate-500 border-slate-200'
+                                        : m.is_default
+                                        ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                        : 'bg-white text-slate-700 border-slate-200'
+                                    }`}
+                                  >
+                                    <span>{m.branch_name}</span>
+                                    {Boolean(m.is_default) && <span>(Default)</span>}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                        </td>
                         <td className="py-3.5 px-4 text-slate-500 max-w-xs truncate">{wh.address || '-'}</td>
                         <td className="py-3.5 px-4 text-center">
                           <span
@@ -1477,14 +1688,28 @@ export const InventoryScreen: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-center">
-                          <button
-                            type="button"
-                            onClick={() => openEditWarehouseModal(wh)}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 hover:border-teal-400 text-slate-700 hover:text-teal-700 rounded-xl text-xs font-bold transition-colors"
-                          >
-                            <Pencil className="w-3.5 h-3.5" />
-                            <span>Edit</span>
-                          </button>
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMappingWarehouse(wh);
+                                setAttachBranchId('');
+                                setAttachIsDefault(false);
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-teal-50 border border-teal-200 hover:bg-teal-100 text-teal-800 rounded-xl text-xs font-bold transition-colors"
+                            >
+                              <Building2 className="w-3.5 h-3.5" />
+                              <span>Atur Cabang</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditWarehouseModal(wh)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-slate-200 hover:border-teal-400 text-slate-700 hover:text-teal-700 rounded-xl text-xs font-bold transition-colors"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1495,6 +1720,308 @@ export const InventoryScreen: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Modal Penerimaan Barang Transfer (Parsial / Penuh) */}
+      {receiveTransferModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden p-6 border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  Terima Barang: {receiveTransferModal.transfer_number}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Gudang Tujuan: {receiveTransferModal.destination_warehouse?.name}
+                </p>
+              </div>
+              <button type="button" onClick={() => setReceiveTransferModal(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-2.5 max-h-60 overflow-y-auto">
+              {(receiveTransferModal.items || []).map((it: any) => {
+                const maxRem = Math.max(0, Number(it.shipped_qty || 0) - Number(it.received_qty || 0));
+                if (maxRem <= 0) return null;
+                return (
+                  <div key={it.id} className="flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/70 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 truncate">
+                        {it.variant?.product?.product_name || it.variant?.product?.name || `Varian #${it.product_variant_id}`}
+                      </div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        Sisa dalam perjalanan: {maxRem.toLocaleString('id-ID')}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      max={maxRem}
+                      step="any"
+                      value={receiveQtys[it.id] ?? maxRem}
+                      onChange={(e) => {
+                        const val = Math.min(maxRem, Math.max(0, Number(e.target.value || 0)));
+                        setReceiveQtys((prev) => ({ ...prev, [it.id]: val }));
+                      }}
+                      className="w-24 px-2.5 py-1.5 border border-slate-300 rounded-xl text-right font-bold tabular-nums bg-white"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">Catatan Penerimaan (Opsional)</label>
+              <input
+                type="text"
+                value={receiveNotes}
+                onChange={(e) => setReceiveNotes(e.target.value)}
+                placeholder="Mis. Barang diterima sesuai fisik"
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setReceiveTransferModal(null)}
+                className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-600"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isTransferActionLoading}
+                onClick={async () => {
+                  setIsTransferActionLoading(true);
+                  try {
+                    const itemsPayload = Object.entries(receiveQtys)
+                      .map(([itemId, qty]) => ({ item_id: Number(itemId), quantity: Number(qty) }))
+                      .filter((x) => x.quantity > 0);
+                    await inventoryService.receiveTransfer(receiveTransferModal.id, {
+                      items: itemsPayload,
+                      notes: receiveNotes || undefined,
+                    });
+                    setReceiveTransferModal(null);
+                    await loadData();
+                    showAppNotice('Penerimaan barang berhasil disimpan.');
+                  } catch (err: any) {
+                    showAppNotice(err?.response?.data?.message || 'Gagal menyimpan penerimaan.', 'error');
+                  } finally {
+                    setIsTransferActionLoading(false);
+                  }
+                }}
+                className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold"
+              >
+                Simpan Penerimaan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Detail Transfer */}
+      {transferDetailModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden p-6 border border-slate-100 space-y-3 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <h3 className="text-base font-black text-slate-900">Detail Transfer {transferDetailModal.transfer_number}</h3>
+              <button type="button" onClick={() => setTransferDetailModal(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-slate-600">
+              <div>Asal: <span className="font-bold text-slate-900">{transferDetailModal.source_warehouse?.name}</span></div>
+              <div>Tujuan: <span className="font-bold text-slate-900">{transferDetailModal.destination_warehouse?.name}</span></div>
+              <div>Pembuat: <span className="font-bold text-slate-900">{transferDetailModal.creator?.name || '-'}</span></div>
+              <div>Disetujui: <span className="font-bold text-slate-900">{transferDetailModal.approver?.name || '-'}</span></div>
+            </div>
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pt-2 border-t border-slate-100">
+              {(transferDetailModal.items || []).map((it: any) => (
+                <div key={it.id} className="flex justify-between tabular-nums py-1 border-b border-slate-50">
+                  <span className="font-bold text-slate-800">{it.variant?.product?.product_name || `Varian #${it.product_variant_id}`}</span>
+                  <span>
+                    Minta {Number(it.requested_qty).toLocaleString('id-ID')} | Kirim {Number(it.shipped_qty).toLocaleString('id-ID')} | Terima {Number(it.received_qty).toLocaleString('id-ID')}
+                  </span>
+                </div>
+              ))}
+            </div>
+            {Array.isArray(transferDetailModal.receipts) && transferDetailModal.receipts.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-1">
+                <div className="font-bold text-slate-700">Riwayat Penerimaan:</div>
+                {transferDetailModal.receipts.map((rc: any) => (
+                  <div key={rc.id} className="text-[11px] text-slate-600 flex justify-between">
+                    <span>{rc.receipt_number} ({rc.received_by_name || '-'})</span>
+                    <span>{rc.received_date ? new Date(rc.received_date).toLocaleString('id-ID') : '-'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Mapping Cabang–Gudang */}
+      {mappingWarehouse && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden p-6 border border-slate-100 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-black text-slate-900">
+                  Cabang Terhubung: {mappingWarehouse.name}
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Pilih cabang yang dapat menggunakan gudang ini dan tentukan gudang default per cabang.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMappingWarehouse(null)}
+                className="text-slate-400 hover:text-slate-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {branchMappings
+                .filter((m) => Number(m.warehouse_id) === Number(mappingWarehouse.id))
+                .map((m) => (
+                  <div
+                    key={m.id}
+                    className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 text-xs"
+                  >
+                    <div>
+                      <span className="font-bold text-slate-900">{m.branch_name}</span>
+                      <span className="ml-2 text-[10px] text-slate-500">({m.branch_code})</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isMappingSaving || m.status === 'inactive' || Boolean(m.is_default)}
+                        onClick={async () => {
+                          setIsMappingSaving(true);
+                          try {
+                            await inventoryService.updateBranchWarehouse(m.id, { is_default: true });
+                            await loadData();
+                            showAppNotice('Gudang default cabang berhasil diperbarui.');
+                          } catch (err: any) {
+                            showAppNotice(err?.response?.data?.message || 'Gagal mengatur default.', 'error');
+                          } finally {
+                            setIsMappingSaving(false);
+                          }
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${
+                          m.is_default
+                            ? 'bg-teal-600 text-white border-teal-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-teal-400 disabled:opacity-40'
+                        }`}
+                      >
+                        {m.is_default ? 'Default Cabang' : 'Jadikan Default'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isMappingSaving}
+                        onClick={async () => {
+                          setIsMappingSaving(true);
+                          try {
+                            await inventoryService.updateBranchWarehouse(m.id, {
+                              status: m.status === 'active' ? 'inactive' : 'active',
+                            });
+                            await loadData();
+                          } catch (err: any) {
+                            showAppNotice(err?.response?.data?.message || 'Gagal mengubah status.', 'error');
+                          } finally {
+                            setIsMappingSaving(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+                      >
+                        {m.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isMappingSaving}
+                        onClick={async () => {
+                          setIsMappingSaving(true);
+                          try {
+                            await inventoryService.detachBranchWarehouse(m.id);
+                            await loadData();
+                            showAppNotice('Relasi cabang dilepaskan.');
+                          } catch (err: any) {
+                            showAppNotice(err?.response?.data?.message || 'Gagal melepaskan relasi.', 'error');
+                          } finally {
+                            setIsMappingSaving(false);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[10px] font-bold bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100"
+                      >
+                        Lepas
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={attachBranchId}
+                onChange={(e) => setAttachBranchId(e.target.value ? Number(e.target.value) : '')}
+                className="flex-1 min-w-[160px] px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold"
+              >
+                <option value="">Pilih cabang untuk dihubungkan...</option>
+                {branchList
+                  .filter(
+                    (b) =>
+                      !branchMappings.some(
+                        (m) =>
+                          Number(m.warehouse_id) === Number(mappingWarehouse.id) &&
+                          Number(m.branch_id) === Number(b.id)
+                      )
+                  )
+                  .map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+              </select>
+              <label className="inline-flex items-center gap-1.5 text-slate-700 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={attachIsDefault}
+                  onChange={(e) => setAttachIsDefault(e.target.checked)}
+                  className="rounded border-slate-300 text-[#0D9488]"
+                />
+                <span>Default</span>
+              </label>
+              <button
+                type="button"
+                disabled={!attachBranchId || isMappingSaving}
+                onClick={async () => {
+                  if (!attachBranchId) return;
+                  setIsMappingSaving(true);
+                  try {
+                    await inventoryService.attachBranchWarehouse({
+                      branch_id: Number(attachBranchId),
+                      warehouse_id: Number(mappingWarehouse.id),
+                      is_default: attachIsDefault,
+                      status: 'active',
+                    });
+                    setAttachBranchId('');
+                    setAttachIsDefault(false);
+                    await loadData();
+                    showAppNotice('Gudang berhasil dihubungkan ke cabang.');
+                  } catch (err: any) {
+                    showAppNotice(err?.response?.data?.message || 'Gagal menghubungkan cabang.', 'error');
+                  } finally {
+                    setIsMappingSaving(false);
+                  }
+                }}
+                className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white rounded-xl font-bold"
+              >
+                Hubungkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Tambah / Edit Gudang */}
       {isWarehouseModalOpen && (

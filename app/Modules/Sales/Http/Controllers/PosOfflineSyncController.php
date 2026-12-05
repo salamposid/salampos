@@ -28,6 +28,8 @@ class PosOfflineSyncController
             'device_id' => ['nullable', 'string', 'max:100'],
             'transactions' => ['required', 'array', 'min:1'],
             'transactions.*.offline_sale_uuid' => ['required', 'uuid'],
+            'transactions.*.branch_id' => ['sometimes', 'nullable', 'integer'],
+            'transactions.*.warehouse_id' => ['sometimes', 'nullable', 'integer'],
             'transactions.*.items' => ['required', 'array', 'min:1'],
             'transactions.*.grand_total' => ['sometimes', 'numeric', 'min:0'],
             'transactions.*.paid_amount' => ['sometimes', 'numeric', 'min:0'],
@@ -113,25 +115,6 @@ class PosOfflineSyncController
         }
         $terminalId = (int) $terminal->id;
 
-        // 2. Resolusi Warehouse aktif milik cabang aktif saja (OFF-03: jangan fallback ke gudang cabang lain)
-        $warehouse = DB::table('warehouses')
-            ->where('tenant_id', $tenantId)
-            ->where('branch_id', $branchId)
-            ->where('status', 'active')
-            ->orderByDesc('is_default')
-            ->orderBy('id')
-            ->first();
-
-        if (!$warehouse) {
-            return ApiResponse::error(
-                title: 'Gudang Tidak Tersedia',
-                message: 'Tidak ada gudang aktif untuk memproses sinkronisasi stok penjualan.',
-                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
-                errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
-            );
-        }
-        $warehouseId = (int) $warehouse->id;
-
         // Deterministic UUID jika batch_id bukan UUID standar agar retry batch tetap terlacak per tenant
         $batchUuid = Str::isUuid($validated['batch_id'])
             ? strtolower($validated['batch_id'])
@@ -149,7 +132,6 @@ class PosOfflineSyncController
         $result = DB::transaction(function () use (
             $tenantId,
             $branchId,
-            $warehouseId,
             $terminalId,
             $batchUuid,
             $validated,
@@ -273,6 +255,73 @@ class PosOfflineSyncController
                         ]);
                     }
 
+                    $txBranchId = !empty($tx['branch_id']) ? (int) $tx['branch_id'] : $branchId;
+                    $branchActive = DB::table('branches')
+                        ->where('id', $txBranchId)
+                        ->where('tenant_id', $tenantId)
+                        ->where('status', 'active')
+                        ->exists();
+                    if (!$branchActive || !$user->canAccessBranch($txBranchId, $tenantId)) {
+                        throw new \RuntimeException('[ERR_FORBIDDEN_BRANCH_ACCESS] Anda tidak memiliki akses ke cabang transaksi offline.');
+                    }
+
+                    $txWarehouseId = !empty($tx['warehouse_id']) ? (int) $tx['warehouse_id'] : null;
+                    if ($txWarehouseId !== null) {
+                        $whActive = DB::table('warehouses')
+                            ->where('id', $txWarehouseId)
+                            ->where('tenant_id', $tenantId)
+                            ->where('status', 'active')
+                            ->exists();
+                        if (!$whActive) {
+                            throw new \RuntimeException('[ERR_WAREHOUSE_NOT_FOUND] Gudang transaksi offline tidak ditemukan atau tidak aktif.');
+                        }
+
+                        $mappingActive = DB::table('branch_warehouse')
+                            ->where('tenant_id', $tenantId)
+                            ->where('branch_id', $txBranchId)
+                            ->where('warehouse_id', $txWarehouseId)
+                            ->where('status', 'active')
+                            ->exists();
+                        if (!$mappingActive) {
+                            throw new \RuntimeException('[ERR_BRANCH_WAREHOUSE_INACTIVE] Pemetaan cabang dan gudang transaksi offline sudah tidak aktif.');
+                        }
+
+                        if (!$user->canAccessWarehouse($txWarehouseId, $txBranchId, $tenantId)) {
+                            throw new \RuntimeException('[ERR_WAREHOUSE_ACCESS_REVOKED] Akses pengguna terhadap gudang transaksi offline telah dicabut.');
+                        }
+                    } else {
+                        // Payload offline lama tanpa warehouse_id: resolusi dari default aktif cabang bila user masih berwenang
+                        $defaultWhQuery = DB::table('branch_warehouse as bw')
+                            ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+                            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+                            ->where('bw.tenant_id', $tenantId)
+                            ->where('bw.branch_id', $txBranchId)
+                            ->where('bw.status', 'active')
+                            ->where('w.tenant_id', $tenantId)
+                            ->where('w.status', 'active')
+                            ->where('b.tenant_id', $tenantId)
+                            ->where('b.status', 'active');
+
+                        $allowedIds = $user->accessibleWarehouseIds($tenantId, $txBranchId);
+                        if ($allowedIds !== null) {
+                            if (empty($allowedIds)) {
+                                throw new \RuntimeException('[ERR_WAREHOUSE_ACCESS_REVOKED] Pengguna tidak memiliki akses ke gudang pada cabang transaksi offline.');
+                            }
+                            $defaultWhQuery->whereIn('w.id', $allowedIds);
+                        }
+
+                        $defaultWh = $defaultWhQuery
+                            ->orderByDesc('bw.is_default')
+                            ->orderBy('w.id')
+                            ->select('w.id')
+                            ->first();
+
+                        if (!$defaultWh) {
+                            throw new \RuntimeException('[ERR_WAREHOUSE_NOT_FOUND] Gudang default aktif tidak ditemukan untuk cabang transaksi offline.');
+                        }
+                        $txWarehouseId = (int) $defaultWh->id;
+                    }
+
                     $payments = $tx['payments'] ?? [];
                     if (empty($payments) && $defaultCashMethodId) {
                         $payments = [[
@@ -283,8 +332,8 @@ class PosOfflineSyncController
 
                     $sale = $this->posSalesService->checkout([
                         'tenant_id' => $tenantId,
-                        'branch_id' => $branchId,
-                        'warehouse_id' => $warehouseId,
+                        'branch_id' => $txBranchId,
+                        'warehouse_id' => $txWarehouseId,
                         'user_id' => $user->id,
                         'pos_terminal_id' => $terminalId,
                         'cashier_shift_id' => $tx['cashier_shift_id'] ?? null,
@@ -316,8 +365,15 @@ class PosOfflineSyncController
                         ? collect($e->errors())->flatten()->first() ?? 'Validasi transaksi gagal.'
                         : ($e instanceof \RuntimeException ? $e->getMessage() : 'Gagal memproses transaksi offline.');
 
+                    $errorCode = 'ERR_OFFLINE_SYNC_ITEM_FAILED';
+                    if (preg_match('/^\[([A-Z0-9_]+)\]\s*(.+)$/', $safeMessage, $matches)) {
+                        $errorCode = $matches[1];
+                        $safeMessage = $matches[2];
+                    }
+
                     $errors[] = [
                         'offline_sale_uuid' => $itemUuid,
+                        'error_code' => $errorCode,
                         'message' => $safeMessage,
                     ];
 
@@ -326,7 +382,7 @@ class PosOfflineSyncController
                             ->where('id', $syncItemId)
                             ->update([
                                 'status' => 'failed',
-                                'error_message' => substr($safeMessage, 0, 1000),
+                                'error_message' => substr("[{$errorCode}] {$safeMessage}", 0, 1000),
                                 'updated_at' => now(),
                             ]);
                     }

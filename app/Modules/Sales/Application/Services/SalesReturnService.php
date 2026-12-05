@@ -2,6 +2,7 @@
 
 namespace App\Modules\Sales\Application\Services;
 
+use App\Models\User;
 use App\Modules\Inventory\Application\Services\InventoryService;
 use App\Modules\Sales\Domain\Models\PaymentRefund;
 use App\Modules\Sales\Domain\Models\Sale;
@@ -70,6 +71,7 @@ class SalesReturnService
             'sale_date' => $sale->sale_date,
             'customer_name' => $sale->customer?->name ?? 'Pelanggan Umum',
             'order_type' => $sale->order_type,
+            'branch_id' => $sale->branch_id,
             'warehouse_id' => $sale->warehouse_id,
             'grand_total' => (float) $sale->grand_total,
             'items' => $items,
@@ -83,7 +85,6 @@ class SalesReturnService
     {
         $tenantId = (int) $payload['tenant_id'];
         $saleId = (int) $payload['sale_id'];
-        $branchId = (int) ($payload['branch_id'] ?? 1);
         $refundMethod = $payload['refund_method'] ?? 'cash';
         $reason = $payload['reason'] ?? 'Retur barang rusak / komplain pelanggan';
         $itemsToReturn = $payload['items'] ?? [];
@@ -94,13 +95,36 @@ class SalesReturnService
             ]);
         }
 
+        // Agregasi kuantitas per sale_item_id agar duplikasi item dalam satu request tidak melewati batas retur
+        $aggregatedItems = [];
+        foreach ($itemsToReturn as $retItem) {
+            $saleItemId = (int) $retItem['sale_item_id'];
+            $qty = (float) $retItem['quantity'];
+            if ($qty <= 0) {
+                continue;
+            }
+            if (!isset($aggregatedItems[$saleItemId])) {
+                $aggregatedItems[$saleItemId] = [
+                    'sale_item_id' => $saleItemId,
+                    'quantity' => 0.0,
+                    'return_reason' => $retItem['return_reason'] ?? $reason,
+                ];
+            }
+            $aggregatedItems[$saleItemId]['quantity'] += $qty;
+        }
+
+        if (empty($aggregatedItems)) {
+            throw ValidationException::withMessages([
+                'items' => 'Kuantitas item yang diretur harus lebih besar dari nol.',
+            ]);
+        }
+
         return DB::transaction(function () use (
             $tenantId,
             $saleId,
-            $branchId,
             $refundMethod,
             $reason,
-            $itemsToReturn,
+            $aggregatedItems,
             $userId
         ) {
             $sale = Sale::withoutGlobalScopes()
@@ -109,8 +133,51 @@ class SalesReturnService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            // Tahap 4: branch_id & warehouse_id retur WAJIB berasal dari transaksi penjualan asli
+            $branchId = (int) $sale->branch_id;
+            $warehouseId = (int) $sale->warehouse_id;
+
+            if ($branchId <= 0 || $warehouseId <= 0) {
+                throw ValidationException::withMessages([
+                    'sale_id' => 'Transaksi penjualan asli tidak memiliki referensi cabang atau gudang yang valid.',
+                ]);
+            }
+
+            $user = User::findOrFail($userId);
+            if (!$user->canAccessBranch($branchId, $tenantId)) {
+                throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                    'Anda tidak memiliki akses ke cabang transaksi penjualan ini.'
+                );
+            }
+
+            $isActiveMapping = DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.branch_id', $branchId)
+                ->where('bw.warehouse_id', $warehouseId)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active')
+                ->exists();
+
+            if ($isActiveMapping) {
+                if (!$user->canAccessWarehouse($warehouseId, $branchId, $tenantId)) {
+                    throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                        'Anda tidak memiliki hak akses ke gudang asal transaksi penjualan ini.'
+                    );
+                }
+            } else {
+                // Retur historis: pemetaan cabang-gudang atau gudang sudah tidak aktif, wajib otorisasi khusus
+                if (!$this->canProcessHistoricalReturn($user, $tenantId, $branchId)) {
+                    throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                        'Retur historis untuk gudang yang sudah tidak aktif memerlukan otorisasi khusus supervisor atau admin.'
+                    );
+                }
+            }
+
             $dateStr = Carbon::now()->format('Ymd');
             $countToday = SalesReturn::withoutGlobalScopes()
+                ->withTrashed()
                 ->where('tenant_id', $tenantId)
                 ->whereDate('created_at', Carbon::today())
                 ->count() + 1;
@@ -130,7 +197,7 @@ class SalesReturnService
 
             $totalRefund = 0.0;
 
-            foreach ($itemsToReturn as $retItem) {
+            foreach ($aggregatedItems as $retItem) {
                 $saleItemId = (int) $retItem['sale_item_id'];
                 $returnQty = (float) $retItem['quantity'];
 
@@ -240,7 +307,7 @@ class SalesReturnService
     /**
      * Riwayat Seluruh Retur Penjualan
      */
-    public function getReturnHistory(int $tenantId, ?int $branchId = null)
+    public function getReturnHistory(int $tenantId, ?int $branchId = null, ?array $allowedBranchIds = null)
     {
         $query = SalesReturn::withoutGlobalScopes()
             ->with(['sale.customer', 'items.variant.product', 'processedBy'])
@@ -249,8 +316,45 @@ class SalesReturnService
 
         if ($branchId) {
             $query->where('branch_id', $branchId);
+        } elseif ($allowedBranchIds !== null) {
+            if (empty($allowedBranchIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('branch_id', $allowedBranchIds);
+            }
         }
 
         return $query->paginate(20);
+    }
+
+    /**
+     * Otorisasi khusus untuk memproses retur historis (pemetaan cabang-gudang sudah non-aktif).
+     * Tetap dibatasi pada tenant & cabang penjualan asli, sehingga tidak dapat digunakan untuk mutasi gudang lain.
+     */
+    private function canProcessHistoricalReturn(User $user, int $tenantId, int $branchId): bool
+    {
+        $role = strtolower((string) $user->role);
+        if (in_array($role, ['super_admin', 'owner', 'admin', 'manager'], true)) {
+            return true;
+        }
+
+        $isTenantOwner = DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('owner_user_id', $user->id)
+            ->exists();
+        if ($isTenantOwner) {
+            return true;
+        }
+
+        return DB::table('user_role_assignments as ura')
+            ->join('roles as r', 'r.id', '=', 'ura.role_id')
+            ->where('ura.tenant_id', $tenantId)
+            ->where('ura.user_id', $user->id)
+            ->where(function ($q) use ($branchId) {
+                $q->whereNull('ura.branch_id')
+                    ->orWhere('ura.branch_id', $branchId);
+            })
+            ->whereIn(DB::raw('LOWER(r.name)'), ['owner', 'admin', 'manager', 'supervisor'])
+            ->exists();
     }
 }

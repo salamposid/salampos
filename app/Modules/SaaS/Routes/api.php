@@ -34,6 +34,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/store-settings/branches/{id}', [StoreSettingsController::class, 'updateBranch']);
     Route::post('/store-settings/employees', [StoreSettingsController::class, 'storeEmployee']);
     Route::put('/store-settings/employees/{id}', [StoreSettingsController::class, 'updateEmployee']);
+    Route::put('/store-settings/employees/{id}/warehouses', [StoreSettingsController::class, 'updateEmployeeWarehouses']);
     Route::post('/store-settings/employees/{id}/reset-password', [StoreSettingsController::class, 'resetEmployeePassword']);
     Route::put('/store-settings/shift', [StoreSettingsController::class, 'updateShiftSettings']);
     Route::put('/store-settings/pos', [StoreSettingsController::class, 'updatePosSettings']);

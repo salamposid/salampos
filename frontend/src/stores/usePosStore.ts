@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { CashierShiftData } from '../services/api/posService';
+import { CashierShiftData, type PosWarehouseOption } from '../services/api/posService';
 import {
   loadCrmSettings,
   getTierConfig,
@@ -86,6 +86,10 @@ interface PosState {
   activeBranchId: number;
   activeBranchName: string;
   setActiveBranch: (id: number, name: string) => void;
+  availableWarehouses: PosWarehouseOption[];
+  activeWarehouseId: number | null;
+  setAvailableWarehouses: (warehouses: PosWarehouseOption[]) => void;
+  setActiveWarehouseId: (id: number | null) => void;
   orderType: 'pos' | 'dine_in' | 'takeaway' | 'delivery';
   selectedTable: { id: number; table_number: string; section: string; capacity: number } | null;
   lastSale: any | null;
@@ -229,6 +233,8 @@ export const usePosStore = create<PosState>((set, get) => ({
   setDisableRounding: (disable) => set({ disableRounding: disable }),
   activeBranchId: initialActiveBranch.id,
   activeBranchName: initialActiveBranch.name,
+  availableWarehouses: [],
+  activeWarehouseId: null,
   setActiveBranch: (id, name) => {
     try {
       if (typeof window !== 'undefined') {
@@ -241,7 +247,58 @@ export const usePosStore = create<PosState>((set, get) => ({
     } catch {
       // Abaikan error kuota localStorage
     }
-    set({ activeBranchId: id, activeBranchName: name });
+    set({
+      activeBranchId: id,
+      activeBranchName: name,
+      availableWarehouses: [],
+      activeWarehouseId: null,
+    });
+  },
+  setAvailableWarehouses: (warehouses) => {
+    const branchId = get().activeBranchId;
+    const currentId = get().activeWarehouseId;
+    let savedId: number | null = null;
+    try {
+      if (typeof window !== 'undefined' && branchId > 0) {
+        localStorage.setItem(`salampos_branch_warehouses_${branchId}`, JSON.stringify(warehouses));
+        const rawSaved = localStorage.getItem(`salampos_active_warehouse_${branchId}`);
+        if (rawSaved) {
+          savedId = Number(rawSaved);
+        }
+      }
+    } catch {
+      // Abaikan error kuota localStorage
+    }
+
+    let nextId: number | null = null;
+    if (warehouses.length === 1) {
+      nextId = warehouses[0].id;
+    } else if (warehouses.length > 1) {
+      const candidate = currentId || savedId;
+      if (candidate && warehouses.some((w) => w.id === candidate)) {
+        nextId = candidate;
+      } else {
+        // Jangan otomatis memakai gudang default bila ada > 1 pilihan dan kasir belum memilih
+        nextId = null;
+      }
+    }
+
+    set({ availableWarehouses: warehouses, activeWarehouseId: nextId });
+  },
+  setActiveWarehouseId: (id) => {
+    const branchId = get().activeBranchId;
+    try {
+      if (typeof window !== 'undefined' && branchId > 0) {
+        if (id && id > 0) {
+          localStorage.setItem(`salampos_active_warehouse_${branchId}`, String(id));
+        } else {
+          localStorage.removeItem(`salampos_active_warehouse_${branchId}`);
+        }
+      }
+    } catch {
+      // Abaikan error kuota localStorage
+    }
+    set({ activeWarehouseId: id });
   },
   orderType: 'pos',
   selectedTable: null,

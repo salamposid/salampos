@@ -39,12 +39,71 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Format Error RFC 7807
+export class ApiError extends Error {
+  status?: number;
+  data?: any;
+  error_code?: string;
+  code?: string;
+  response?: any;
+  isNetworkError: boolean;
+
+  constructor(
+    message: string,
+    options?: {
+      status?: number;
+      data?: any;
+      error_code?: string;
+      code?: string;
+      response?: any;
+      isNetworkError?: boolean;
+    }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = options?.status;
+    this.data = options?.data;
+    this.error_code = options?.error_code;
+    this.code = options?.code;
+    this.response = options?.response;
+    this.isNetworkError = Boolean(options?.isNetworkError);
+  }
+}
+
+export const isNetworkRequestError = (error: any): boolean => {
+  if (!error) return false;
+  if (typeof error.status === 'number' || typeof error.response?.status === 'number') {
+    return false;
+  }
+  if (typeof error.isNetworkError === 'boolean') {
+    return error.isNetworkError;
+  }
+  return (
+    !error.response &&
+    (error.code === 'ERR_NETWORK' ||
+      error.code === 'ECONNABORTED' ||
+      (typeof window !== 'undefined' && !window.navigator.onLine))
+  );
+};
+
+// Response Interceptor: Format Error RFC 7807 sambil mempertahankan metadata HTTP & jaringan
 apiClient.interceptors.response.use(
   (response) => response.data,
   (error) => {
-    const rfcError = error.response?.data;
-    const message = rfcError?.message || rfcError?.title || error.message || 'Terjadi kesalahan sistem.';
-    return Promise.reject(new Error(message));
+    const response = error?.response;
+    const status: number | undefined = response?.status;
+    const rfcError = response?.data;
+    const message = rfcError?.message || rfcError?.title || error?.message || 'Terjadi kesalahan sistem.';
+    const isNetworkError = !response;
+
+    return Promise.reject(
+      new ApiError(message, {
+        status,
+        data: rfcError,
+        error_code: rfcError?.error_code,
+        code: error?.code,
+        response,
+        isNetworkError,
+      })
+    );
   }
 );

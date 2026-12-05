@@ -21,6 +21,14 @@ export interface ApiPaymentMethod {
   is_cash: boolean;
 }
 
+export interface PosWarehouseOption {
+  id: number;
+  warehouse_code: string;
+  name: string;
+  warehouse_type: string;
+  is_default: boolean;
+}
+
 export interface CashierShiftData {
   id: number;
   shift_number: string;
@@ -223,5 +231,12 @@ export const posService = {
       phone_number: phoneNumber,
     });
     return res.data?.data || res.data;
+  },
+
+  async getWarehouses(branchId?: number): Promise<PosWarehouseOption[]> {
+    const res: any = await apiClient.get('/pos/warehouses', {
+      params: branchId && branchId > 0 ? { branch_id: branchId } : {},
+    });
+    return res.data?.data || res.data || [];
   },
 };

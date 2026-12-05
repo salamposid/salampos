@@ -130,7 +130,7 @@ class User extends Authenticatable
      * - Branch harus aktif dan (bila $expectedTenantId diberikan) milik tenant tersebut.
      * - super_admin dan owner tenant berhak mengakses seluruh cabang aktif milik tenant.
      * - Pengguna lain hanya berhak mengakses cabang yang terdaftar di user_branch_access
-     *   (kecuali user_branch_access kosong untuk user pada tenant tersebut = akses "Semua Cabang").
+     *   (default-deny: tanpa entri user_branch_access, akses cabang ditolak).
      */
     public function canAccessBranch(int $branchId, ?int $expectedTenantId = null): bool
     {
@@ -176,15 +176,6 @@ class User extends Authenticatable
             return $this->branchAccessCache[$cacheKey] = true;
         }
 
-        $hasRestrictions = \Illuminate\Support\Facades\DB::table('user_branch_access')
-            ->where('tenant_id', $branchTenantId)
-            ->where('user_id', $this->id)
-            ->exists();
-
-        if (!$hasRestrictions) {
-            return $this->branchAccessCache[$cacheKey] = true;
-        }
-
         return $this->branchAccessCache[$cacheKey] = \Illuminate\Support\Facades\DB::table('user_branch_access')
             ->where('tenant_id', $branchTenantId)
             ->where('user_id', $this->id)
@@ -194,9 +185,9 @@ class User extends Authenticatable
 
     /**
      * Daftar ID cabang aktif yang boleh diakses user pada tenant tertentu.
-     * - Mengembalikan null jika akses tidak dibatasi (super_admin, owner, atau tanpa entri user_branch_access).
-     * - Mengembalikan int[] jika user dibatasi pada cabang tertentu melalui user_branch_access.
-     * - Mengembalikan [] jika user tidak memiliki akses ke tenant.
+     * - Mengembalikan null jika akses tidak dibatasi (super_admin atau owner tenant).
+     * - Mengembalikan int[] berisi cabang aktif yang terdaftar di user_branch_access.
+     * - Mengembalikan [] jika user tidak memiliki akses ke tenant atau belum memiliki penugasan cabang (default-deny).
      *
      * @return array<int, int>|null
      */
@@ -225,15 +216,6 @@ class User extends Authenticatable
             return null;
         }
 
-        $hasRestrictions = \Illuminate\Support\Facades\DB::table('user_branch_access')
-            ->where('tenant_id', $tenantId)
-            ->where('user_id', $this->id)
-            ->exists();
-
-        if (!$hasRestrictions) {
-            return null;
-        }
-
         $ids = \Illuminate\Support\Facades\DB::table('user_branch_access as uba')
             ->join('branches as b', 'b.id', '=', 'uba.branch_id')
             ->where('uba.tenant_id', $tenantId)
@@ -249,6 +231,187 @@ class User extends Authenticatable
             ->all();
 
         return $ids;
+    }
+
+    /**
+     * Periksa apakah user boleh mengakses gudang tertentu (opsional dalam konteks cabang tertentu).
+     * - super_admin dan owner tenant boleh mengelola seluruh gudang aktif milik tenantnya,
+     *   namun bila $branchId ditentukan (konteks transaksi cabang), gudang tetap wajib tertaut aktif di branch_warehouse.
+     * - Pengguna biasa wajib memenuhi irisan: akses cabang (user_branch_access), akses gudang (user_warehouse_access),
+     *   dan mapping aktif cabang-gudang (branch_warehouse). Default-deny.
+     */
+    public function canAccessWarehouse(int $warehouseId, ?int $branchId = null, ?int $expectedTenantId = null): bool
+    {
+        if ($warehouseId <= 0) {
+            return false;
+        }
+
+        $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
+            ->where('id', $warehouseId)
+            ->where('status', 'active')
+            ->first(['id', 'tenant_id']);
+
+        if (!$warehouse) {
+            return false;
+        }
+
+        $whTenantId = (int) $warehouse->tenant_id;
+        if ($expectedTenantId !== null && $expectedTenantId > 0 && $whTenantId !== $expectedTenantId) {
+            return false;
+        }
+
+        $role = strtolower((string) $this->role);
+        $isSuperAdmin = ($role === 'super_admin');
+        if (!$isSuperAdmin && !$this->canAccessTenant($whTenantId)) {
+            return false;
+        }
+
+        $isOwner = $isSuperAdmin
+            || $role === 'owner'
+            || \Illuminate\Support\Facades\DB::table('tenants')
+                ->where('id', $whTenantId)
+                ->where('owner_user_id', $this->id)
+                ->exists();
+
+        if ($branchId !== null && $branchId > 0) {
+            if (!$this->canAccessBranch($branchId, $whTenantId)) {
+                return false;
+            }
+
+            $hasBranchMapping = \Illuminate\Support\Facades\DB::table('branch_warehouse as bw')
+                ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+                ->where('bw.tenant_id', $whTenantId)
+                ->where('bw.branch_id', $branchId)
+                ->where('bw.warehouse_id', $warehouseId)
+                ->where('bw.status', 'active')
+                ->where('b.tenant_id', $whTenantId)
+                ->where('b.status', 'active')
+                ->exists();
+
+            if (!$hasBranchMapping) {
+                return false;
+            }
+
+            if ($isOwner) {
+                return true;
+            }
+
+            return \Illuminate\Support\Facades\DB::table('user_warehouse_access')
+                ->where('tenant_id', $whTenantId)
+                ->where('user_id', $this->id)
+                ->where('warehouse_id', $warehouseId)
+                ->exists();
+        }
+
+        if ($isOwner) {
+            return true;
+        }
+
+        $hasWarehouseAccess = \Illuminate\Support\Facades\DB::table('user_warehouse_access')
+            ->where('tenant_id', $whTenantId)
+            ->where('user_id', $this->id)
+            ->where('warehouse_id', $warehouseId)
+            ->exists();
+
+        if (!$hasWarehouseAccess) {
+            return false;
+        }
+
+        return \Illuminate\Support\Facades\DB::table('branch_warehouse as bw')
+            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+            ->join('user_branch_access as uba', function ($join) {
+                $join->on('uba.branch_id', '=', 'bw.branch_id')
+                    ->on('uba.tenant_id', '=', 'bw.tenant_id');
+            })
+            ->where('bw.tenant_id', $whTenantId)
+            ->where('bw.warehouse_id', $warehouseId)
+            ->where('bw.status', 'active')
+            ->where('b.tenant_id', $whTenantId)
+            ->where('b.status', 'active')
+            ->where('uba.user_id', $this->id)
+            ->exists();
+    }
+
+    /**
+     * Daftar ID gudang aktif yang boleh diakses user pada tenant (dan cabang opsional).
+     * - Mengembalikan null jika akses tidak dibatasi (super_admin atau owner saat $branchId null).
+     * - Mengembalikan int[] berisi gudang aktif yang diizinkan.
+     * - Mengembalikan [] jika user tidak memiliki akses (default-deny).
+     *
+     * @return array<int, int>|null
+     */
+    public function accessibleWarehouseIds(int $tenantId, ?int $branchId = null): ?array
+    {
+        if ($tenantId <= 0) {
+            return [];
+        }
+
+        $role = strtolower((string) $this->role);
+        $isSuperAdmin = ($role === 'super_admin');
+
+        if (!$isSuperAdmin && !$this->canAccessTenant($tenantId)) {
+            return [];
+        }
+
+        $isOwner = $isSuperAdmin
+            || $role === 'owner'
+            || \Illuminate\Support\Facades\DB::table('tenants')
+                ->where('id', $tenantId)
+                ->where('owner_user_id', $this->id)
+                ->exists();
+
+        if ($isOwner) {
+            if ($branchId === null || $branchId <= 0) {
+                return null;
+            }
+
+            return \Illuminate\Support\Facades\DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+                ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.branch_id', $branchId)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active')
+                ->where('b.tenant_id', $tenantId)
+                ->where('b.status', 'active')
+                ->pluck('w.id')
+                ->map(static fn ($id): int => (int) $id)
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+        }
+
+        $allowedBranchIds = ($branchId !== null && $branchId > 0)
+            ? ($this->canAccessBranch($branchId, $tenantId) ? [$branchId] : [])
+            : ($this->accessibleBranchIds($tenantId) ?? []);
+
+        if (empty($allowedBranchIds)) {
+            return [];
+        }
+
+        return \Illuminate\Support\Facades\DB::table('user_warehouse_access as uwa')
+            ->join('warehouses as w', 'w.id', '=', 'uwa.warehouse_id')
+            ->join('branch_warehouse as bw', function ($join) {
+                $join->on('bw.warehouse_id', '=', 'uwa.warehouse_id')
+                    ->on('bw.tenant_id', '=', 'uwa.tenant_id');
+            })
+            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+            ->where('uwa.tenant_id', $tenantId)
+            ->where('uwa.user_id', $this->id)
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active')
+            ->where('bw.status', 'active')
+            ->whereIn('bw.branch_id', $allowedBranchIds)
+            ->where('b.tenant_id', $tenantId)
+            ->where('b.status', 'active')
+            ->pluck('w.id')
+            ->map(static fn ($id): int => (int) $id)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
     }
 
     /**
@@ -293,7 +456,9 @@ class User extends Authenticatable
                 ->orderBy('id')
                 ->value('id');
 
-            return $mainBranchId ? (int) $mainBranchId : null;
+            if ($mainBranchId && $this->canAccessBranch((int) $mainBranchId, $activeTenantId)) {
+                return (int) $mainBranchId;
+            }
         }
 
         return null;

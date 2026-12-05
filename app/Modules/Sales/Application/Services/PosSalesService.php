@@ -79,6 +79,24 @@ class PosSalesService
         $paymentsInput = $payload['payments'] ?? [];
         $notes = $payload['notes'] ?? null;
 
+        // Defense-in-depth: pastikan gudang aktif dan terhubung dengan cabang transaksi via branch_warehouse
+        $validBranchWarehouse = DB::table('branch_warehouse as bw')
+            ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
+            ->join('branches as b', 'b.id', '=', 'bw.branch_id')
+            ->where('bw.tenant_id', $tenantId)
+            ->where('bw.branch_id', $branchId)
+            ->where('bw.warehouse_id', $warehouseId)
+            ->where('bw.status', 'active')
+            ->where('w.tenant_id', $tenantId)
+            ->where('w.status', 'active')
+            ->where('b.tenant_id', $tenantId)
+            ->where('b.status', 'active')
+            ->exists();
+
+        if (!$validBranchWarehouse) {
+            throw new RuntimeException('Gudang tidak aktif atau tidak terhubung dengan cabang transaksi.');
+        }
+
         // Validasi pengaturan penerima barang (off / optional / required) & konsistensi customer_id
         $crmSettings = $this->crmSettingsService->getSettings($tenantId);
         $recipientMode = $crmSettings['recipientMode'] ?? 'optional';

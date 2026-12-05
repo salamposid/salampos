@@ -117,6 +117,8 @@ class ReportStreamingExporterService
         }
         if (!empty($filters['branch_id'])) {
             $query->where('branch_id', (int) $filters['branch_id']);
+        } elseif (array_key_exists('allowed_branch_ids', $filters)) {
+            $this->applyIdScope($query, 'branch_id', $filters['allowed_branch_ids']);
         }
 
         // Chunking cursor untuk mencegah memori habis
@@ -166,13 +168,19 @@ class ReportStreamingExporterService
             ->where('tenant_id', $tenantId)
             ->orderByDesc('id');
 
-        if (!empty($filters['start_date']) || !empty($filters['end_date'])) {
+        $hasBranchFilter = !empty($filters['branch_id']) || array_key_exists('allowed_branch_ids', $filters);
+        if (!empty($filters['start_date']) || !empty($filters['end_date']) || $hasBranchFilter) {
             $query->whereHas('sale', function ($q) use ($filters) {
                 if (!empty($filters['start_date'])) {
                     $q->whereDate('sale_date', '>=', $filters['start_date']);
                 }
                 if (!empty($filters['end_date'])) {
                     $q->whereDate('sale_date', '<=', $filters['end_date']);
+                }
+                if (!empty($filters['branch_id'])) {
+                    $q->where('branch_id', (int) $filters['branch_id']);
+                } elseif (array_key_exists('allowed_branch_ids', $filters)) {
+                    $this->applyIdScope($q, 'branch_id', $filters['allowed_branch_ids']);
                 }
             });
         }
@@ -236,6 +244,16 @@ class ReportStreamingExporterService
         if (!empty($filters['end_date'])) {
             $query->whereDate('created_at', '<=', $filters['end_date']);
         }
+        if (array_key_exists('allowed_warehouse_ids', $filters)) {
+            $allowedWarehouseIds = $filters['allowed_warehouse_ids'];
+            if (is_array($allowedWarehouseIds) && empty($allowedWarehouseIds)) {
+                $query->whereRaw('1 = 0');
+            } elseif (is_array($allowedWarehouseIds)) {
+                $query->whereHas('transaction', function ($q) use ($allowedWarehouseIds) {
+                    $q->whereIn('warehouse_id', $allowedWarehouseIds);
+                });
+            }
+        }
 
         foreach ($query->cursor() as $item) {
             $qty = (float) $item->quantity;
@@ -288,6 +306,11 @@ class ReportStreamingExporterService
         if (!empty($filters['end_date'])) {
             $query->where('date', '<=', $filters['end_date']);
         }
+        if (!empty($filters['branch_id'])) {
+            $query->where('branch_id', (int) $filters['branch_id']);
+        } elseif (array_key_exists('allowed_branch_ids', $filters)) {
+            $this->applyIdScope($query, 'branch_id', $filters['allowed_branch_ids']);
+        }
 
         foreach ($query->cursor() as $row) {
             $net = (float) $row->net_sales;
@@ -334,6 +357,15 @@ class ReportStreamingExporterService
         if (!empty($filters['end_date'])) {
             $query->whereDate('created_at', '<=', $filters['end_date']);
         }
+        if (!empty($filters['branch_id']) || array_key_exists('allowed_branch_ids', $filters)) {
+            $query->whereHas('shift', function ($q) use ($filters) {
+                if (!empty($filters['branch_id'])) {
+                    $q->where('branch_id', (int) $filters['branch_id']);
+                } elseif (array_key_exists('allowed_branch_ids', $filters)) {
+                    $this->applyIdScope($q, 'branch_id', $filters['allowed_branch_ids']);
+                }
+            });
+        }
 
         foreach ($query->cursor() as $mov) {
             $type = $mov->movement_type; // 'cash_in' | 'cash_out'
@@ -352,5 +384,25 @@ class ReportStreamingExporterService
                 $mov->reason ?? '',
             ]);
         }
+    }
+
+    /**
+     * Terapkan pembatasan ID secara aman:
+     * - null = akses penuh dalam tenant
+     * - [] = tidak memiliki akses (blokir semua baris)
+     * - array non-empty = filter whereIn
+     */
+    protected function applyIdScope(object $query, string $column, ?array $allowedIds): void
+    {
+        if ($allowedIds === null) {
+            return;
+        }
+
+        if (empty($allowedIds)) {
+            $query->whereRaw('1 = 0');
+            return;
+        }
+
+        $query->whereIn($column, $allowedIds);
     }
 }

@@ -281,7 +281,8 @@ class AnalyticsAggregationService
         ?int $branchId = null,
         ?string $targetDate = null,
         string $period = 'today',
-        ?array $allowedBranchIds = null
+        ?array $allowedBranchIds = null,
+        ?array $allowedWarehouseIds = null
     ): array {
         $appTz = (string) config('app.timezone', 'Asia/Jakarta');
         $tenantTz = $this->resolveTenantTimezone($tenantId);
@@ -535,7 +536,26 @@ class AnalyticsAggregationService
             });
 
         if ($effectiveBranchIds !== null) {
-            $lowStockBaseQuery->whereIn('w.branch_id', $effectiveBranchIds);
+            if (empty($effectiveBranchIds)) {
+                $lowStockBaseQuery->whereRaw('1 = 0');
+            } else {
+                $lowStockBaseQuery->whereExists(function ($sub) use ($tenantId, $effectiveBranchIds) {
+                    $sub->select(DB::raw(1))
+                        ->from('branch_warehouse as bw')
+                        ->whereColumn('bw.warehouse_id', 'w.id')
+                        ->where('bw.tenant_id', $tenantId)
+                        ->whereIn('bw.branch_id', $effectiveBranchIds)
+                        ->where('bw.status', 'active');
+                });
+            }
+        }
+
+        if ($allowedWarehouseIds !== null) {
+            if (empty($allowedWarehouseIds)) {
+                $lowStockBaseQuery->whereRaw('1 = 0');
+            } else {
+                $lowStockBaseQuery->whereIn('inventory_balances.warehouse_id', $allowedWarehouseIds);
+            }
         }
 
         $lowStockCount = (int) (clone $lowStockBaseQuery)->count();
@@ -544,7 +564,6 @@ class AnalyticsAggregationService
             ->with('variant.product')
             ->select(
                 'inventory_balances.*',
-                'w.branch_id as warehouse_branch_id',
                 'w.name as warehouse_name'
             )
             ->orderBy('inventory_balances.available_qty')
@@ -556,7 +575,7 @@ class AnalyticsAggregationService
         foreach ($lowStockRows as $inv) {
             $lowStockAlerts[] = [
                 'warehouse_id' => (int) $inv->warehouse_id,
-                'branch_id' => $inv->warehouse_branch_id !== null ? (int) $inv->warehouse_branch_id : null,
+                'branch_id' => $branchId,
                 'warehouse_name' => (string) ($inv->warehouse_name ?? 'Gudang'),
                 'product_name' => $inv->variant && $inv->variant->product ? $inv->variant->product->product_name : 'Produk',
                 'available_qty' => (float) $inv->available_qty,

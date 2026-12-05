@@ -37,6 +37,7 @@ export interface StoreEmployee {
   role: 'cashier' | 'supervisor' | 'admin' | 'owner';
   status: 'active' | 'inactive';
   branch_id?: number | null;
+  warehouse_ids?: number[];
   last_login_at?: string | null;
   joined_at?: string | null;
 }
@@ -217,6 +218,7 @@ export const storeSettingsService = {
     password: string;
     password_confirmation?: string;
     branch_id?: number | null;
+    warehouse_ids?: number[];
   }): Promise<any> {
     const res: any = await apiClient.post('/saas/store-settings/employees', payload);
     return res.data?.data || res.data;
@@ -233,9 +235,17 @@ export const storeSettingsService = {
       password?: string;
       password_confirmation?: string;
       branch_id?: number | null;
+      warehouse_ids?: number[];
     }
   ): Promise<any> {
     const res: any = await apiClient.put(`/saas/store-settings/employees/${id}`, payload);
+    return res.data?.data || res.data;
+  },
+
+  async updateEmployeeWarehouses(id: number, warehouseIds: number[]): Promise<any> {
+    const res: any = await apiClient.put(`/saas/store-settings/employees/${id}/warehouses`, {
+      warehouse_ids: warehouseIds,
+    });
     return res.data?.data || res.data;
   },
 

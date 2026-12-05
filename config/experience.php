@@ -93,6 +93,11 @@ return [
             'required_entitlement' => 'pos_sales',
             'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
         ],
+        'sales_returns' => [
+            'group' => 'sales',
+            'required_entitlement' => 'pos_sales',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
         'inventory_valuation' => [
             'group' => 'inventory',
             'required_entitlement' => 'inventory',
@@ -114,6 +119,21 @@ return [
             'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
         ],
         'inventory_opname' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_consolidation' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_by_branch' => [
+            'group' => 'inventory',
+            'required_entitlement' => 'inventory',
+            'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],
+        ],
+        'inventory_transfers' => [
             'group' => 'inventory',
             'required_entitlement' => 'inventory',
             'allowed_roles' => ['super_admin', 'owner', 'admin', 'supervisor'],

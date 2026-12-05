@@ -63,7 +63,7 @@ class GoodsReceiptService
                 ]);
             }
 
-            // INV-02: Validasi gudang penerima milik tenant yang sama, aktif, dan sesuai cabang PO
+            // INV-02: Validasi gudang penerima milik tenant yang sama, aktif, dan terhubung aktif ke cabang PO di branch_warehouse
             $warehouse = \Illuminate\Support\Facades\DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
                 ->where('id', $warehouseId)
@@ -76,10 +76,19 @@ class GoodsReceiptService
                 ]);
             }
 
-            if ($po->branch_id && $warehouse->branch_id && (int) $warehouse->branch_id !== (int) $po->branch_id) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'warehouse_id' => 'Gudang penerimaan tidak sesuai dengan cabang pada Purchase Order.',
-                ]);
+            if ($po->branch_id) {
+                $hasMapping = \Illuminate\Support\Facades\DB::table('branch_warehouse')
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', (int) $po->branch_id)
+                    ->where('warehouse_id', (int) $warehouseId)
+                    ->where('status', 'active')
+                    ->exists();
+
+                if (!$hasMapping) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'warehouse_id' => 'Gudang penerimaan tidak terhubung aktif dengan cabang pada Purchase Order.',
+                    ]);
+                }
             }
 
             $receiptNumber = 'GR-' . date('Ymd') . '-' . strtoupper(Str::random(6));

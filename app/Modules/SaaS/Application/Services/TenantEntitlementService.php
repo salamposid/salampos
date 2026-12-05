@@ -67,15 +67,24 @@ class TenantEntitlementService
 
         $addonSettings = DB::table('tenant_settings')
             ->where('tenant_id', $tenantId)
-            ->whereIn('setting_key', ['addon_extra_branches', 'addon_extra_cashiers', 'addon_extra_products'])
+            ->whereIn('setting_key', [
+                'addon_extra_branches',
+                'addon_extra_warehouses',
+                'addon_extra_cashiers',
+                'addon_extra_products',
+            ])
             ->pluck('setting_value', 'setting_key');
 
         $extraBranches = max(0, (int) ($addonSettings['addon_extra_branches'] ?? 0));
+        $extraWarehouses = max(0, (int) ($addonSettings['addon_extra_warehouses'] ?? 0));
         $extraCashiers = max(0, (int) ($addonSettings['addon_extra_cashiers'] ?? 0));
         $extraProducts = max(0, (int) ($addonSettings['addon_extra_products'] ?? 0));
 
         // Jika tenant belum terikat subscription (mis. demo store lama), beri kuota longgar agar tidak memutus operasional
         $baseBranches = $subscription ? (int) ($entitlements['max_branches'] ?? 1) : 10;
+        $baseWarehouses = $subscription
+            ? (int) ($entitlements['max_warehouses'] ?? max(1, $baseBranches))
+            : 10;
         $baseCashiers = $subscription ? (int) ($entitlements['max_cashiers'] ?? 2) : 20;
         $baseProducts = $subscription ? (int) ($entitlements['max_products'] ?? 0) : 0; // 0 = unlimited
         $graceDays = $subscription
@@ -83,10 +92,12 @@ class TenantEntitlementService
             : self::DEFAULT_GRACE_PERIOD_DAYS;
 
         $maxBranches = $baseBranches + $extraBranches;
+        $maxWarehouses = $baseWarehouses > 0 ? ($baseWarehouses + $extraWarehouses) : 0;
         $maxCashiers = $baseCashiers + $extraCashiers;
         $maxProducts = $baseProducts > 0 ? ($baseProducts + $extraProducts) : 0;
 
         $usedBranches = DB::table('branches')->where('tenant_id', $tenantId)->count();
+        $usedWarehouses = DB::table('warehouses')->where('tenant_id', $tenantId)->count();
         $usedCashiers = DB::table('tenant_users')
             ->where('tenant_id', $tenantId)
             ->where('membership_status', 'active')
@@ -166,6 +177,9 @@ class TenantEntitlementService
                 'max_branches' => $maxBranches,
                 'used_branches' => $usedBranches,
                 'addon_extra_branches' => $extraBranches,
+                'max_warehouses' => $maxWarehouses,
+                'used_warehouses' => $usedWarehouses,
+                'addon_extra_warehouses' => $extraWarehouses,
                 'max_cashiers' => $maxCashiers,
                 'used_cashiers' => $usedCashiers,
                 'addon_extra_cashiers' => $extraCashiers,
@@ -199,6 +213,14 @@ class TenantEntitlementService
                 'code' => 'ERR_QUOTA_BRANCH_EXCEEDED',
                 'title' => 'Kuota Cabang Tercapai',
                 'message' => "Batas maksimal cabang untuk paket Anda adalah {$q['max_branches']} cabang (terpakai {$q['used_branches']}). Silakan upgrade paket atau tambah Add-On cabang.",
+            ];
+        }
+
+        if ($resource === 'warehouses' && $q['max_warehouses'] > 0 && $q['used_warehouses'] >= $q['max_warehouses']) {
+            return [
+                'code' => 'ERR_QUOTA_WAREHOUSE_EXCEEDED',
+                'title' => 'Kuota Gudang Tercapai',
+                'message' => "Batas maksimal gudang untuk paket Anda adalah {$q['max_warehouses']} gudang (terpakai {$q['used_warehouses']}). Silakan upgrade paket atau tambah Add-On gudang.",
             ];
         }
 

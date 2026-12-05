@@ -401,7 +401,8 @@ class StockOpnameService
         int $tenantId,
         ?int $warehouseId = null,
         ?string $status = null,
-        int $perPage = 20
+        int $perPage = 20,
+        ?array $allowedWarehouseIds = null
     ): LengthAwarePaginator {
         $query = StockCount::withoutGlobalScopes()
             ->with(['warehouse', 'conductedBy', 'approvedBy', 'adjustment'])
@@ -411,6 +412,12 @@ class StockOpnameService
 
         if ($warehouseId) {
             $query->where('warehouse_id', $warehouseId);
+        } elseif ($allowedWarehouseIds !== null) {
+            if (empty($allowedWarehouseIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('warehouse_id', $allowedWarehouseIds);
+            }
         }
 
         if ($status) {

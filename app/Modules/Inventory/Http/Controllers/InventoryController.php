@@ -9,11 +9,14 @@ use App\Modules\Inventory\Application\Services\MovingAverageCostService;
 use App\Modules\Inventory\Application\Services\StockOpnameService;
 use App\Modules\Inventory\Domain\Models\InventoryBalance;
 use App\Modules\Inventory\Domain\Models\InventoryTransaction;
+use App\Modules\Inventory\Domain\Models\StockCount;
 use App\Modules\Inventory\Domain\Models\StockTransfer;
 use App\Modules\Inventory\Domain\Models\Warehouse;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 class InventoryController
@@ -38,9 +41,7 @@ class InventoryController
             ->with(['variant.product', 'variant.baseUnit', 'warehouse'])
             ->where('tenant_id', $tenantId);
 
-        if ($warehouseId) {
-            $query->where('warehouse_id', (int) $warehouseId);
-        }
+        $this->applyWarehouseReadScope($request, $query, $tenantId, $warehouseId);
 
         if ($variantId) {
             $query->where('product_variant_id', (int) $variantId);
@@ -172,9 +173,7 @@ class InventoryController
             ->where('tenant_id', $tenantId)
             ->orderByDesc('id');
 
-        if ($warehouseId) {
-            $query->where('warehouse_id', (int) $warehouseId);
-        }
+        $this->applyWarehouseReadScope($request, $query, $tenantId, $warehouseId);
 
         $transactions = $query->paginate(20);
 
@@ -189,22 +188,43 @@ class InventoryController
     {
         $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
-        $warehouses = DB::table('warehouses as w')
+        $branchId = $request->query('branch_id') ? (int) $request->query('branch_id') : null;
+
+        if ($branchId !== null && $user instanceof User && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses pada cabang ini.');
+        }
+
+        $allowedWarehouseIds = $user instanceof User ? $user->accessibleWarehouseIds($tenantId, $branchId) : null;
+
+        if ($allowedWarehouseIds !== null && empty($allowedWarehouseIds)) {
+            return ApiResponse::success([], 'Daftar gudang persediaan berhasil diambil.');
+        }
+
+        $query = DB::table('warehouses as w')
             ->leftJoin('branches as b', 'b.id', '=', 'w.branch_id')
             ->where('w.tenant_id', $tenantId)
             ->orderByDesc('w.is_default')
-            ->orderBy('w.id')
-            ->get([
-                'w.*',
-                'b.name as branch_name',
-            ])
-            ->filter(function ($wh) use ($user, $tenantId) {
-                if (!$user instanceof User || empty($wh->branch_id)) {
-                    return true;
-                }
-                return $user->canAccessBranch((int) $wh->branch_id, $tenantId);
-            })
-            ->values();
+            ->orderBy('w.id');
+
+        if ($branchId !== null) {
+            $query->whereExists(function ($sub) use ($tenantId, $branchId) {
+                $sub->select(DB::raw(1))
+                    ->from('branch_warehouse as bw')
+                    ->whereColumn('bw.warehouse_id', 'w.id')
+                    ->where('bw.tenant_id', $tenantId)
+                    ->where('bw.branch_id', $branchId)
+                    ->where('bw.status', 'active');
+            });
+        }
+
+        if ($allowedWarehouseIds !== null) {
+            $query->whereIn('w.id', $allowedWarehouseIds);
+        }
+
+        $warehouses = $query->get([
+            'w.*',
+            'b.name as branch_name',
+        ])->values();
 
         return ApiResponse::success($warehouses, 'Daftar gudang persediaan berhasil diambil.');
     }
@@ -213,19 +233,31 @@ class InventoryController
      * Tambah Gudang Baru
      * POST /api/v2/inventory/warehouses
      */
-    public function createWarehouse(Request $request): JsonResponse
+    public function createWarehouse(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+
+        if ($quotaErr = $entitlementService->checkQuota($tenantId, 'warehouses')) {
+            return ApiResponse::error(
+                title: $quotaErr['title'],
+                message: $quotaErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $quotaErr['code']
+            );
+        }
 
         $validated = $request->validate([
             'warehouse_code' => ['required', 'string', 'max:50'],
             'name' => ['required', 'string', 'max:150'],
-            'branch_id' => ['nullable', 'integer'],
+            'branch_id' => ['nullable', 'integer', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
             'warehouse_type' => ['nullable', 'in:storage,sales,transit,damaged,other'],
             'address' => ['nullable', 'string', 'max:500'],
             'is_default' => ['nullable', 'boolean'],
             'status' => ['nullable', 'in:active,inactive'],
         ]);
+
+        $targetBranchId = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+        $this->validateBranchAccessForWarehouseMutation($request, $tenantId, $targetBranchId);
 
         $code = strtoupper(trim($validated['warehouse_code']));
         $exists = Warehouse::withoutGlobalScopes()
@@ -241,23 +273,46 @@ class InventoryController
             );
         }
 
-        $isDefault = (bool) ($validated['is_default'] ?? false);
-        if ($isDefault) {
-            Warehouse::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->update(['is_default' => false]);
-        }
+        $isDefault = (bool) ($validated['is_default'] ?? false) && (($validated['status'] ?? 'active') === 'active');
 
-        $warehouse = Warehouse::withoutGlobalScopes()->create([
-            'tenant_id' => $tenantId,
-            'branch_id' => !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null,
-            'warehouse_code' => $code,
-            'name' => trim($validated['name']),
-            'warehouse_type' => $validated['warehouse_type'] ?? 'storage',
-            'address' => $validated['address'] ?? null,
-            'is_default' => $isDefault,
-            'status' => $validated['status'] ?? 'active',
-        ]);
+        $warehouse = DB::transaction(function () use ($tenantId, $targetBranchId, $code, $validated, $isDefault) {
+            if ($isDefault) {
+                $this->resetDefaultWarehouseScope($tenantId, $targetBranchId);
+            }
+
+            $created = Warehouse::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'branch_id' => $targetBranchId,
+                'warehouse_code' => $code,
+                'name' => trim($validated['name']),
+                'warehouse_type' => $validated['warehouse_type'] ?? 'storage',
+                'address' => $validated['address'] ?? null,
+                'is_default' => $isDefault,
+                'status' => $validated['status'] ?? 'active',
+            ]);
+
+            if ($targetBranchId !== null && $targetBranchId > 0) {
+                if ($isDefault) {
+                    DB::table('branch_warehouse')
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $targetBranchId)
+                        ->lockForUpdate()
+                        ->update(['is_default' => false]);
+                }
+
+                DB::table('branch_warehouse')->insertOrIgnore([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $targetBranchId,
+                    'warehouse_id' => (int) $created->id,
+                    'is_default' => $isDefault,
+                    'status' => $created->status === 'inactive' ? 'inactive' : 'active',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            return $created;
+        });
 
         return ApiResponse::success($warehouse, 'Gudang berhasil ditambahkan.', Response::HTTP_CREATED);
     }
@@ -283,15 +338,24 @@ class InventoryController
             );
         }
 
+        $this->validateBranchAccessForWarehouseMutation(
+            $request,
+            $tenantId,
+            $warehouse->branch_id !== null ? (int) $warehouse->branch_id : null
+        );
+
         $validated = $request->validate([
             'warehouse_code' => ['required', 'string', 'max:50'],
             'name' => ['required', 'string', 'max:150'],
-            'branch_id' => ['nullable', 'integer'],
+            'branch_id' => ['nullable', 'integer', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
             'warehouse_type' => ['required', 'in:storage,sales,transit,damaged,other'],
             'address' => ['nullable', 'string', 'max:500'],
             'is_default' => ['required', 'boolean'],
             'status' => ['required', 'in:active,inactive'],
         ]);
+
+        $targetBranchId = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
+        $this->validateBranchAccessForWarehouseMutation($request, $tenantId, $targetBranchId);
 
         $code = strtoupper(trim($validated['warehouse_code']));
         $duplicate = Warehouse::withoutGlobalScopes()
@@ -325,24 +389,320 @@ class InventoryController
         }
 
         $isDefault = (bool) $validated['is_default'] && $validated['status'] === 'active';
-        if ($isDefault) {
-            Warehouse::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('id', '!=', $id)
-                ->update(['is_default' => false]);
-        }
 
-        $warehouse->update([
-            'warehouse_code' => $code,
-            'name' => trim($validated['name']),
-            'branch_id' => !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null,
-            'warehouse_type' => $validated['warehouse_type'],
-            'address' => $validated['address'] ?? null,
-            'is_default' => $isDefault,
-            'status' => $validated['status'],
-        ]);
+        DB::transaction(function () use ($warehouse, $tenantId, $targetBranchId, $id, $code, $validated, $isDefault) {
+            if ($isDefault) {
+                $this->resetDefaultWarehouseScope($tenantId, $targetBranchId, $id);
+            }
+
+            $warehouse->update([
+                'warehouse_code' => $code,
+                'name' => trim($validated['name']),
+                'branch_id' => $targetBranchId,
+                'warehouse_type' => $validated['warehouse_type'],
+                'address' => $validated['address'] ?? null,
+                'is_default' => $isDefault,
+                'status' => $validated['status'],
+            ]);
+        });
 
         return ApiResponse::success($warehouse->fresh(), 'Data gudang berhasil diperbarui.');
+    }
+
+    /**
+     * Daftar Mapping Cabang–Gudang (M:N) beserta gudang yang belum dipetakan.
+     * GET /api/v2/inventory/branch-warehouses
+     */
+    public function branchWarehouses(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+        $allowedBranchIds = $user instanceof User ? $user->accessibleBranchIds($tenantId) : null;
+
+        if ($allowedBranchIds !== null && empty($allowedBranchIds)) {
+            return ApiResponse::success([
+                'mappings' => [],
+                'unmapped_warehouses' => [],
+            ], 'Daftar relasi cabang dan gudang.');
+        }
+
+        $branchIdFilter = $request->query('branch_id') ? (int) $request->query('branch_id') : null;
+        $warehouseIdFilter = $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null;
+
+        if ($branchIdFilter && $user instanceof User && !$user->canAccessBranch($branchIdFilter, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses pada cabang ini.');
+        }
+
+        $query = DB::table('branch_warehouse as bw')
+            ->join('branches as b', function ($join) {
+                $join->on('b.id', '=', 'bw.branch_id')
+                    ->on('b.tenant_id', '=', 'bw.tenant_id');
+            })
+            ->join('warehouses as w', function ($join) {
+                $join->on('w.id', '=', 'bw.warehouse_id')
+                    ->on('w.tenant_id', '=', 'bw.tenant_id');
+            })
+            ->where('bw.tenant_id', $tenantId)
+            ->orderBy('bw.branch_id')
+            ->orderByDesc('bw.is_default')
+            ->orderBy('bw.id');
+
+        if ($allowedBranchIds !== null) {
+            $query->whereIn('bw.branch_id', $allowedBranchIds);
+        }
+
+        if ($branchIdFilter) {
+            $query->where('bw.branch_id', $branchIdFilter);
+        }
+
+        if ($warehouseIdFilter) {
+            $query->where('bw.warehouse_id', $warehouseIdFilter);
+        }
+
+        $mappings = $query->get([
+            'bw.id',
+            'bw.tenant_id',
+            'bw.branch_id',
+            'bw.warehouse_id',
+            'bw.is_default',
+            'bw.status',
+            'bw.created_at',
+            'bw.updated_at',
+            'b.branch_code',
+            'b.name as branch_name',
+            'b.status as branch_status',
+            'w.warehouse_code',
+            'w.name as warehouse_name',
+            'w.warehouse_type',
+            'w.status as warehouse_status',
+        ]);
+
+        $unmappedWarehouses = [];
+        if ($allowedBranchIds === null) {
+            $unmappedWarehouses = DB::table('warehouses as w')
+                ->where('w.tenant_id', $tenantId)
+                ->whereNotExists(function ($sub) use ($tenantId) {
+                    $sub->select(DB::raw(1))
+                        ->from('branch_warehouse as bw')
+                        ->whereColumn('bw.warehouse_id', 'w.id')
+                        ->where('bw.tenant_id', $tenantId);
+                })
+                ->orderBy('w.id')
+                ->get(['w.id', 'w.warehouse_code', 'w.name', 'w.warehouse_type', 'w.status'])
+                ->all();
+        }
+
+        return ApiResponse::success([
+            'mappings' => $mappings,
+            'unmapped_warehouses' => $unmappedWarehouses,
+        ], 'Daftar relasi cabang dan gudang berhasil diambil.');
+    }
+
+    /**
+     * Hubungkan Gudang ke Cabang (M:N)
+     * POST /api/v2/inventory/branch-warehouses
+     */
+    public function attachBranchWarehouse(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'branch_id' => ['required', 'integer', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
+            'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+            'is_default' => ['nullable', 'boolean'],
+            'status' => ['nullable', 'in:active,inactive'],
+        ]);
+
+        $branchId = (int) $validated['branch_id'];
+        $warehouseId = (int) $validated['warehouse_id'];
+
+        if ($user instanceof User && !$user->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses untuk mengatur gudang pada cabang ini.');
+        }
+
+        $duplicate = DB::table('branch_warehouse')
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->where('warehouse_id', $warehouseId)
+            ->exists();
+
+        if ($duplicate) {
+            return ApiResponse::error(
+                title: 'Relasi Sudah Ada',
+                message: 'Gudang tersebut sudah terhubung dengan cabang yang dipilih.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_DUPLICATE_BRANCH_WAREHOUSE'
+            );
+        }
+
+        $status = $validated['status'] ?? 'active';
+        $isDefault = (bool) ($validated['is_default'] ?? false);
+
+        if ($isDefault) {
+            $warehouseActive = DB::table('warehouses')
+                ->where('id', $warehouseId)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+
+            if ($status !== 'active' || !$warehouseActive) {
+                return ApiResponse::error(
+                    title: 'Gudang Default Harus Aktif',
+                    message: 'Hanya gudang aktif dengan relasi aktif yang dapat dijadikan gudang default cabang.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_INACTIVE_DEFAULT_WAREHOUSE'
+                );
+            }
+        }
+
+        $mapping = DB::transaction(function () use ($tenantId, $branchId, $warehouseId, $isDefault, $status) {
+            if ($isDefault) {
+                DB::table('branch_warehouse')
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $branchId)
+                    ->lockForUpdate()
+                    ->update([
+                        'is_default' => false,
+                        'updated_at' => now(),
+                    ]);
+            }
+
+            $id = DB::table('branch_warehouse')->insertGetId([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'warehouse_id' => $warehouseId,
+                'is_default' => $isDefault,
+                'status' => $status,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return DB::table('branch_warehouse')->where('id', $id)->first();
+        });
+
+        return ApiResponse::success($mapping, 'Gudang berhasil dihubungkan ke cabang.', Response::HTTP_CREATED);
+    }
+
+    /**
+     * Perbarui Status atau Default Gudang pada Cabang
+     * PUT /api/v2/inventory/branch-warehouses/{id}
+     */
+    public function updateBranchWarehouse(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $mapping = DB::table('branch_warehouse')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$mapping) {
+            return ApiResponse::error(
+                title: 'Relasi Tidak Ditemukan',
+                message: 'Relasi cabang dan gudang tidak ditemukan pada toko Anda.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_BRANCH_WAREHOUSE_NOT_FOUND'
+            );
+        }
+
+        if ($user instanceof User && !$user->canAccessBranch((int) $mapping->branch_id, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses untuk mengubah relasi gudang pada cabang ini.');
+        }
+
+        $validated = $request->validate([
+            'is_default' => ['sometimes', 'boolean'],
+            'status' => ['sometimes', 'in:active,inactive'],
+        ]);
+
+        $newStatus = $validated['status'] ?? $mapping->status;
+        $newIsDefault = array_key_exists('is_default', $validated)
+            ? (bool) $validated['is_default']
+            : (bool) $mapping->is_default;
+
+        if ($newStatus === 'inactive') {
+            $newIsDefault = false;
+        }
+
+        if ($newIsDefault) {
+            $warehouseActive = DB::table('warehouses')
+                ->where('id', (int) $mapping->warehouse_id)
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->exists();
+
+            if ($newStatus !== 'active' || !$warehouseActive) {
+                return ApiResponse::error(
+                    title: 'Gudang Default Harus Aktif',
+                    message: 'Hanya gudang aktif dengan relasi aktif yang dapat dijadikan gudang default cabang.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_INACTIVE_DEFAULT_WAREHOUSE'
+                );
+            }
+        }
+
+        $updated = DB::transaction(function () use ($tenantId, $mapping, $id, $newIsDefault, $newStatus) {
+            if ($newIsDefault) {
+                DB::table('branch_warehouse')
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', (int) $mapping->branch_id)
+                    ->where('id', '!=', $id)
+                    ->lockForUpdate()
+                    ->update([
+                        'is_default' => false,
+                        'updated_at' => now(),
+                    ]);
+            }
+
+            DB::table('branch_warehouse')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $id)
+                ->update([
+                    'is_default' => $newIsDefault,
+                    'status' => $newStatus,
+                    'updated_at' => now(),
+                ]);
+
+            return DB::table('branch_warehouse')->where('id', $id)->first();
+        });
+
+        return ApiResponse::success($updated, 'Relasi cabang dan gudang berhasil diperbarui.');
+    }
+
+    /**
+     * Lepaskan Relasi Gudang dari Cabang (tanpa menghapus gudang)
+     * DELETE /api/v2/inventory/branch-warehouses/{id}
+     */
+    public function detachBranchWarehouse(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $mapping = DB::table('branch_warehouse')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$mapping) {
+            return ApiResponse::error(
+                title: 'Relasi Tidak Ditemukan',
+                message: 'Relasi cabang dan gudang tidak ditemukan pada toko Anda.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_BRANCH_WAREHOUSE_NOT_FOUND'
+            );
+        }
+
+        if ($user instanceof User && !$user->canAccessBranch((int) $mapping->branch_id, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses untuk melepaskan relasi gudang pada cabang ini.');
+        }
+
+        DB::table('branch_warehouse')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->delete();
+
+        return ApiResponse::success(['id' => $id], 'Relasi gudang berhasil dilepaskan dari cabang.');
     }
 
     /**
@@ -352,11 +712,25 @@ class InventoryController
     public function transfers(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
-        $transfers = StockTransfer::withoutGlobalScopes()
-            ->with(['sourceWarehouse', 'destinationWarehouse', 'items.variant.product'])
+        $allowedWarehouseIds = $this->resolveAllowedWarehouseIds($request, $tenantId);
+
+        $query = StockTransfer::withoutGlobalScopes()
+            ->with(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product'])
             ->where('tenant_id', $tenantId)
-            ->orderByDesc('id')
-            ->paginate(20);
+            ->orderByDesc('id');
+
+        if ($allowedWarehouseIds !== null) {
+            if (empty($allowedWarehouseIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where(function ($q) use ($allowedWarehouseIds) {
+                    $q->whereIn('source_warehouse_id', $allowedWarehouseIds)
+                        ->orWhereIn('destination_warehouse_id', $allowedWarehouseIds);
+                });
+            }
+        }
+
+        $transfers = $query->paginate(20);
 
         return ApiResponse::success($transfers, 'Daftar transfer stok antar gudang.');
     }
@@ -379,16 +753,187 @@ class InventoryController
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
+        $sourceWarehouse = $this->resolveAccessibleActiveWarehouse(
+            $request,
+            $tenantId,
+            (int) $validated['source_warehouse_id'],
+            'asal'
+        );
+        $destWarehouse = $this->resolveAccessibleActiveWarehouse(
+            $request,
+            $tenantId,
+            (int) $validated['destination_warehouse_id'],
+            'tujuan'
+        );
+
         $transfer = $this->inventoryService->createStockTransfer(
             tenantId: $tenantId,
-            sourceWarehouseId: (int) $validated['source_warehouse_id'],
-            destWarehouseId: (int) $validated['destination_warehouse_id'],
+            sourceWarehouseId: (int) $sourceWarehouse->id,
+            destWarehouseId: (int) $destWarehouse->id,
             items: $validated['items'],
             notes: $validated['notes'] ?? null,
             userId: $user?->id
         );
 
-        return ApiResponse::success($transfer, 'Transfer stok antar gudang berhasil dieksekusi.', Response::HTTP_CREATED);
+        return ApiResponse::success($transfer, 'Draft transfer stok antar gudang berhasil dibuat.', Response::HTTP_CREATED);
+    }
+
+    /**
+     * Detail Transfer Stok Antar Gudang beserta Riwayat Penerimaan
+     * GET /api/v2/inventory/transfers/{id}
+     */
+    public function showTransfer(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $transfer = StockTransfer::withoutGlobalScopes()
+            ->with(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product'])
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        if ($user instanceof User) {
+            $canSource = $user->canAccessWarehouse((int) $transfer->source_warehouse_id, null, $tenantId);
+            $canDest = $user->canAccessWarehouse((int) $transfer->destination_warehouse_id, null, $tenantId);
+            if (!$canSource && !$canDest) {
+                abort(403, 'Anda tidak memiliki hak akses untuk melihat transfer ini.');
+            }
+        }
+
+        $receipts = DB::table('stock_transfer_receipts as str')
+            ->leftJoin('users as u', 'u.id', '=', 'str.received_by_user_id')
+            ->where('str.tenant_id', $tenantId)
+            ->where('str.stock_transfer_id', $transfer->id)
+            ->orderByDesc('str.id')
+            ->get([
+                'str.*',
+                'u.name as received_by_name',
+            ]);
+
+        $payload = $transfer->toArray();
+        $payload['receipts'] = $receipts;
+
+        return ApiResponse::success($payload, 'Detail transfer stok antar gudang.');
+    }
+
+    /**
+     * Setujui Transfer Stok (Draft -> Approved)
+     * POST /api/v2/inventory/transfers/{id}/approve
+     */
+    public function approveTransfer(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        if ($user instanceof User && !in_array(strtolower((string) $user->role), ['owner', 'super_admin', 'admin', 'supervisor'], true)) {
+            abort(403, 'Hanya Admin, Supervisor, atau Pemilik yang berwenang menyetujui transfer stok.');
+        }
+
+        $transfer = StockTransfer::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        if ($user instanceof User) {
+            $canSource = $user->canAccessWarehouse((int) $transfer->source_warehouse_id, null, $tenantId);
+            $canDest = $user->canAccessWarehouse((int) $transfer->destination_warehouse_id, null, $tenantId);
+            if (!$canSource && !$canDest) {
+                abort(403, 'Anda tidak memiliki hak akses pada gudang sumber maupun tujuan transfer ini.');
+            }
+        }
+
+        $updated = $this->inventoryService->approveTransfer($tenantId, $id, $user?->id);
+
+        return ApiResponse::success($updated, 'Transfer stok berhasil disetujui.');
+    }
+
+    /**
+     * Kirim Barang Transfer (Approved -> In Transit, memotong stok gudang sumber)
+     * POST /api/v2/inventory/transfers/{id}/ship
+     */
+    public function shipTransfer(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $transfer = StockTransfer::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $this->resolveAccessibleWarehouse($request, $tenantId, (int) $transfer->source_warehouse_id, 'sumber', true);
+
+        $updated = $this->inventoryService->shipTransfer($tenantId, $id, $user?->id);
+
+        return ApiResponse::success($updated, 'Barang transfer telah dikirim (In Transit) dan stok gudang sumber telah dikurangi.');
+    }
+
+    /**
+     * Terima Barang Transfer (In Transit / Partially Received -> Partially Received / Completed)
+     * POST /api/v2/inventory/transfers/{id}/receive
+     */
+    public function receiveTransfer(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'items' => ['nullable', 'array'],
+            'items.*.item_id' => ['nullable', 'integer'],
+            'items.*.product_variant_id' => ['nullable', 'integer'],
+            'items.*.quantity' => ['nullable', 'numeric', 'min:0'],
+            'items.*.received_qty' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $transfer = StockTransfer::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $this->resolveAccessibleWarehouse($request, $tenantId, (int) $transfer->destination_warehouse_id, 'tujuan', true);
+
+        $updated = $this->inventoryService->receiveTransfer(
+            tenantId: $tenantId,
+            transferId: $id,
+            receivedItems: $validated['items'] ?? [],
+            userId: $user?->id,
+            notes: $validated['notes'] ?? null
+        );
+
+        return ApiResponse::success($updated, 'Penerimaan barang transfer berhasil dicatat dan stok gudang tujuan diperbarui.');
+    }
+
+    /**
+     * Batalkan Transfer (Draft / Approved -> Cancelled)
+     * POST /api/v2/inventory/transfers/{id}/cancel
+     */
+    public function cancelTransfer(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $transfer = StockTransfer::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        if ($user instanceof User) {
+            $canSource = $user->canAccessWarehouse((int) $transfer->source_warehouse_id, null, $tenantId);
+            $canDest = $user->canAccessWarehouse((int) $transfer->destination_warehouse_id, null, $tenantId);
+            if (!$canSource && !$canDest) {
+                abort(403, 'Anda tidak memiliki hak akses untuk membatalkan transfer ini.');
+            }
+        }
+
+        $updated = $this->inventoryService->cancelTransfer($tenantId, $id, $user?->id, $validated['reason'] ?? null);
+
+        return ApiResponse::success($updated, 'Transfer stok berhasil dibatalkan.');
     }
 
     /**
@@ -398,9 +943,17 @@ class InventoryController
     public function lowStockAlerts(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
-        $warehouseId = $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null;
+        $rawWarehouseId = $request->query('warehouse_id');
+        $warehouseId = $rawWarehouseId ? (int) $rawWarehouseId : null;
+        $allowedWarehouseIds = null;
 
-        $alerts = $this->inventoryService->getLowStockAlerts($tenantId, $warehouseId);
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $this->resolveAccessibleWarehouse($request, $tenantId, $warehouseId, 'peringatan stok', false);
+        } else {
+            $allowedWarehouseIds = $this->resolveAllowedWarehouseIds($request, $tenantId);
+        }
+
+        $alerts = $this->inventoryService->getLowStockAlerts($tenantId, $warehouseId, $allowedWarehouseIds);
 
         return ApiResponse::success($alerts, 'Daftar produk dengan stok menipis / perlu reorder.');
     }
@@ -443,7 +996,16 @@ class InventoryController
     public function stockCountSessions(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
-        $warehouseId = $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null;
+        $rawWarehouseId = $request->query('warehouse_id');
+        $warehouseId = $rawWarehouseId ? (int) $rawWarehouseId : null;
+        $allowedWarehouseIds = null;
+
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $this->resolveAccessibleWarehouse($request, $tenantId, $warehouseId, 'opname', false);
+        } else {
+            $allowedWarehouseIds = $this->resolveAllowedWarehouseIds($request, $tenantId);
+        }
+
         $status = $request->query('status');
         $perPage = (int) ($request->query('per_page', 20));
 
@@ -451,7 +1013,8 @@ class InventoryController
             tenantId: $tenantId,
             warehouseId: $warehouseId,
             status: $status,
-            perPage: $perPage
+            perPage: $perPage,
+            allowedWarehouseIds: $allowedWarehouseIds
         );
 
         return ApiResponse::success($sessions, 'Daftar sesi stok opname berhasil diambil.');
@@ -477,9 +1040,16 @@ class InventoryController
             'variant_ids.*' => ['integer'],
         ]);
 
+        $warehouse = $this->resolveAccessibleActiveWarehouse(
+            $request,
+            $tenantId,
+            (int) $validated['warehouse_id'],
+            'opname'
+        );
+
         $session = $this->opnameService->createSession(
             tenantId: $tenantId,
-            warehouseId: (int) $validated['warehouse_id'],
+            warehouseId: (int) $warehouse->id,
             countType: $validated['count_type'] ?? 'full',
             scheduledDate: $validated['scheduled_date'] ?? null,
             notes: $validated['notes'] ?? null,
@@ -499,6 +1069,7 @@ class InventoryController
     public function showStockCountSession(Request $request, int $id): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $this->authorizeStockCountSessionAccess($request, $tenantId, $id);
 
         $session = $this->opnameService->getSessionDetail($tenantId, $id);
 
@@ -512,6 +1083,7 @@ class InventoryController
     public function updateStockCountItems(Request $request, int $id): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $this->authorizeStockCountSessionAccess($request, $tenantId, $id);
 
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
@@ -533,6 +1105,7 @@ class InventoryController
     {
         $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
+        $this->authorizeStockCountSessionAccess($request, $tenantId, $id);
 
         $result = $this->opnameService->reconcileAndAdjust($tenantId, $id, $user?->id);
 
@@ -563,37 +1136,12 @@ class InventoryController
     ): object {
         $user = $request->user();
 
-        if ($warehouseId !== null && $warehouseId > 0) {
-            $warehouse = DB::table('warehouses')
-                ->where('id', $warehouseId)
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->first();
-
-            if (!$warehouse) {
-                abort(403, 'Gudang tidak ditemukan atau bukan milik toko aktif.');
-            }
-
-            if ($warehouse->branch_id !== null) {
-                $branchValid = DB::table('branches')
-                    ->where('id', (int) $warehouse->branch_id)
-                    ->where('tenant_id', $tenantId)
-                    ->exists();
-
-                if (!$branchValid) {
-                    abort(403, 'Relasi cabang gudang tidak valid.');
-                }
-
-                if ($user instanceof User && !$user->canAccessBranch((int) $warehouse->branch_id, $tenantId)) {
-                    abort(403, 'Anda tidak memiliki hak akses pada cabang gudang ini.');
-                }
-            }
-
-            return $warehouse;
-        }
-
         $headerBranch = $request->header('X-Branch-ID');
         $branchId = $branchIdInput ?: (($headerBranch && ctype_digit((string) $headerBranch)) ? (int) $headerBranch : null);
+
+        if ($warehouseId !== null && $warehouseId > 0) {
+            return $this->resolveAccessibleWarehouse($request, $tenantId, $warehouseId, 'penyesuaian stok', true, $branchId);
+        }
 
         if ($branchId !== null && $branchId > 0) {
             $branchExists = DB::table('branches')
@@ -641,9 +1189,39 @@ class InventoryController
 
         $warehouse = null;
         if ($branchId) {
+            $baseQuery = DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', function ($join) {
+                    $join->on('w.id', '=', 'bw.warehouse_id')
+                        ->on('w.tenant_id', '=', 'bw.tenant_id');
+                })
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.branch_id', $branchId)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active');
+
+            if (!(clone $baseQuery)->exists()) {
+                abort(422, 'Gudang aktif belum tersedia untuk cabang ini.');
+            }
+
+            if ($user instanceof User) {
+                $allowedForBranch = $user->accessibleWarehouseIds($tenantId, $branchId);
+                if ($allowedForBranch !== null) {
+                    if (empty($allowedForBranch)) {
+                        abort(403, 'Anda tidak memiliki hak akses gudang pada cabang ini.');
+                    }
+                    $baseQuery->whereIn('w.id', $allowedForBranch);
+                }
+            }
+
+            $warehouse = (clone $baseQuery)
+                ->orderByDesc('bw.is_default')
+                ->orderBy('w.id')
+                ->select('w.*')
+                ->first();
+        } elseif (!$user instanceof User || $user->accessibleWarehouseIds($tenantId) === null) {
             $warehouse = DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
                 ->where('status', 'active')
                 ->orderByDesc('is_default')
                 ->orderBy('id')
@@ -651,26 +1229,173 @@ class InventoryController
         }
 
         if (!$warehouse) {
-            $candidates = DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->orderByDesc('is_default')
-                ->orderBy('id')
-                ->get();
-
-            foreach ($candidates as $cand) {
-                if (empty($cand->branch_id) || !$user instanceof User || $user->canAccessBranch((int) $cand->branch_id, $tenantId)) {
-                    $warehouse = $cand;
-                    break;
-                }
-            }
-        }
-
-        if (!$warehouse) {
             abort(422, 'Gudang aktif belum tersedia untuk cabang ini.');
         }
 
         return $warehouse;
+    }
+
+    /**
+     * Reset status is_default hanya pada cakupan cabang yang sama (atau gudang tanpa cabang).
+     */
+    private function resetDefaultWarehouseScope(int $tenantId, ?int $branchId, ?int $excludeId = null): void
+    {
+        $query = Warehouse::withoutGlobalScopes()->where('tenant_id', $tenantId);
+
+        if ($branchId !== null && $branchId > 0) {
+            $query->where('branch_id', $branchId);
+        } else {
+            $query->whereNull('branch_id');
+        }
+
+        if ($excludeId !== null) {
+            $query->where('id', '!=', $excludeId);
+        }
+
+        $query->update(['is_default' => false]);
+    }
+
+    /**
+     * Pastikan pengguna berhak mengelola gudang pada cabang tertentu (atau gudang lintas cabang bila branch_id null).
+     */
+    private function validateBranchAccessForWarehouseMutation(Request $request, int $tenantId, ?int $branchId): void
+    {
+        $user = $request->user();
+        if (!$user instanceof User) {
+            return;
+        }
+
+        if ($branchId !== null && $branchId > 0) {
+            if (!$user->canAccessBranch($branchId, $tenantId)) {
+                abort(403, 'Anda tidak memiliki hak akses untuk mengelola gudang pada cabang ini.');
+            }
+            return;
+        }
+
+        if ($user->accessibleBranchIds($tenantId) !== null) {
+            abort(403, 'Anda tidak memiliki hak akses untuk mengelola gudang lintas cabang.');
+        }
+    }
+
+    /**
+     * Validasi gudang aktif milik tenant dan hak akses cabang pengguna untuk operasi transfer/opname stok.
+     */
+    private function resolveAccessibleActiveWarehouse(Request $request, int $tenantId, int $warehouseId, string $label): object
+    {
+        return $this->resolveAccessibleWarehouse($request, $tenantId, $warehouseId, $label, true);
+    }
+
+    /**
+     * Validasi gudang milik tenant dan hak akses cabang pengguna.
+     */
+    private function resolveAccessibleWarehouse(
+        Request $request,
+        int $tenantId,
+        int $warehouseId,
+        string $label,
+        bool $requireActive = false,
+        ?int $branchId = null
+    ): object {
+        $query = DB::table('warehouses')
+            ->where('id', $warehouseId)
+            ->where('tenant_id', $tenantId);
+
+        if ($requireActive) {
+            $query->where('status', 'active');
+        }
+
+        $warehouse = $query->first();
+
+        if (!$warehouse) {
+            abort(422, "Gudang {$label} tidak ditemukan atau tidak aktif pada toko ini.");
+        }
+
+        $user = $request->user();
+        if ($user instanceof User && !$user->canAccessWarehouse($warehouseId, $branchId, $tenantId)) {
+            abort(403, "Anda tidak memiliki hak akses pada gudang {$label}.");
+        }
+
+        return $warehouse;
+    }
+
+    /**
+     * Daftar ID gudang yang boleh diakses user pada tenant aktif (null = unrestricted untuk owner/super_admin).
+     *
+     * @return array<int, int>|null
+     */
+    private function resolveAllowedWarehouseIds(Request $request, int $tenantId, ?int $branchId = null): ?array
+    {
+        $user = $request->user();
+        if (!$user instanceof User) {
+            return null;
+        }
+
+        return $user->accessibleWarehouseIds($tenantId, $branchId);
+    }
+
+    /**
+     * Validasi kepemilikan tenant dan hak akses cabang/gudang pada sesi stok opname.
+     */
+    private function authorizeStockCountSessionAccess(Request $request, int $tenantId, int $sessionId): StockCount
+    {
+        $session = StockCount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $sessionId)
+            ->firstOrFail();
+
+        $this->resolveAccessibleWarehouse($request, $tenantId, (int) $session->warehouse_id, 'opname', false);
+
+        return $session;
+    }
+
+    /**
+     * Terapkan pembatasan akses gudang & cabang (termasuk X-Branch-ID) untuk query baca saldo/mutasi stok.
+     */
+    private function applyWarehouseReadScope(
+        Request $request,
+        \Illuminate\Database\Eloquent\Builder $query,
+        int $tenantId,
+        mixed $rawWarehouseId
+    ): void {
+        $user = $request->user();
+        $headerBranchRaw = $request->header('X-Branch-ID');
+        $headerBranchId = ($headerBranchRaw !== null && ctype_digit((string) $headerBranchRaw)) ? (int) $headerBranchRaw : 0;
+
+        if ($headerBranchId > 0 && $user instanceof User && !$user->canAccessBranch($headerBranchId, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses pada cabang ini.');
+        }
+
+        $warehouseId = ($rawWarehouseId !== null && $rawWarehouseId !== '' && ctype_digit((string) $rawWarehouseId))
+            ? (int) $rawWarehouseId
+            : 0;
+
+        if ($warehouseId > 0) {
+            $warehouse = $this->resolveAccessibleWarehouse(
+                $request,
+                $tenantId,
+                $warehouseId,
+                'persediaan',
+                true,
+                $headerBranchId > 0 ? $headerBranchId : null
+            );
+
+            $query->where('warehouse_id', (int) $warehouse->id);
+            return;
+        }
+
+        $allowedWarehouseIds = $this->resolveAllowedWarehouseIds(
+            $request,
+            $tenantId,
+            $headerBranchId > 0 ? $headerBranchId : null
+        );
+
+        if ($allowedWarehouseIds !== null) {
+            if (empty($allowedWarehouseIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('warehouse_id', $allowedWarehouseIds);
+            }
+        }
     }
 
     private function assertTenantVariant(int $tenantId, int $variantId): object

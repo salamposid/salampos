@@ -76,9 +76,14 @@ export class SyncEngine {
 
       if (response.data && (response.data.status === 'success' || response.data.success)) {
         const syncedUuids: string[] = response.data?.data?.synced_uuids || uuids;
-        const failedItems: Array<{ offline_sale_uuid: string; message?: string }> =
+        const failedItems: Array<{ offline_sale_uuid: string; error_code?: string; message?: string }> =
           response.data?.data?.errors || [];
-        const failedMap = new Map(failedItems.map((f) => [f.offline_sale_uuid, f.message || 'Gagal sinkron']));
+        const failedMap = new Map(
+          failedItems.map((f) => [
+            f.offline_sale_uuid,
+            f.error_code ? `[${f.error_code}] ${f.message || 'Gagal sinkron'}` : f.message || 'Gagal sinkron',
+          ])
+        );
 
         if (syncedUuids.length > 0) {
           await localDb.offlineSales.where('offline_sale_uuid').anyOf(syncedUuids).modify({

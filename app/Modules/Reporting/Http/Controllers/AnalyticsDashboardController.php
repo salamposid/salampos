@@ -28,17 +28,22 @@ class AnalyticsDashboardController extends Controller
      */
     public function getDashboard(Request $request): JsonResponse
     {
+        $user = $request->user();
         $tenantId = $this->resolveTenantId($request);
         $date = $request->query('date');
         $period = (string) $request->query('period', 'today');
         $scope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
+        $allowedWarehouseIds = $user instanceof \App\Models\User
+            ? $user->accessibleWarehouseIds($tenantId, $scope['branch_id'])
+            : null;
 
         $dashboard = $this->analyticsService->getExecutiveDashboard(
             tenantId: $tenantId,
             branchId: $scope['branch_id'],
             targetDate: $date,
             period: $period,
-            allowedBranchIds: $scope['allowed_branch_ids']
+            allowedBranchIds: $scope['allowed_branch_ids'],
+            allowedWarehouseIds: $allowedWarehouseIds
         );
 
         return ApiResponse::success($dashboard, 'Data ringkasan eksekutif dashboard berhasil dimuat.');
@@ -112,13 +117,28 @@ class AnalyticsDashboardController extends Controller
     {
         $user = $request->user();
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveOptionalBranchId($request, $tenantId, $request->query('branch_id'));
-        $type = $request->query('type', 'sales');
+        $scope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
+        $type = (string) $request->query('type', 'sales');
+
+        $allowedWarehouseIds = $user instanceof \App\Models\User
+            ? $user->accessibleWarehouseIds($tenantId, $scope['branch_id'])
+            : null;
+
+        $rawWarehouse = $request->query('warehouse_id');
+        if ($rawWarehouse !== null && $rawWarehouse !== '' && $rawWarehouse !== 'all') {
+            $whId = (int) $rawWarehouse;
+            if ($whId <= 0 || ($user instanceof \App\Models\User && !$user->canAccessWarehouse($whId, $scope['branch_id'], $tenantId))) {
+                abort(403, 'Akun Anda tidak memiliki akses ke gudang yang diminta.');
+            }
+            $allowedWarehouseIds = [$whId];
+        }
 
         $filters = [
             'start_date' => $request->query('start_date'),
             'end_date' => $request->query('end_date'),
-            'branch_id' => $branchId,
+            'branch_id' => $scope['branch_id'],
+            'allowed_branch_ids' => $scope['allowed_branch_ids'],
+            'allowed_warehouse_ids' => $allowedWarehouseIds,
         ];
 
         return $this->exporterService->streamExport(

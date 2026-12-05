@@ -408,6 +408,7 @@ class PlatformConsoleController extends Controller
                 'price_yearly' => $priceYearly,
                 'is_active' => (bool) $plan->is_active,
                 'max_branches' => (int) ($entitlements['max_branches'] ?? 1),
+                'max_warehouses' => (int) ($entitlements['max_warehouses'] ?? max(1, (int) ($entitlements['max_branches'] ?? 1))),
                 'max_cashiers' => (int) ($entitlements['max_cashiers'] ?? 2),
                 'max_products' => (int) ($entitlements['max_products'] ?? 0),
                 'trial_days' => (int) ($entitlements['trial_days'] ?? 14),
@@ -526,6 +527,7 @@ class PlatformConsoleController extends Controller
             'price_monthly' => ['required', 'numeric', 'min:0'],
             'price_yearly' => ['nullable', 'numeric', 'min:0'],
             'max_branches' => ['required', 'integer', 'min:1'],
+            'max_warehouses' => ['nullable', 'integer', 'min:0'],
             'max_cashiers' => ['required', 'integer', 'min:1'],
             'max_products' => ['nullable', 'integer', 'min:0'],
             'trial_days' => ['nullable', 'integer', 'min:1', 'max:365'],
@@ -567,6 +569,11 @@ class PlatformConsoleController extends Controller
         ]);
 
         $this->upsertEntitlement($planId, 'max_branches', (string) $validated['max_branches']);
+        $this->upsertEntitlement(
+            $planId,
+            'max_warehouses',
+            (string) ($validated['max_warehouses'] ?? $validated['max_branches'])
+        );
         $this->upsertEntitlement($planId, 'max_cashiers', (string) $validated['max_cashiers']);
         $this->upsertEntitlement($planId, 'max_products', (string) ($validated['max_products'] ?? 0));
         $this->upsertEntitlement($planId, 'trial_days', (string) ($validated['trial_days'] ?? 14));
@@ -612,6 +619,7 @@ class PlatformConsoleController extends Controller
             'price_monthly' => ['required', 'numeric', 'min:0'],
             'price_yearly' => ['nullable', 'numeric', 'min:0'],
             'max_branches' => ['required', 'integer', 'min:1'],
+            'max_warehouses' => ['nullable', 'integer', 'min:0'],
             'max_cashiers' => ['required', 'integer', 'min:1'],
             'max_products' => ['nullable', 'integer', 'min:0'],
             'trial_days' => ['nullable', 'integer', 'min:1', 'max:365'],
@@ -643,6 +651,9 @@ class PlatformConsoleController extends Controller
         ]);
 
         $this->upsertEntitlement($id, 'max_branches', (string) $validated['max_branches']);
+        if (array_key_exists('max_warehouses', $validated)) {
+            $this->upsertEntitlement($id, 'max_warehouses', (string) ($validated['max_warehouses'] ?? $validated['max_branches']));
+        }
         $this->upsertEntitlement($id, 'max_cashiers', (string) $validated['max_cashiers']);
         if (array_key_exists('max_products', $validated)) {
             $this->upsertEntitlement($id, 'max_products', (string) ($validated['max_products'] ?? 0));

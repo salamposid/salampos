@@ -282,14 +282,19 @@ class ProductCatalogController
             ->filter(fn ($b) => !$user instanceof User || $user->canAccessBranch((int) $b->id, $tenantId))
             ->values();
 
-        $warehouses = DB::table('warehouses')
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'active')
-            ->orderByDesc('is_default')
-            ->orderBy('id')
-            ->get(['id', 'branch_id', 'warehouse_code', 'name', 'is_default'])
-            ->filter(fn ($w) => empty($w->branch_id) || !$user instanceof User || $user->canAccessBranch((int) $w->branch_id, $tenantId))
-            ->values();
+        $allowedWarehouseIds = $user instanceof User ? $user->accessibleWarehouseIds($tenantId) : null;
+        if ($allowedWarehouseIds !== null && empty($allowedWarehouseIds)) {
+            $warehouses = collect();
+        } else {
+            $warehouses = DB::table('warehouses')
+                ->where('tenant_id', $tenantId)
+                ->where('status', 'active')
+                ->when($allowedWarehouseIds !== null, fn ($q) => $q->whereIn('id', $allowedWarehouseIds))
+                ->orderByDesc('is_default')
+                ->orderBy('id')
+                ->get(['id', 'branch_id', 'warehouse_code', 'name', 'is_default'])
+                ->values();
+        }
 
         return ApiResponse::success([
             'categories' => $categories,
@@ -873,20 +878,17 @@ class ProductCatalogController
                 abort(403, 'Gudang tidak ditemukan atau bukan milik toko aktif.');
             }
 
-            if ($warehouse->branch_id !== null) {
+            if ($user instanceof User && !$user->canAccessWarehouse($warehouseIdInput, $branchIdInput, $tenantId)) {
+                abort(403, 'Anda tidak memiliki hak akses pada gudang ini.');
+            }
+
+            $resolvedBranchId = $branchIdInput ?: ($warehouse->branch_id ? (int) $warehouse->branch_id : null);
+            if ($resolvedBranchId) {
                 $branch = DB::table('branches')
-                    ->where('id', (int) $warehouse->branch_id)
+                    ->where('id', $resolvedBranchId)
                     ->where('tenant_id', $tenantId)
                     ->where('status', 'active')
                     ->first();
-
-                if (!$branch) {
-                    abort(403, 'Relasi cabang gudang tidak valid.');
-                }
-
-                if ($user instanceof User && !$user->canAccessBranch((int) $branch->id, $tenantId)) {
-                    abort(403, 'Anda tidak memiliki hak akses pada cabang gudang ini.');
-                }
             }
 
             return [$branch, $warehouse];
@@ -943,29 +945,40 @@ class ProductCatalogController
         }
 
         if ($branch) {
+            $whQuery = DB::table('branch_warehouse as bw')
+                ->join('warehouses as w', function ($join) {
+                    $join->on('w.id', '=', 'bw.warehouse_id')
+                        ->on('w.tenant_id', '=', 'bw.tenant_id');
+                })
+                ->where('bw.tenant_id', $tenantId)
+                ->where('bw.branch_id', (int) $branch->id)
+                ->where('bw.status', 'active')
+                ->where('w.tenant_id', $tenantId)
+                ->where('w.status', 'active');
+
+            if ($user instanceof User) {
+                $allowedWhIds = $user->accessibleWarehouseIds($tenantId, (int) $branch->id);
+                if ($allowedWhIds !== null) {
+                    if (empty($allowedWhIds)) {
+                        $whQuery->whereRaw('1 = 0');
+                    } else {
+                        $whQuery->whereIn('w.id', $allowedWhIds);
+                    }
+                }
+            }
+
+            $warehouse = $whQuery
+                ->orderByDesc('bw.is_default')
+                ->orderBy('w.id')
+                ->select('w.*')
+                ->first();
+        } elseif (!$user instanceof User || $user->accessibleWarehouseIds($tenantId) === null) {
             $warehouse = DB::table('warehouses')
                 ->where('tenant_id', $tenantId)
-                ->where('branch_id', (int) $branch->id)
                 ->where('status', 'active')
                 ->orderByDesc('is_default')
                 ->orderBy('id')
                 ->first();
-        }
-
-        if (!$warehouse) {
-            $candidates = DB::table('warehouses')
-                ->where('tenant_id', $tenantId)
-                ->where('status', 'active')
-                ->orderByDesc('is_default')
-                ->orderBy('id')
-                ->get();
-
-            foreach ($candidates as $cand) {
-                if (empty($cand->branch_id) || !$user instanceof User || $user->canAccessBranch((int) $cand->branch_id, $tenantId)) {
-                    $warehouse = $cand;
-                    break;
-                }
-            }
         }
 
         if ($requireWarehouse && !$warehouse) {
