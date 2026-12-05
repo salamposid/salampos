@@ -54,6 +54,7 @@ import { PlatformUsersScreen } from './features/platform/PlatformUsersScreen';
 import { PlatformBackupScreen } from './features/platform/PlatformBackupScreen';
 import { PlatformHealthScreen } from './features/platform/PlatformHealthScreen';
 import { PlatformNotesScreen } from './features/platform/PlatformNotesScreen';
+import { PlatformDemoEnvironmentScreen } from './features/platform/PlatformDemoEnvironmentScreen';
 
 import { usePosStore } from './stores/usePosStore';
 import { usePlatformStore, type PlatformTabType } from './stores/usePlatformStore';
@@ -97,7 +98,7 @@ export type BusinessTab =
   | 'preferences';
 
 export const App: React.FC = () => {
-  const { appContext, activePlatformTab, impersonatedTenant, setAppContext, setActivePlatformTab } =
+  const { appContext, activePlatformTab, impersonatedTenant, demoSession, setAppContext, setActivePlatformTab } =
     usePlatformStore();
   const [activeTab, setActiveTabState] = useState<BusinessTab>('pos');
 
@@ -346,7 +347,7 @@ export const App: React.FC = () => {
       .catch(() => {
         // Fallback menggunakan cache lokal bila offline
       });
-  }, [isAuthChecked, currentUser, appContext, impersonatedTenant?.id, fetchExperienceConfig]);
+  }, [isAuthChecked, currentUser, appContext, impersonatedTenant?.id, demoSession?.tenant?.id, fetchExperienceConfig]);
 
   // Jika mode pengalaman berubah dan tab aktif saat ini disembunyikan, alihkan ke tab valid
   useEffect(() => {
@@ -407,6 +408,7 @@ export const App: React.FC = () => {
     usePosStore.getState().setCachedCustomers([]);
     usePosStore.getState().setActiveBranch(0, 'Cabang Utama');
     useExperienceStore.getState().reset();
+    usePlatformStore.getState().exitDemoMode();
     hasAppliedDefaultTabRef.current = false;
     setCurrentUser(null);
     setActiveShift(null);
@@ -499,6 +501,7 @@ export const App: React.FC = () => {
           {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
           {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
           {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
+          {activePlatformTab === 'demo_env' && <PlatformDemoEnvironmentScreen />}
           {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
           {activePlatformTab === 'plans' && <SubscriptionPlansScreen />}
           {activePlatformTab === 'billing' && <PlatformBillingScreen />}
@@ -552,7 +555,7 @@ export const App: React.FC = () => {
         <BusinessHeader
           activeTab={activeTab}
           activeTabTitle={activeTabTitle}
-          tenantName={impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
+          tenantName={demoSession ? demoSession.tenant.name : impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onOpenLoginModal={() => setIsLoginModalOpen(true)}
           currentUser={currentUser}
@@ -567,7 +570,7 @@ export const App: React.FC = () => {
             <BusinessSidebar
               activeTab={activeTab}
               setActiveTab={navigateToBusinessTab}
-              tenantName={impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
+              tenantName={demoSession ? demoSession.tenant.name : impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
               currentUser={currentUser}
             />
           )}

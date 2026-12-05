@@ -16,6 +16,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/warehouses', [InventoryController::class, 'warehouses']);
     Route::post('/warehouses', [InventoryController::class, 'createWarehouse']);
     Route::put('/warehouses/{id}', [InventoryController::class, 'updateWarehouse']);
+    Route::delete('/warehouses/{id}', [InventoryController::class, 'deleteWarehouse'])->whereNumber('id');
     Route::get('/branch-warehouses', [InventoryController::class, 'branchWarehouses']);
     Route::post('/branch-warehouses', [InventoryController::class, 'attachBranchWarehouse']);
     Route::put('/branch-warehouses/{id}', [InventoryController::class, 'updateBranchWarehouse']);

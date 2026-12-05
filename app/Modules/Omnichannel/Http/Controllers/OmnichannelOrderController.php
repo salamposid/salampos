@@ -864,7 +864,11 @@ class OmnichannelOrderController extends Controller
         $targetBranchId = (int) $settings['default_branch_id'];
 
         $role = strtolower((string) ($user?->role ?? 'cashier'));
-        $isManager = in_array($role, ['owner', 'admin', 'super_admin', 'supervisor'], true);
+        $demoLevel = ($user instanceof \App\Models\User)
+            ? app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)->resolveDemoAccessLevel($user, $tenantId)
+            : null;
+        $isManager = in_array($role, ['owner', 'admin', 'super_admin', 'supervisor'], true)
+            || in_array($demoLevel, ['operational', 'full'], true);
         $designatedIds = array_map('intval', $settings['designated_user_ids'] ?? []);
         $branchAllowed = $isManager || $requestedBranchId === 0 || $requestedBranchId === $targetBranchId;
         $isHandler =

@@ -20,6 +20,8 @@ class PlatformServiceProvider extends ServiceProvider
             $this->commands([
                 \App\Core\Outbox\Console\DispatchOutboxEventsCommand::class,
                 \App\Modules\Platform\Application\Console\RunPlatformBackupCommand::class,
+                \App\Modules\Platform\Application\Console\ProvisionDemoTenantsCommand::class,
+                \App\Modules\Platform\Application\Console\SeedDemoDatasetsCommand::class,
             ]);
         }
 

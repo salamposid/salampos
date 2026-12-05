@@ -23,14 +23,26 @@ export const apiClient = axios.create({
   timeout: 10000,
 });
 
-// Request Interceptor: Pasang Bearer Token & X-Tenant-ID (saat Mode Bantuan / Impersonation)
+// Request Interceptor: Pasang Bearer Token & X-Tenant-ID (saat Mode Demo atau Mode Bantuan)
 apiClient.interceptors.request.use(
   (config) => {
+    const state = usePlatformStore.getState();
+    const demoSession = state.demoSession;
+    const url = String(config.url || '');
+    const isPlatformManagementCall =
+      url.startsWith('/platform/') && !url.startsWith('/platform/demo-tenants/exit');
+
+    if (demoSession?.token && !isPlatformManagementCall) {
+      config.headers.Authorization = `Bearer ${demoSession.token}`;
+      config.headers['X-Tenant-ID'] = String(demoSession.tenant.id);
+      return config;
+    }
+
     const token = localStorage.getItem(getTokenStorageKey());
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-    const impersonated = usePlatformStore.getState().impersonatedTenant;
+    const impersonated = state.impersonatedTenant;
     if (impersonated?.id && !config.headers['X-Tenant-ID']) {
       config.headers['X-Tenant-ID'] = String(impersonated.id);
     }
@@ -92,8 +104,20 @@ apiClient.interceptors.response.use(
     const response = error?.response;
     const status: number | undefined = response?.status;
     const rfcError = response?.data;
+    const errorCode: string | undefined = rfcError?.error_code || rfcError?.code;
     const message = rfcError?.message || rfcError?.title || error?.message || 'Terjadi kesalahan sistem.';
     const isNetworkError = !response;
+
+    // Jika sesi demo aktif tetapi izin dicabut/kedaluwarsa di backend, keluar dari sesi demo secara aman
+    const currentDemo = usePlatformStore.getState().demoSession;
+    if (
+      currentDemo &&
+      (status === 401 ||
+        errorCode === 'ERR_DEMO_ACCESS_EXPIRED_OR_REVOKED' ||
+        errorCode === 'ERR_DEMO_ACCESS_DENIED')
+    ) {
+      usePlatformStore.getState().exitDemoMode();
+    }
 
     return Promise.reject(
       new ApiError(message, {

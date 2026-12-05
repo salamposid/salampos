@@ -169,7 +169,7 @@ class InventoryController
         $warehouseId = $request->query('warehouse_id');
 
         $query = InventoryTransaction::withoutGlobalScopes()
-            ->with(['items.variant'])
+            ->with(['items.variant.product'])
             ->where('tenant_id', $tenantId)
             ->orderByDesc('id');
 
@@ -226,7 +226,149 @@ class InventoryController
             'b.name as branch_name',
         ])->values();
 
+        $totalWarehouses = Warehouse::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->count();
+
+        $warehouses = $warehouses->map(function ($wh) use ($tenantId, $totalWarehouses) {
+            $relations = $this->findWarehouseRelations($tenantId, (int) $wh->id);
+            $wh->relations = $relations;
+            $wh->has_relations = !empty($relations);
+            $wh->can_delete = !(bool) $wh->is_default && empty($relations) && $totalWarehouses > 1;
+            return $wh;
+        });
+
         return ApiResponse::success($warehouses, 'Daftar gudang persediaan berhasil diambil.');
+    }
+
+    /**
+     * Hapus Gudang (hanya jika tidak berstatus default dan tidak memiliki relasi dengan tabel mana pun)
+     * DELETE /api/v2/inventory/warehouses/{id}
+     */
+    public function deleteWarehouse(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $warehouse = Warehouse::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$warehouse) {
+            return ApiResponse::error(
+                title: 'Gudang Tidak Ditemukan',
+                message: 'Gudang tidak ditemukan pada toko Anda.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_WAREHOUSE_NOT_FOUND'
+            );
+        }
+
+        $this->validateBranchAccessForWarehouseMutation(
+            $request,
+            $tenantId,
+            $warehouse->branch_id !== null ? (int) $warehouse->branch_id : null
+        );
+
+        if ((bool) $warehouse->is_default) {
+            return ApiResponse::error(
+                title: 'Gudang Default Tidak Dapat Dihapus',
+                message: 'Gudang default toko tidak dapat dihapus. Pindahkan status default ke gudang lain terlebih dahulu.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_DEFAULT_WAREHOUSE_PROTECTED'
+            );
+        }
+
+        $otherWarehouses = Warehouse::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', '!=', $id)
+            ->exists();
+        if (!$otherWarehouses) {
+            return ApiResponse::error(
+                title: 'Tidak Dapat Menghapus Gudang Terakhir',
+                message: 'Toko harus memiliki minimal satu gudang.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_LAST_WAREHOUSE'
+            );
+        }
+
+        $relations = $this->findWarehouseRelations($tenantId, $id);
+        if (!empty($relations)) {
+            return ApiResponse::error(
+                title: 'Gudang Masih Memiliki Relasi',
+                message: 'Gudang ini tidak dapat dihapus karena masih terhubung dengan: ' . implode(', ', $relations) . '. Nonaktifkan status gudang melalui Edit jika tidak digunakan lagi.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_WAREHOUSE_HAS_RELATIONS'
+            );
+        }
+
+        DB::transaction(function () use ($warehouse, $tenantId) {
+            $locked = Warehouse::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $warehouse->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($locked) {
+                $locked->delete();
+            }
+        });
+
+        \App\Modules\SaaS\Application\Services\TenantAuditLogger::logInternal(
+            $request,
+            $tenantId,
+            'inventory',
+            'WAREHOUSE_DELETED',
+            "Gudang \"{$warehouse->name}\" ({$warehouse->warehouse_code}) dihapus karena tidak memiliki relasi.",
+            'important',
+            'Warehouse',
+            $id
+        );
+
+        return ApiResponse::success(['deleted' => true, 'id' => $id], 'Gudang berhasil dihapus.');
+    }
+
+    /**
+     * Periksa seluruh tabel yang memiliki relasi ke gudang tertentu.
+     *
+     * @return array<int, string>
+     */
+    private function findWarehouseRelations(int $tenantId, int $warehouseId): array
+    {
+        $checks = [
+            ['table' => 'branch_warehouse', 'col' => 'warehouse_id', 'label' => 'Pemetaan Cabang'],
+            ['table' => 'user_warehouse_access', 'col' => 'warehouse_id', 'label' => 'Hak Akses Pengguna'],
+            ['table' => 'inventory_balances', 'col' => 'warehouse_id', 'label' => 'Saldo Stok'],
+            ['table' => 'inventory_cost_balances', 'col' => 'warehouse_id', 'label' => 'Saldo Nilai/MAC'],
+            ['table' => 'inventory_transactions', 'col' => 'warehouse_id', 'label' => 'Mutasi Stok'],
+            ['table' => 'goods_receipts', 'col' => 'warehouse_id', 'label' => 'Penerimaan Barang / Pembelian'],
+            ['table' => 'purchase_returns', 'col' => 'warehouse_id', 'label' => 'Retur Pembelian'],
+            ['table' => 'stock_transfers', 'col' => 'source_warehouse_id', 'label' => 'Transfer Stok (Asal)'],
+            ['table' => 'stock_transfers', 'col' => 'destination_warehouse_id', 'label' => 'Transfer Stok (Tujuan)'],
+            ['table' => 'stock_counts', 'col' => 'warehouse_id', 'label' => 'Stock Opname'],
+            ['table' => 'sales', 'col' => 'warehouse_id', 'label' => 'Transaksi Penjualan'],
+            ['table' => 'order_fulfillments', 'col' => 'warehouse_id', 'label' => 'Fulfillment Order'],
+            ['table' => 'inventory_reservations', 'col' => 'warehouse_id', 'label' => 'Reservasi Stok'],
+            ['table' => 'inventory_lot_balances', 'col' => 'warehouse_id', 'label' => 'Stok Batch/Lot'],
+            ['table' => 'inventory_serials', 'col' => 'warehouse_id', 'label' => 'Nomor Seri'],
+            ['table' => 'warehouse_locations', 'col' => 'warehouse_id', 'label' => 'Lokasi Rak Gudang'],
+            ['table' => 'inventory_warehouse_settings', 'col' => 'warehouse_id', 'label' => 'Pengaturan Gudang'],
+            ['table' => 'analytics_inventory_snapshots', 'col' => 'warehouse_id', 'label' => 'Snapshot Analitik'],
+        ];
+
+        $found = [];
+        foreach ($checks as $check) {
+            if (!\Illuminate\Support\Facades\Schema::hasTable($check['table'])) {
+                continue;
+            }
+            $exists = DB::table($check['table'])
+                ->where('tenant_id', $tenantId)
+                ->where($check['col'], $warehouseId)
+                ->exists();
+            if ($exists && !in_array($check['label'], $found, true)) {
+                $found[] = $check['label'];
+            }
+        }
+
+        return $found;
     }
 
     /**
@@ -826,7 +968,15 @@ class InventoryController
         $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
-        if ($user instanceof User && !in_array(strtolower((string) $user->role), ['owner', 'super_admin', 'admin', 'supervisor'], true)) {
+        $hasOperationalRole = $user instanceof User && (
+            in_array(strtolower((string) $user->role), ['owner', 'super_admin', 'admin', 'supervisor'], true)
+            || in_array(
+                app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)->resolveDemoAccessLevel($user, $tenantId),
+                ['operational', 'full'],
+                true
+            )
+        );
+        if ($user instanceof User && !$hasOperationalRole) {
             abort(403, 'Hanya Admin, Supervisor, atau Pemilik yang berwenang menyetujui transfer stok.');
         }
 

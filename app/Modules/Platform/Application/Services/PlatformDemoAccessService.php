@@ -111,27 +111,32 @@ class PlatformDemoAccessService
             return [];
         }
 
+        $expService = app(\App\Modules\SaaS\Application\Services\ExperienceConfigurationService::class);
+
         if ($this->isSuperAdmin($user)) {
-            return DB::table('tenants')
+            $tenants = DB::table('tenants')
                 ->where('is_platform_demo', true)
                 ->where('status', 'active')
                 ->orderBy('id')
-                ->get(['id', 'name', 'slug', 'business_code', 'status', 'is_platform_demo'])
-                ->map(fn ($t) => [
-                    'id' => (int) $t->id,
-                    'name' => $t->name,
-                    'slug' => $t->slug,
-                    'business_code' => $t->business_code,
-                    'status' => $t->status,
-                    'is_platform_demo' => (bool) $t->is_platform_demo,
-                    'access_level' => PlatformDemoAccess::LEVEL_FULL,
-                    'expires_at' => null,
-                ])
-                ->values()
-                ->all();
+                ->get(['id', 'name', 'slug', 'business_code', 'status', 'is_platform_demo']);
+
+            $plansByTenant = $this->resolveTenantPlanNames($tenants->pluck('id')->all());
+
+            return $tenants->map(fn ($t) => [
+                'id' => (int) $t->id,
+                'name' => $t->name,
+                'slug' => $t->slug,
+                'business_code' => $t->business_code,
+                'status' => $t->status,
+                'is_platform_demo' => (bool) $t->is_platform_demo,
+                'experience_mode' => $expService->getTenantMode((int) $t->id),
+                'subscription_plan' => $plansByTenant[(int) $t->id] ?? null,
+                'access_level' => PlatformDemoAccess::LEVEL_FULL,
+                'expires_at' => null,
+            ])->values()->all();
         }
 
-        return DB::table('platform_demo_access as pda')
+        $tenants = DB::table('platform_demo_access as pda')
             ->join('tenants as t', 't.id', '=', 'pda.tenant_id')
             ->where('pda.user_id', $user->id)
             ->where('t.is_platform_demo', true)
@@ -150,18 +155,38 @@ class PlatformDemoAccessService
                 't.is_platform_demo',
                 'pda.access_level',
                 'pda.expires_at',
-            ])
-            ->map(fn ($t) => [
-                'id' => (int) $t->id,
-                'name' => $t->name,
-                'slug' => $t->slug,
-                'business_code' => $t->business_code,
-                'status' => $t->status,
-                'is_platform_demo' => (bool) $t->is_platform_demo,
-                'access_level' => $t->access_level,
-                'expires_at' => $t->expires_at,
-            ])
-            ->values()
+            ]);
+
+        $plansByTenant = $this->resolveTenantPlanNames($tenants->pluck('id')->all());
+
+        return $tenants->map(fn ($t) => [
+            'id' => (int) $t->id,
+            'name' => $t->name,
+            'slug' => $t->slug,
+            'business_code' => $t->business_code,
+            'status' => $t->status,
+            'is_platform_demo' => (bool) $t->is_platform_demo,
+            'experience_mode' => $expService->getTenantMode((int) $t->id),
+            'subscription_plan' => $plansByTenant[(int) $t->id] ?? null,
+            'access_level' => $t->access_level,
+            'expires_at' => $t->expires_at,
+        ])->values()->all();
+    }
+
+    private function resolveTenantPlanNames(array $tenantIds): array
+    {
+        if (empty($tenantIds)) {
+            return [];
+        }
+
+        return DB::table('tenant_subscriptions as ts')
+            ->join('subscription_plans as sp', 'sp.id', '=', 'ts.subscription_plan_id')
+            ->whereIn('ts.tenant_id', $tenantIds)
+            ->whereIn('ts.status', ['active', 'trial'])
+            ->orderByDesc('ts.id')
+            ->get(['ts.tenant_id', 'sp.name'])
+            ->unique('tenant_id')
+            ->pluck('name', 'tenant_id')
             ->all();
     }
 
@@ -420,7 +445,27 @@ class PlatformDemoAccessService
     public function exitDemoTenant(User $user, ?int $explicitTenantId = null, ?Request $request = null): array
     {
         $tokenTenantId = $this->extractTokenDemoTenantId($user);
-        $tenantId = $explicitTenantId ?: $tokenTenantId;
+
+        if ($tokenTenantId !== null && $explicitTenantId !== null && $explicitTenantId !== $tokenTenantId) {
+            TenantAuditLogger::logPlatform(
+                $request,
+                $tokenTenantId,
+                'DEMO_ACCESS_DENIED',
+                "Permintaan keluar demo oleh {$user->name} ditolak karena tenant_id ({$explicitTenantId}) tidak cocok dengan sesi demo aktif (#{$tokenTenantId}).",
+                'important',
+                'Tenant',
+                $tokenTenantId,
+                [
+                    'user_id' => $user->id,
+                    'active_demo_tenant_id' => $tokenTenantId,
+                    'requested_tenant_id' => $explicitTenantId,
+                ]
+            );
+
+            throw new AccessDeniedHttpException('Parameter tenant_id tidak cocok dengan konteks tenant demo yang sedang aktif.');
+        }
+
+        $tenantId = $tokenTenantId ?? $explicitTenantId;
 
         if ($tenantId) {
             $accessLevel = $this->resolveDemoAccessLevel($user, $tenantId);

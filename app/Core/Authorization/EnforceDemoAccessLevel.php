@@ -140,12 +140,16 @@ class EnforceDemoAccessLevel
             );
         }
 
-        if ($demoLevel === PlatformDemoAccess::LEVEL_VIEW && !$request->isMethodSafe()) {
+        $hasSideEffectOnGet = $request->isMethod('GET') && (
+            $request->is('api/*/reporting/export/stream')
+        );
+
+        if ($demoLevel === PlatformDemoAccess::LEVEL_VIEW && (!$request->isMethodSafe() || $hasSideEffectOnGet)) {
             TenantAuditLogger::logPlatform(
                 $request,
                 $resolvedTenantId,
                 'DEMO_WRITE_DENIED',
-                "Operasi tulis ({$request->method()} {$request->path()}) oleh {$user->name} ditolak karena level akses adalah view.",
+                "Operasi tulis/efek samping ({$request->method()} {$request->path()}) oleh {$user->name} ditolak karena level akses adalah view.",
                 'normal',
                 'Tenant',
                 $resolvedTenantId,
@@ -162,9 +166,28 @@ class EnforceDemoAccessLevel
 
         if ($demoLevel === PlatformDemoAccess::LEVEL_OPERATIONAL && !$request->isMethodSafe()) {
             $isRestrictedConfigEndpoint =
-                $request->is('api/*/saas/store-settings/employees*')
+                // Pengaturan toko, cabang, karyawan, shift, POS, pajak, metode pembayaran, experience, langganan
+                $request->is('api/*/saas/store-settings*')
                 || $request->is('api/*/saas/experience/settings*')
                 || $request->is('api/*/saas/subscription-requests*')
+                || $request->is('api/*/saas/invoices*')
+                // Pengaturan gudang & pemetaan keamanan cabang-gudang
+                || $request->is('api/*/inventory/warehouses*')
+                || $request->is('api/*/inventory/branch-warehouses*')
+                // Pengaturan CRM & persetujuan administratif reseller/merge
+                || $request->is('api/*/crm/settings*')
+                || $request->is('api/*/crm/customers/*/approve-reseller')
+                || $request->is('api/*/crm/customers/*/reject-reseller')
+                || $request->is('api/*/crm/customers/merge')
+                // Setup COA standar
+                || $request->is('api/*/finance/coa/setup-standard')
+                // Konfigurasi integrasi eksternal Omnichannel
+                || $request->is('api/*/omnichannel/channels*')
+                || $request->is('api/*/omnichannel/accounts*')
+                || $request->is('api/*/omnichannel/store*')
+                || $request->is('api/*/omnichannel/webstore-catalog*')
+                || $request->is('api/*/omnichannel/settings*')
+                // Manajemen akses platform
                 || $request->is('api/*/platform/demo-access*');
 
             if ($isRestrictedConfigEndpoint) {
@@ -172,7 +195,7 @@ class EnforceDemoAccessLevel
                     $request,
                     $resolvedTenantId,
                     'DEMO_ACCESS_DENIED',
-                    "Operasi konfigurasi keamanan/akses ({$request->method()} {$request->path()}) oleh {$user->name} ditolak pada level operational.",
+                    "Operasi administratif/konfigurasi ({$request->method()} {$request->path()}) oleh {$user->name} ditolak pada level operational.",
                     'important',
                     'Tenant',
                     $resolvedTenantId,
@@ -181,7 +204,7 @@ class EnforceDemoAccessLevel
 
                 return ApiResponse::error(
                     title: 'Akses Dibatasi',
-                    message: 'Tingkat akses operational tidak diizinkan mengelola konfigurasi keamanan atau akses platform.',
+                    message: 'Tingkat akses operational tidak diizinkan mengubah konfigurasi tenant, pembayaran, pajak, keamanan, atau akses platform.',
                     statusCode: Response::HTTP_FORBIDDEN,
                     errorCode: 'ERR_DEMO_OPERATIONAL_RESTRICTED'
                 );

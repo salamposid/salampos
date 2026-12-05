@@ -30,6 +30,7 @@ import {
   Check,
   ChevronRight,
   ShoppingBag,
+  Trash2,
   ChevronUp,
   ChevronDown,
   ClipboardList,
@@ -98,6 +99,8 @@ export const InventoryScreen: React.FC = () => {
   const [whIsDefault, setWhIsDefault] = useState(false);
   const [whStatus, setWhStatus] = useState<'active' | 'inactive'>('active');
   const [whSubmitting, setWhSubmitting] = useState(false);
+  const [deletingWarehouseTarget, setDeletingWarehouseTarget] = useState<any | null>(null);
+  const [whDeleting, setWhDeleting] = useState(false);
   const [isSubmittingCount, setIsSubmittingCount] = useState(false);
 
   // Form Stock Count Baru
@@ -611,6 +614,23 @@ export const InventoryScreen: React.FC = () => {
     }
   };
 
+  const handleConfirmDeleteWarehouse = async () => {
+    if (!deletingWarehouseTarget) return;
+    setWhDeleting(true);
+    try {
+      await inventoryService.deleteWarehouse(deletingWarehouseTarget.id);
+      setNotification(`Gudang ${deletingWarehouseTarget.name} berhasil dihapus.`);
+      setDeletingWarehouseTarget(null);
+      setIsWarehouseModalOpen(false);
+      await loadData();
+      setTimeout(() => setNotification(null), 4000);
+    } catch (err: any) {
+      alert(err?.response?.data?.message || err.message || 'Gagal menghapus gudang.');
+    } finally {
+      setWhDeleting(false);
+    }
+  };
+
   const filteredBalances = balances.filter((b) => {
     const q = search.toLowerCase();
     const name = (b.product_name || '').toLowerCase();
@@ -651,10 +671,16 @@ export const InventoryScreen: React.FC = () => {
     const whMatches = selectedWarehouseId === 'all' || !m.warehouse_id || Number(m.warehouse_id) === selectedWarehouseId;
     if (!whMatches) return false;
     if (!q) return true;
+    const itemMatches = Array.isArray(m.items) && m.items.some((it: any) => {
+      const pName = (it?.variant?.product?.product_name || it?.variant?.product?.name || '').toLowerCase();
+      const sku = (it?.variant?.sku || '').toLowerCase();
+      return pName.includes(q) || sku.includes(q);
+    });
     return (
       (m.transaction_number || '').toLowerCase().includes(q) ||
       (m.notes || '').toLowerCase().includes(q) ||
-      (m.reference_type || '').toLowerCase().includes(q)
+      (m.reference_type || '').toLowerCase().includes(q) ||
+      itemMatches
     );
   });
 
@@ -1444,6 +1470,7 @@ export const InventoryScreen: React.FC = () => {
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
                     <th className="py-3.5 px-4">Nomor Transaksi</th>
+                    <th className="py-3.5 px-4">Barang / SKU</th>
                     <th className="py-3.5 px-4">Jenis Pergerakan</th>
                     <th className="py-3.5 px-4 text-right">Kuantitas</th>
                     <th className="py-3.5 px-4">Tipe Referensi</th>
@@ -1453,40 +1480,90 @@ export const InventoryScreen: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {filteredMutations.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-10 text-center text-slate-400">
+                      <td colSpan={6} className="py-10 text-center text-slate-400">
                         Belum ada riwayat mutasi stok pada filter gudang/pencarian ini.
                       </td>
                     </tr>
                   ) : (
-                    filteredMutations.map((m, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
-                        {m.transaction_number || `TX-${m.id}`}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] uppercase font-black ${
-                            m.movement_type === 'out' || m.transaction_type === 'sale' || m.transaction_type === 'transfer_out'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                          }`}
-                        >
-                          {m.movement_type === 'out' || m.transaction_type === 'sale' || m.transaction_type === 'transfer_out'
-                            ? 'Keluar (-)'
-                            : 'Masuk (+)'}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-4 text-right font-black text-slate-900 tabular-nums">
-                        {Number(m.quantity || (m.items && m.items[0]?.quantity) || 0).toLocaleString('id-ID')}
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-700 font-medium">
-                        {m.notes || m.reference_type || m.transaction_type}
-                      </td>
-                      <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
-                        {m.created_at ? new Date(m.created_at).toLocaleString('id-ID') : '-'}
-                      </td>
-                    </tr>
-                  ))
+                    filteredMutations.map((m, idx) => {
+                      const txItems = Array.isArray(m.items) ? m.items : [];
+                      const firstItem = txItems[0];
+                      const firstProductName =
+                        firstItem?.variant?.product?.product_name ||
+                        firstItem?.variant?.product?.name ||
+                        (firstItem?.product_variant_id ? `Varian #${firstItem.product_variant_id}` : '-');
+                      const firstVariantName = firstItem?.variant?.variant_name;
+                      const firstSku = firstItem?.variant?.sku || '';
+                      const extraCount = Math.max(0, txItems.length - 1);
+                      const itemsTooltip = txItems
+                        .map((it: any) => {
+                          const pName =
+                            it?.variant?.product?.product_name ||
+                            it?.variant?.product?.name ||
+                            `Varian #${it?.product_variant_id}`;
+                          const sku = it?.variant?.sku ? ` (${it.variant.sku})` : '';
+                          return `${pName}${sku}: ${Number(it?.quantity || 0).toLocaleString('id-ID')}`;
+                        })
+                        .join('\n');
+                      const totalQty =
+                        m.quantity !== undefined && m.quantity !== null
+                          ? Number(m.quantity)
+                          : txItems.reduce((sum: number, it: any) => sum + Number(it?.quantity || 0), 0);
+                      const isOutbound =
+                        m.movement_type === 'out' ||
+                        m.transaction_type === 'sale' ||
+                        String(m.transaction_type || '').endsWith('_out');
+                      const whName = warehouses.find((w) => w.id === Number(m.warehouse_id))?.name;
+
+                      return (
+                      <tr key={m.id ?? idx} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3.5 px-4">
+                          <div className="font-mono font-bold text-slate-900">
+                            {m.transaction_number || `TX-${m.id}`}
+                          </div>
+                          {whName && (
+                            <div className="text-[11px] text-slate-400 font-medium mt-0.5">{whName}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4" title={itemsTooltip || undefined}>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">
+                              {firstProductName}
+                              {firstVariantName && firstVariantName !== 'Default' ? ` (${firstVariantName})` : ''}
+                            </span>
+                            {extraCount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-bold tabular-nums">
+                                +{extraCount.toLocaleString('id-ID')} item lainnya
+                              </span>
+                            )}
+                          </div>
+                          {firstSku && (
+                            <div className="text-[11px] text-slate-400 font-mono mt-0.5">{firstSku}</div>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] uppercase font-black ${
+                              isOutbound
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                            }`}
+                          >
+                            {isOutbound ? 'Keluar (-)' : 'Masuk (+)'}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-right font-black text-slate-900 tabular-nums">
+                          {totalQty.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-700 font-medium">
+                          {m.notes || m.reference_type || m.transaction_type}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px] whitespace-nowrap">
+                          {m.created_at ? new Date(m.created_at).toLocaleString('id-ID') : '-'}
+                        </td>
+                      </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1737,6 +1814,17 @@ export const InventoryScreen: React.FC = () => {
                               <Pencil className="w-3.5 h-3.5" />
                               <span>Edit</span>
                             </button>
+                            {wh.can_delete && (
+                              <button
+                                type="button"
+                                onClick={() => setDeletingWarehouseTarget(wh)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold transition-colors"
+                                title="Hapus gudang yang tidak memiliki relasi"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Hapus</span>
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2152,23 +2240,87 @@ export const InventoryScreen: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsWarehouseModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={whSubmitting}
-                  className="px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold"
-                >
-                  {whSubmitting ? 'Menyimpan...' : 'Simpan Gudang'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                <div>
+                  {editingWarehouseId && (() => {
+                    const editingWh = warehouses.find((w) => w.id === editingWarehouseId);
+                    if (editingWh?.can_delete) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setDeletingWarehouseTarget(editingWh)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus Gudang</span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <span className="text-[11px] text-slate-400">
+                        {editingWh?.is_default
+                          ? 'Gudang default tidak dapat dihapus.'
+                          : 'Gudang memiliki relasi; gunakan Nonaktif jika tidak dipakai.'}
+                      </span>
+                    );
+                  })()}
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsWarehouseModalOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-bold"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={whSubmitting}
+                    className="px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold"
+                  >
+                    {whSubmitting ? 'Menyimpan...' : 'Simpan Gudang'}
+                  </button>
+                </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Konfirmasi Hapus Gudang */}
+      {deletingWarehouseTarget && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5 text-rose-600" />
+              </div>
+              <div>
+                <h4 className="text-sm font-extrabold text-slate-900">Hapus Gudang?</h4>
+                <p className="text-xs text-slate-600 mt-1">
+                  Anda yakin ingin menghapus gudang <strong>{deletingWarehouseTarget.name}</strong> ({deletingWarehouseTarget.warehouse_code})? Tindakan ini tidak dapat dibatalkan.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={whDeleting}
+                onClick={() => setDeletingWarehouseTarget(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 text-xs font-bold"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={whDeleting}
+                onClick={handleConfirmDeleteWarehouse}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {whDeleting ? 'Menghapus...' : 'Ya, Hapus Gudang'}
+              </button>
+            </div>
           </div>
         </div>
       )}

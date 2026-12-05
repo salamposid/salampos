@@ -89,10 +89,11 @@ class EnsureTenantRole
                 if ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_FULL) {
                     $effectiveRoles = array_merge($effectiveRoles, ['owner', 'admin', 'supervisor', 'cashier']);
                 } elseif ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_OPERATIONAL) {
-                    $effectiveRoles = array_merge($effectiveRoles, ['admin', 'supervisor', 'cashier']);
+                    // Operational hanya mendapat peran operasional (bukan owner/admin)
+                    $effectiveRoles = array_merge($effectiveRoles, ['supervisor', 'cashier']);
                 } elseif ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_VIEW) {
-                    // Level view diizinkan membaca (GET/HEAD); operasi tulis diblokir oleh EnforceDemoAccessLevel
-                    $effectiveRoles = array_merge($effectiveRoles, ['admin', 'supervisor', 'cashier']);
+                    // Level view hanya untuk membaca (GET/HEAD); operasi tulis & GET berefek samping diblokir EnforceDemoAccessLevel
+                    $effectiveRoles = array_merge($effectiveRoles, ['supervisor', 'cashier']);
                 }
             }
         } else {

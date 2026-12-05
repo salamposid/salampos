@@ -515,8 +515,22 @@ class CustomerController
 
     protected function isAdminRole(Request $request): bool
     {
-        $role = strtolower((string) ($request->user()?->role ?? 'cashier'));
-        return in_array($role, ['owner', 'admin', 'super_admin', 'manager', 'supervisor'], true);
+        $user = $request->user();
+        $role = strtolower((string) ($user?->role ?? 'cashier'));
+        if (in_array($role, ['owner', 'admin', 'super_admin', 'manager', 'supervisor'], true)) {
+            return true;
+        }
+
+        if ($user instanceof \App\Models\User) {
+            $tenantId = (int) ($user->resolveActiveTenantId() ?? 0);
+            if ($tenantId > 0) {
+                $demoLevel = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+                    ->resolveDemoAccessLevel($user, $tenantId);
+                return $demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_FULL;
+            }
+        }
+
+        return false;
     }
 
     /**

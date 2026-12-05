@@ -6,6 +6,7 @@ export type PlatformTabType =
   | 'dashboard'
   | 'retention'
   | 'tenants'
+  | 'demo_env'
   | 'tickets'
   | 'users'
   | 'plans'
@@ -40,11 +41,58 @@ export interface TenantItem {
   mrr_amount?: number;
 }
 
+export interface DemoSessionContext {
+  token: string;
+  accessLevel: 'view' | 'operational' | 'full';
+  experienceMode?: string | null;
+  subscriptionPlan?: string | null;
+  tenant: {
+    id: number;
+    name: string;
+    slug: string;
+    business_code: string;
+    is_platform_demo: boolean;
+  };
+}
+
+const DEMO_SESSION_STORAGE_KEY = 'salampos_demo_session';
+
+export function readStoredDemoSession(): DemoSessionContext | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = sessionStorage.getItem(DEMO_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed?.token && parsed?.tenant?.id) {
+      return parsed as DemoSessionContext;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function persistDemoSession(session: DemoSessionContext | null): void {
+  try {
+    if (typeof window === 'undefined') return;
+    if (session) {
+      sessionStorage.setItem(DEMO_SESSION_STORAGE_KEY, JSON.stringify(session));
+    } else {
+      sessionStorage.removeItem(DEMO_SESSION_STORAGE_KEY);
+    }
+    // Bersihkan cache settings tenant sebelumnya agar tidak terbawa antar pergantian tenant demo
+    localStorage.removeItem('salampos_store_settings');
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface PlatformState {
   appContext: AppContextType;
   activePlatformTab: PlatformTabType;
   tenantsResetTick: number;
   impersonatedTenant: TenantItem | null;
+  demoSession: DemoSessionContext | null;
   platformAnnouncements: Array<{
     id: number;
     title: string;
@@ -60,6 +108,8 @@ interface PlatformState {
   triggerTenantsReset: () => void;
   startImpersonation: (tenant: TenantItem) => void;
   stopImpersonation: () => void;
+  enterDemoMode: (session: DemoSessionContext) => void;
+  exitDemoMode: () => void;
   addAnnouncement: (announcement: {
     title: string;
     message: string;
@@ -73,6 +123,7 @@ export const usePlatformStore = create<PlatformState>((set) => ({
   activePlatformTab: 'dashboard',
   tenantsResetTick: 0,
   impersonatedTenant: null,
+  demoSession: readStoredDemoSession(),
   platformAnnouncements: [
     {
       id: 1,
@@ -99,6 +150,25 @@ export const usePlatformStore = create<PlatformState>((set) => ({
       impersonatedTenant: null,
       appContext: 'platform', // Kembali ke Platform Console
     }),
+
+  enterDemoMode: (session) => {
+    persistDemoSession(session);
+    set({
+      demoSession: session,
+      impersonatedTenant: null,
+      appContext: 'tenant',
+    });
+  },
+
+  exitDemoMode: () => {
+    persistDemoSession(null);
+    set({
+      demoSession: null,
+      impersonatedTenant: null,
+      appContext: 'platform',
+      activePlatformTab: 'demo_env',
+    });
+  },
 
   addAnnouncement: (item) =>
     set((state) => ({

@@ -138,6 +138,10 @@ export const inventoryService = {
     return res.data?.data || res.data;
   },
 
+  async deleteWarehouse(id: number): Promise<void> {
+    await apiClient.delete(`/inventory/warehouses/${id}`);
+  },
+
   async getBranchWarehouses(params?: { branch_id?: number; warehouse_id?: number }): Promise<{
     mappings: any[];
     unmapped_warehouses: any[];

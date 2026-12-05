@@ -423,4 +423,151 @@ class PlatformDemoFoundationTest extends TestCase
             ->getJson('/api/v2/procurement/suppliers')
             ->assertStatus(403);
     }
+
+    public function test_remediation_access_levels_side_effect_get_and_exit_validation(): void
+    {
+        $ctx = $this->seedDemoFoundationContext();
+
+        // 1-3. Level operational: tidak boleh ubah pembayaran, pajak, profil tenant, CRM settings, atau channel omnichannel
+        $this->actingAs($ctx['superAdmin'], 'sanctum')
+            ->postJson('/api/v2/platform/demo-access', [
+                'user_id' => $ctx['platformSupport']->id,
+                'tenant_id' => $ctx['demoTenantId'],
+                'access_level' => 'operational',
+            ])
+            ->assertStatus(200);
+
+        $opEnter = $this->actingAs($ctx['platformSupport'], 'sanctum')
+            ->postJson("/api/v2/platform/demo-tenants/{$ctx['demoTenantId']}/enter")
+            ->assertStatus(200)
+            ->json('data');
+        $opToken = $opEnter['token'];
+
+        app('auth')->forgetGuards();
+
+        // Tolak ubah metode pembayaran
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->putJson('/api/v2/saas/store-settings/payment-methods/1', ['is_active' => false])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_DEMO_OPERATIONAL_RESTRICTED');
+
+        // Tolak ubah pajak & konfigurasi tenant/POS/CRM/Omnichannel
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->putJson('/api/v2/saas/store-settings/tax', ['tax_enabled' => false, 'tax_rate' => 0])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_DEMO_OPERATIONAL_RESTRICTED');
+
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->postJson('/api/v2/saas/store-settings/profile', ['name' => 'Diubah Operational'])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_DEMO_OPERATIONAL_RESTRICTED');
+
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->putJson('/api/v2/crm/settings', ['restrictResellerAndCreditToAdmin' => false])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_DEMO_OPERATIONAL_RESTRICTED');
+
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->postJson('/api/v2/omnichannel/channels', ['channel_code' => 'shopee', 'name' => 'Shopee'])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_DEMO_OPERATIONAL_RESTRICTED');
+
+        // Operational tetap dapat menjalankan transaksi/operasional
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->postJson('/api/v2/procurement/suppliers', [
+                'code' => 'SUP-REM-' . $ctx['suffix'],
+                'name' => 'Supplier Operasional Remediasi',
+            ])
+            ->assertStatus(201);
+
+        // 7. Exit dengan tenant_id yang tidak cocok harus ditolak, lalu exit valid berhasil
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->postJson('/api/v2/platform/demo-tenants/exit', [
+                'tenant_id' => $ctx['customerTenantId'],
+            ])
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_TENANT_CONTEXT_MISMATCH');
+
+        // Token tetap aktif karena exit sebelumnya ditolak, lalu exit tanpa mismatch berhasil
+        $this->withHeader('Authorization', "Bearer {$opToken}")
+            ->postJson('/api/v2/platform/demo-tenants/exit', [
+                'tenant_id' => $ctx['demoTenantId'],
+            ])
+            ->assertStatus(200)
+            ->assertJsonPath('data.exited_tenant_id', $ctx['demoTenantId']);
+
+        // 4. Level view: GET endpoint berefek samping (/reporting/export/stream) wajib ditolak
+        app('auth')->forgetGuards();
+        $this->actingAs($ctx['superAdmin'], 'sanctum')
+            ->postJson('/api/v2/platform/demo-access', [
+                'user_id' => $ctx['platformSupport']->id,
+                'tenant_id' => $ctx['demoTenantId'],
+                'access_level' => 'view',
+            ])
+            ->assertStatus(200);
+
+        $viewEnter = $this->actingAs($ctx['platformSupport'], 'sanctum')
+            ->postJson("/api/v2/platform/demo-tenants/{$ctx['demoTenantId']}/enter")
+            ->assertStatus(200)
+            ->json('data');
+        $viewToken = $viewEnter['token'];
+
+        app('auth')->forgetGuards();
+
+        $this->withHeader('Authorization', "Bearer {$viewToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->getJson('/api/v2/reporting/export/stream?type=sales')
+            ->assertStatus(403)
+            ->assertJsonPath('error_code', 'ERR_DEMO_VIEW_ONLY');
+
+        // 5-6. Level full: dapat mengelola konfigurasi pajak tenant demo, tetap ditolak akses platform global
+        app('auth')->forgetGuards();
+        $this->actingAs($ctx['superAdmin'], 'sanctum')
+            ->postJson('/api/v2/platform/demo-access', [
+                'user_id' => $ctx['platformSupport']->id,
+                'tenant_id' => $ctx['demoTenantId'],
+                'access_level' => 'full',
+            ])
+            ->assertStatus(200);
+
+        $fullEnter = $this->actingAs($ctx['platformSupport'], 'sanctum')
+            ->postJson("/api/v2/platform/demo-tenants/{$ctx['demoTenantId']}/enter")
+            ->assertStatus(200)
+            ->json('data');
+        $fullToken = $fullEnter['token'];
+
+        app('auth')->forgetGuards();
+
+        $this->withHeader('Authorization', "Bearer {$fullToken}")
+            ->withHeader('X-Tenant-ID', (string) $ctx['demoTenantId'])
+            ->putJson('/api/v2/saas/store-settings/tax', [
+                'tax_enabled' => true,
+                'tax_name' => 'PPN',
+                'tax_rate' => 11,
+                'tax_inclusive' => false,
+                'rounding_mode' => 0,
+            ])
+            ->assertStatus(200);
+
+        $this->withHeader('Authorization', "Bearer {$fullToken}")
+            ->postJson('/api/v2/platform/demo-access', [
+                'user_id' => $ctx['platformSupport']->id,
+                'tenant_id' => $ctx['demoTenantId'],
+                'access_level' => 'view',
+            ])
+            ->assertStatus(403);
+
+        // 8. Akses tenant pelanggan tetap tidak berubah
+        app('auth')->forgetGuards();
+        $this->actingAs($ctx['customerOwner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['customerTenantId'])
+            ->getJson('/api/v2/saas/store-settings')
+            ->assertStatus(200);
+    }
 }

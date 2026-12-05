@@ -98,11 +98,20 @@ class PlatformDemoAccessController extends Controller
             'tenant_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
-        $result = $this->demoAccessService->exitDemoTenant(
-            $user,
-            isset($validated['tenant_id']) ? (int) $validated['tenant_id'] : null,
-            $request
-        );
+        try {
+            $result = $this->demoAccessService->exitDemoTenant(
+                $user,
+                isset($validated['tenant_id']) ? (int) $validated['tenant_id'] : null,
+                $request
+            );
+        } catch (AccessDeniedHttpException $e) {
+            return ApiResponse::error(
+                title: 'Akses Tenant Ditolak',
+                message: $e->getMessage(),
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_TENANT_CONTEXT_MISMATCH'
+            );
+        }
 
         return ApiResponse::success($result, 'Kembali ke konteks Platform Console.');
     }
