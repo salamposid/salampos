@@ -35,9 +35,9 @@ class QuickPurchaseService
      * Opsi form Pembelian Cepat: supplier aktif, gudang aktif cabang yang dapat diakses,
      * akun kas/bank/ewallet aktif, flag wajib pilih gudang, dan metode pembayaran.
      */
-    public function getFormOptions(int $tenantId, User $user, int $branchId): array
+    public function getFormOptions(int $tenantId, User $user, ?int $branchId): array
     {
-        if (!$user->canAccessBranch($branchId, $tenantId)) {
+        if ($branchId !== null && !$user->canAccessBranch($branchId, $tenantId)) {
             throw new AccessDeniedHttpException('Akun Anda tidak memiliki akses ke cabang ini.');
         }
 
@@ -56,49 +56,60 @@ class QuickPurchaseService
             ->values()
             ->all();
 
+        $allowedBranchIds = $branchId === null ? $user->accessibleBranchIds($tenantId) : null;
         $allowedWarehouseIds = $user->accessibleWarehouseIds($tenantId, $branchId);
-        if ($allowedWarehouseIds !== null && empty($allowedWarehouseIds)) {
+        if (
+            ($allowedBranchIds !== null && empty($allowedBranchIds))
+            || ($allowedWarehouseIds !== null && empty($allowedWarehouseIds))
+        ) {
             $warehouses = [];
         } else {
             $whQuery = DB::table('branch_warehouse as bw')
                 ->join('warehouses as w', 'w.id', '=', 'bw.warehouse_id')
                 ->join('branches as b', 'b.id', '=', 'bw.branch_id')
                 ->where('bw.tenant_id', $tenantId)
-                ->where('bw.branch_id', $branchId)
                 ->where('bw.status', 'active')
                 ->where('w.tenant_id', $tenantId)
                 ->where('w.status', 'active')
                 ->where('b.tenant_id', $tenantId)
-                ->where('b.status', 'active')
-                ->orderByDesc('bw.is_default')
-                ->orderBy('w.id');
+                ->where('b.status', 'active');
+
+            if ($branchId !== null) {
+                $whQuery->where('bw.branch_id', $branchId);
+            } elseif ($allowedBranchIds !== null) {
+                $whQuery->whereIn('bw.branch_id', $allowedBranchIds);
+            }
 
             if ($allowedWarehouseIds !== null) {
                 $whQuery->whereIn('w.id', $allowedWarehouseIds);
             }
 
-            $warehouses = $whQuery->get([
-                'w.id',
-                'w.warehouse_code',
-                'w.name',
-                'w.warehouse_type',
-                'bw.is_default',
-            ])->map(fn ($w) => [
-                'id' => (int) $w->id,
-                'warehouse_code' => $w->warehouse_code,
-                'name' => $w->name,
-                'warehouse_type' => $w->warehouse_type,
-                'is_default' => (bool) $w->is_default,
-            ])->values()->all();
+            $warehouses = $whQuery
+                ->groupBy('w.id', 'w.warehouse_code', 'w.name', 'w.warehouse_type')
+                ->selectRaw('w.id, w.warehouse_code, w.name, w.warehouse_type, MAX(bw.is_default) as is_default')
+                ->orderByDesc(DB::raw('MAX(bw.is_default)'))
+                ->orderBy('w.id')
+                ->get()
+                ->map(fn ($w) => [
+                    'id' => (int) $w->id,
+                    'warehouse_code' => $w->warehouse_code,
+                    'name' => $w->name,
+                    'warehouse_type' => $w->warehouse_type,
+                    'is_default' => (bool) $w->is_default,
+                ])->values()->all();
         }
 
         $financialAccounts = DB::table('financial_accounts')
             ->where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->whereIn('account_type', ['cash', 'bank', 'ewallet'])
-            ->where(function ($q) use ($branchId) {
-                $q->whereNull('branch_id')
-                    ->orWhere('branch_id', $branchId);
+            ->where(function ($q) use ($branchId, $allowedBranchIds) {
+                $q->whereNull('branch_id');
+                if ($branchId !== null) {
+                    $q->orWhere('branch_id', $branchId);
+                } elseif ($allowedBranchIds !== null && !empty($allowedBranchIds)) {
+                    $q->orWhereIn('branch_id', $allowedBranchIds);
+                }
             })
             ->orderBy('account_type')
             ->orderBy('account_name')
@@ -115,7 +126,7 @@ class QuickPurchaseService
             ->all();
 
         return [
-            'branch_id' => $branchId,
+            'branch_id' => $branchId ?? 0,
             'suppliers' => $suppliers,
             'warehouses' => $warehouses,
             'requires_warehouse_selection' => count($warehouses) > 1,

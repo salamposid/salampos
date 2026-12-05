@@ -43,7 +43,60 @@ class ValidateTenantHeader
             return $next($request);
         }
 
+        $demoService = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class);
+        $pinnedDemoTenantId = $demoService->extractTokenDemoTenantId($user);
+
+        if ($pinnedDemoTenantId !== null) {
+            if ($headerTenantId > 0 && $headerTenantId !== $pinnedDemoTenantId) {
+                \App\Modules\SaaS\Application\Services\TenantAuditLogger::logPlatform(
+                    $request,
+                    $headerTenantId,
+                    'DEMO_ACCESS_DENIED',
+                    "Manipulasi X-Tenant-ID ({$headerTenantId}) saat sesi demo #{$pinnedDemoTenantId} aktif oleh {$user->name} ditolak.",
+                    'important',
+                    'Tenant',
+                    $headerTenantId
+                );
+
+                return $this->deny(
+                    'Akses Tenant Ditolak',
+                    'Sesi demo Anda hanya berlaku untuk tenant demo yang sedang aktif.',
+                    'ERR_DEMO_TENANT_MISMATCH'
+                );
+            }
+
+            if (!$demoService->canAccessDemoTenant($user, $pinnedDemoTenantId)) {
+                \App\Modules\SaaS\Application\Services\TenantAuditLogger::logPlatform(
+                    $request,
+                    $pinnedDemoTenantId,
+                    'DEMO_ACCESS_DENIED',
+                    "Sesi demo {$user->name} pada tenant #{$pinnedDemoTenantId} ditolak karena izin dicabut atau kedaluwarsa.",
+                    'important',
+                    'Tenant',
+                    $pinnedDemoTenantId
+                );
+
+                return $this->deny(
+                    'Akses Demo Tidak Berlaku',
+                    'Izin akses demo Anda telah dicabut atau kedaluwarsa.',
+                    'ERR_DEMO_ACCESS_EXPIRED_OR_REVOKED'
+                );
+            }
+        }
+
         if ($headerTenantId > 0 && !$user->canAccessTenant($headerTenantId)) {
+            if ($demoService->isPlatformUser($user)) {
+                \App\Modules\SaaS\Application\Services\TenantAuditLogger::logPlatform(
+                    $request,
+                    $headerTenantId,
+                    'DEMO_ACCESS_DENIED',
+                    "Percobaan akses tenant #{$headerTenantId} oleh {$user->name} ditolak.",
+                    'important',
+                    'Tenant',
+                    $headerTenantId
+                );
+            }
+
             return $this->deny(
                 'Akses Tenant Ditolak',
                 'Akun Anda tidak memiliki keanggotaan aktif pada tenant yang diminta.',

@@ -118,11 +118,19 @@ class User extends Authenticatable
             return $this->tenantAccessCache[$tenantId];
         }
 
-        return $this->tenantAccessCache[$tenantId] = \Illuminate\Support\Facades\DB::table('tenant_users')
+        $isMember = \Illuminate\Support\Facades\DB::table('tenant_users')
             ->where('tenant_id', $tenantId)
             ->where('user_id', $this->id)
             ->where('membership_status', 'active')
             ->exists();
+
+        if ($isMember) {
+            return $this->tenantAccessCache[$tenantId] = true;
+        }
+
+        // Jangan cache hasil demo access agar pencabutan / kedaluwarsa langsung berlaku
+        return app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+            ->canAccessDemoTenant($this, $tenantId);
     }
 
     /**
@@ -176,6 +184,10 @@ class User extends Authenticatable
             return $this->branchAccessCache[$cacheKey] = true;
         }
 
+        if (app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)->canAccessDemoTenant($this, $branchTenantId)) {
+            return true;
+        }
+
         return $this->branchAccessCache[$cacheKey] = \Illuminate\Support\Facades\DB::table('user_branch_access')
             ->where('tenant_id', $branchTenantId)
             ->where('user_id', $this->id)
@@ -213,6 +225,10 @@ class User extends Authenticatable
                 ->exists();
 
         if ($isOwner) {
+            return null;
+        }
+
+        if (app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)->canAccessDemoTenant($this, $tenantId)) {
             return null;
         }
 
@@ -271,7 +287,9 @@ class User extends Authenticatable
             || \Illuminate\Support\Facades\DB::table('tenants')
                 ->where('id', $whTenantId)
                 ->where('owner_user_id', $this->id)
-                ->exists();
+                ->exists()
+            || app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+                ->canAccessDemoTenant($this, $whTenantId);
 
         if ($branchId !== null && $branchId > 0) {
             if (!$this->canAccessBranch($branchId, $whTenantId)) {
@@ -358,7 +376,9 @@ class User extends Authenticatable
             || \Illuminate\Support\Facades\DB::table('tenants')
                 ->where('id', $tenantId)
                 ->where('owner_user_id', $this->id)
-                ->exists();
+                ->exists()
+            || app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+                ->canAccessDemoTenant($this, $tenantId);
 
         if ($isOwner) {
             if ($branchId === null || $branchId <= 0) {

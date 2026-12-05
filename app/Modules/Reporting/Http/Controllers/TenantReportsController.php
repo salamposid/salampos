@@ -166,7 +166,7 @@ class TenantReportsController extends Controller
 
             // 3. PEMBELIAN & SUPPLIER
             'procurement_orders' => $this->procurementOrders($tenantId, $startDate, $endDate, $effectiveBranchIds, $effectiveWarehouseIds, $selectedWarehouseId, $search),
-            'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $effectiveBranchIds, $effectiveWarehouseIds, $search),
+            'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $effectiveBranchIds, $effectiveWarehouseIds, $selectedWarehouseId, $search),
 
             // 4. KEUANGAN & PAJAK
             'finance_pnl' => $this->financePnl($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds),
@@ -431,6 +431,63 @@ class TenantReportsController extends Controller
             return;
         }
         $query->whereIn($column, $ids);
+    }
+
+    /**
+     * Terapkan cakupan & filter gudang pada Purchase Order melalui relasi goods_receipts
+     * tanpa menduplikasi baris PO yang memiliki beberapa GRN.
+     *
+     * Kontrak eksplisit PO tanpa GRN:
+     * - Jika filter gudang dipilih ($selectedWarehouseId > 0): PO tanpa GRN di gudang tsb tidak ditampilkan.
+     * - Jika tidak ada filter gudang ($selectedWarehouseId === null): PO tanpa GRN tetap ditampilkan
+     *   sesuai cakupan cabang & tenant (kecuali pengguna tidak memiliki akses gudang sama sekali: $warehouseIds === []).
+     */
+    private function applyPoWarehouseScope(
+        object $query,
+        int $tenantId,
+        ?array $warehouseIds,
+        ?int $selectedWarehouseId
+    ): void {
+        if ($selectedWarehouseId !== null && $selectedWarehouseId > 0) {
+            $query->whereExists(function ($sub) use ($tenantId, $selectedWarehouseId) {
+                $sub->select(DB::raw(1))
+                    ->from('goods_receipts as gr_f')
+                    ->whereColumn('gr_f.purchase_order_id', 'po.id')
+                    ->where('gr_f.tenant_id', $tenantId)
+                    ->whereNull('gr_f.deleted_at')
+                    ->where('gr_f.status', '!=', 'cancelled')
+                    ->where('gr_f.warehouse_id', $selectedWarehouseId);
+            });
+            return;
+        }
+
+        if ($warehouseIds === null) {
+            return;
+        }
+
+        if (empty($warehouseIds)) {
+            $query->whereRaw('1 = 0');
+            return;
+        }
+
+        $query->where(function ($scopeQ) use ($tenantId, $warehouseIds) {
+            $scopeQ->whereExists(function ($sub) use ($tenantId, $warehouseIds) {
+                $sub->select(DB::raw(1))
+                    ->from('goods_receipts as gr_f')
+                    ->whereColumn('gr_f.purchase_order_id', 'po.id')
+                    ->where('gr_f.tenant_id', $tenantId)
+                    ->whereNull('gr_f.deleted_at')
+                    ->where('gr_f.status', '!=', 'cancelled')
+                    ->whereIn('gr_f.warehouse_id', $warehouseIds);
+            })->orWhereNotExists(function ($sub) use ($tenantId) {
+                $sub->select(DB::raw(1))
+                    ->from('goods_receipts as gr_any')
+                    ->whereColumn('gr_any.purchase_order_id', 'po.id')
+                    ->where('gr_any.tenant_id', $tenantId)
+                    ->whereNull('gr_any.deleted_at')
+                    ->where('gr_any.status', '!=', 'cancelled');
+            });
+        });
     }
 
     private function toTenantDateString(mixed $rawTimestamp, string $tenantTz, string $appTz): string
@@ -1267,16 +1324,7 @@ class TenantReportsController extends Controller
             ->where('po.status', '!=', 'cancelled')
             ->whereBetween(DB::raw('DATE(po.po_date)'), [$start, $end]);
         $this->applyIdScope($poQ, 'po.branch_id', $branchIds);
-
-        if ($selectedWarehouseId !== null && $selectedWarehouseId > 0) {
-            $poQ->whereExists(function ($sub) use ($tenantId, $selectedWarehouseId) {
-                $sub->select(DB::raw(1))
-                    ->from('goods_receipts as gr_f')
-                    ->whereColumn('gr_f.purchase_order_id', 'po.id')
-                    ->where('gr_f.tenant_id', $tenantId)
-                    ->where('gr_f.warehouse_id', $selectedWarehouseId);
-            });
-        }
+        $this->applyPoWarehouseScope($poQ, $tenantId, $warehouseIds, $selectedWarehouseId);
 
         if ($search !== '') {
             $poQ->where(function ($sub) use ($search) {
@@ -1383,6 +1431,7 @@ class TenantReportsController extends Controller
         string $end,
         ?array $branchIds,
         ?array $warehouseIds,
+        ?int $selectedWarehouseId,
         string $search
     ): array {
         // 1. Pembelian melalui PO per supplier
@@ -1392,6 +1441,7 @@ class TenantReportsController extends Controller
             ->where('po.status', '!=', 'cancelled')
             ->whereBetween(DB::raw('DATE(po.po_date)'), [$start, $end]);
         $this->applyIdScope($poQ, 'po.branch_id', $branchIds);
+        $this->applyPoWarehouseScope($poQ, $tenantId, $warehouseIds, $selectedWarehouseId);
         if ($search !== '') {
             $poQ->where('s.name', 'like', "%{$search}%");
         }

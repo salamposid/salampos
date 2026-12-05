@@ -641,15 +641,6 @@ export const ProcurementScreen: React.FC = () => {
             </button>
 
             <button
-              type="button"
-              onClick={() => setIsQuickPurchaseOpen(true)}
-              className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-900 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-[#0D9488]" />
-              <span>Pembelian Cepat</span>
-            </button>
-
-            <button
               onClick={() => {
                 setNewPoItems([]);
                 setIsPoModalOpen(true);

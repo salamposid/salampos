@@ -95,15 +95,26 @@ export const QuickPurchaseHistorySection: React.FC<QuickPurchaseHistorySectionPr
 
   // Load warehouse & supplier options whenever selected branch changes
   useEffect(() => {
+    let active = true;
     const parsedBranch = branchId ? Number(branchId) : undefined;
     procurementService
-      .getQuickPurchaseFormOptions(parsedBranch)
+      .getQuickPurchaseFormOptions(parsedBranch, { allBranches: !parsedBranch })
       .then((opts) => {
+        if (!active) return;
         setFormOptions(opts);
+        setWarehouseId((prev) => {
+          if (!prev) return '';
+          const stillValid = (opts?.warehouses || []).some((w) => String(w.id) === prev);
+          return stillValid ? prev : '';
+        });
       })
       .catch(() => {
+        if (!active) return;
         setFormOptions(null);
       });
+    return () => {
+      active = false;
+    };
   }, [branchId]);
 
   // Debounce search input

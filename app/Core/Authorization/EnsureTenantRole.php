@@ -80,6 +80,21 @@ class EnsureTenantRole
             } else {
                 $effectiveRoles[] = $baseRole;
             }
+
+            // Platform Demo Environment: petakan access_level (view/operational/full) ke peran efektif pada tenant demo
+            if ($user instanceof \App\Models\User) {
+                $demoLevel = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+                    ->resolveDemoAccessLevel($user, $tenantId);
+
+                if ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_FULL) {
+                    $effectiveRoles = array_merge($effectiveRoles, ['owner', 'admin', 'supervisor', 'cashier']);
+                } elseif ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_OPERATIONAL) {
+                    $effectiveRoles = array_merge($effectiveRoles, ['admin', 'supervisor', 'cashier']);
+                } elseif ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_VIEW) {
+                    // Level view diizinkan membaca (GET/HEAD); operasi tulis diblokir oleh EnforceDemoAccessLevel
+                    $effectiveRoles = array_merge($effectiveRoles, ['admin', 'supervisor', 'cashier']);
+                }
+            }
         } else {
             $effectiveRoles[] = $baseRole;
         }

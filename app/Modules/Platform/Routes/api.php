@@ -4,6 +4,7 @@ use App\Modules\Platform\Http\Controllers\AuditNotificationController;
 use App\Modules\Platform\Http\Controllers\PlatformBackupController;
 use App\Modules\Platform\Http\Controllers\PlatformBillingController;
 use App\Modules\Platform\Http\Controllers\PlatformConsoleController;
+use App\Modules\Platform\Http\Controllers\PlatformDemoAccessController;
 use App\Modules\Platform\Http\Controllers\PlatformFinanceController;
 use Illuminate\Support\Facades\Route;
 
@@ -83,4 +84,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/notifications/{id}/read', [AuditNotificationController::class, 'markNotificationRead']);
     Route::post('/webhooks', [AuditNotificationController::class, 'registerWebhook']);
     Route::get('/webhooks', [AuditNotificationController::class, 'getWebhooks']);
+
+    // Platform Demo Environment (Tahap 1: Akses & Tenant Context)
+    Route::get('/demo-tenants', [PlatformDemoAccessController::class, 'accessibleTenants']);
+    Route::post('/demo-tenants/{tenantId}/enter', [PlatformDemoAccessController::class, 'enter'])->whereNumber('tenantId');
+    Route::post('/demo-tenants/exit', [PlatformDemoAccessController::class, 'exit']);
+    Route::get('/demo-access/tenants/{tenantId}', [PlatformDemoAccessController::class, 'index'])->whereNumber('tenantId');
+    Route::post('/demo-access', [PlatformDemoAccessController::class, 'grant']);
+    Route::delete('/demo-access/tenants/{tenantId}/users/{userId}', [PlatformDemoAccessController::class, 'revoke'])
+        ->whereNumber(['tenantId', 'userId']);
 });

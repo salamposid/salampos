@@ -59,6 +59,14 @@ class StoreSettingsController
             return true;
         }
 
+        if ($user instanceof User) {
+            $demoLevel = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+                ->resolveDemoAccessLevel($user, $tenantId);
+            if ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_FULL) {
+                return true;
+            }
+        }
+
         // AUTH-02: Bila user memiliki user_role_assignments pada tenant aktif, gunakan role efektif pada tenant/cabang tersebut
         $hasTenantAssignments = DB::table('user_role_assignments')
             ->where('tenant_id', $tenantId)

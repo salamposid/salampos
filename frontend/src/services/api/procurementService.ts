@@ -375,9 +375,18 @@ export const procurementService = {
     return res.data?.data || res.data;
   },
 
-  async getQuickPurchaseFormOptions(branchId?: number): Promise<QuickPurchaseFormOptions> {
+  async getQuickPurchaseFormOptions(
+    branchId?: number,
+    options?: { allBranches?: boolean }
+  ): Promise<QuickPurchaseFormOptions> {
+    const params: Record<string, any> = {};
+    if (branchId && branchId > 0) {
+      params.branch_id = branchId;
+    } else if (options?.allBranches) {
+      params.all_branches = 1;
+    }
     const res: any = await apiClient.get('/procurement/quick-purchases/form-options', {
-      params: branchId && branchId > 0 ? { branch_id: branchId } : {},
+      params,
     });
     return res.data?.data || res.data;
   },

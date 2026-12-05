@@ -30,15 +30,20 @@ class IdentifyTenant
             ], Response::HTTP_BAD_REQUEST);
         }
 
-        // Jika user sudah terautentikasi, periksa keanggotaan aktif di tabel tenant_users
+        // Jika user sudah terautentikasi, periksa keanggotaan aktif / akses demo tenant
         $user = $request->user();
         if ($user) {
-            $isSuperAdmin = strtolower((string) ($user->role ?? '')) === 'super_admin';
-            $isMember = $isSuperAdmin || \Illuminate\Support\Facades\DB::table('tenant_users')
-                ->where('tenant_id', $tenant->id)
-                ->where('user_id', $user->id)
-                ->where('membership_status', 'active')
-                ->exists();
+            $demoService = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class);
+            $pinnedDemoTenantId = $user instanceof \App\Models\User
+                ? $demoService->extractTokenDemoTenantId($user)
+                : null;
+
+            $isPinnedMismatch = $pinnedDemoTenantId !== null && (int) $tenant->id !== $pinnedDemoTenantId;
+            $isMember = !$isPinnedMismatch && (
+                method_exists($user, 'canAccessTenant')
+                    ? $user->canAccessTenant((int) $tenant->id)
+                    : (strtolower((string) ($user->role ?? '')) === 'super_admin')
+            );
 
             if (!$isMember) {
                 return response()->json([

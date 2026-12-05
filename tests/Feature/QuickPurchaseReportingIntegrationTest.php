@@ -438,4 +438,158 @@ class QuickPurchaseReportingIntegrationTest extends TestCase
             ->getJson('/api/v2/reporting/center?report=procurement_orders&branch_id=' . $ctx['branchB'])
             ->assertStatus(403);
     }
+
+    public function test_procurement_reports_warehouse_filter_and_cross_branch_form_options(): void
+    {
+        $ctx = $this->seedEnvironment();
+        $today = now()->toDateString();
+
+        // PO A (100.000) dengan 2 GRN di whA (tidak boleh dihitung ganda)
+        $poAId = DB::table('purchase_orders')->insertGetId([
+            'tenant_id' => $ctx['tenantId'],
+            'branch_id' => $ctx['branchA'],
+            'supplier_id' => $ctx['supplierId'],
+            'po_number' => 'PO-WHA-001',
+            'po_date' => $today,
+            'status' => 'received',
+            'subtotal' => 100000,
+            'total_amount' => 100000,
+            'created_by_user_id' => $ctx['owner']->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        foreach (['GRN-WHA-1', 'GRN-WHA-2'] as $grNum) {
+            DB::table('goods_receipts')->insert([
+                'tenant_id' => $ctx['tenantId'],
+                'branch_id' => $ctx['branchA'],
+                'warehouse_id' => $ctx['whA'],
+                'supplier_id' => $ctx['supplierId'],
+                'purchase_order_id' => $poAId,
+                'receipt_number' => $grNum,
+                'receipt_date' => $today,
+                'status' => 'received',
+                'received_by_user_id' => $ctx['owner']->id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        // PO B (60.000) dengan GRN di whB
+        $poBId = DB::table('purchase_orders')->insertGetId([
+            'tenant_id' => $ctx['tenantId'],
+            'branch_id' => $ctx['branchB'],
+            'supplier_id' => $ctx['supplierId'],
+            'po_number' => 'PO-WHB-001',
+            'po_date' => $today,
+            'status' => 'received',
+            'subtotal' => 60000,
+            'total_amount' => 60000,
+            'created_by_user_id' => $ctx['owner']->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('goods_receipts')->insert([
+            'tenant_id' => $ctx['tenantId'],
+            'branch_id' => $ctx['branchB'],
+            'warehouse_id' => $ctx['whB'],
+            'supplier_id' => $ctx['supplierId'],
+            'purchase_order_id' => $poBId,
+            'receipt_number' => 'GRN-WHB-1',
+            'receipt_date' => $today,
+            'status' => 'received',
+            'received_by_user_id' => $ctx['owner']->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // PO C (40.000) belum memiliki GRN sama sekali
+        DB::table('purchase_orders')->insert([
+            'tenant_id' => $ctx['tenantId'],
+            'branch_id' => $ctx['branchA'],
+            'supplier_id' => $ctx['supplierId'],
+            'po_number' => 'PO-NOGRN-001',
+            'po_date' => $today,
+            'status' => 'approved',
+            'subtotal' => 40000,
+            'total_amount' => 40000,
+            'created_by_user_id' => $ctx['owner']->id,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        // 1. Filter warehouse_id = whA -> hanya PO A (100k, tidak dihitung ganda, tanpa PO B & PO C)
+        $ordersWhA = $this->actingAs($ctx['owner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/reporting/center?report=procurement_orders&warehouse_id=' . $ctx['whA'])
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertSame(1, (int) $ordersWhA['kpis'][0]['value']);
+        $this->assertEquals(100000.0, (float) $ordersWhA['kpis'][1]['value']);
+        $this->assertSame(['PO-WHA-001'], array_column($ordersWhA['rows'], 'po_number'));
+
+        $bySupWhA = $this->actingAs($ctx['owner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/reporting/center?report=procurement_by_supplier&warehouse_id=' . $ctx['whA'])
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertEquals(100000.0, (float) $bySupWhA['kpis'][1]['value']);
+        $this->assertSame(1, (int) $bySupWhA['rows'][0]['po_count']);
+
+        // 2. Tanpa filter gudang -> PO A + PO B + PO C (termasuk PO tanpa GRN) = 200.000
+        $ordersAll = $this->actingAs($ctx['owner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/reporting/center?report=procurement_orders')
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertSame(3, (int) $ordersAll['kpis'][0]['value']);
+        $this->assertEquals(200000.0, (float) $ordersAll['kpis'][1]['value']);
+
+        $bySupAll = $this->actingAs($ctx['owner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/reporting/center?report=procurement_by_supplier')
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertEquals(200000.0, (float) $bySupAll['kpis'][1]['value']);
+
+        // 3. adminA (hanya whA & branchA) tidak dapat memanipulasi warehouse_id=whB -> 403
+        $this->actingAs($ctx['adminA'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/reporting/center?report=procurement_orders&warehouse_id=' . $ctx['whB'])
+            ->assertStatus(403);
+
+        // adminA tanpa filter gudang: melihat PO A (whA) + PO C (tanpa GRN di branchA) = 140k, bukan PO B (branchB/whB)
+        $ordersAdminA = $this->actingAs($ctx['adminA'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/reporting/center?report=procurement_orders')
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertSame(2, (int) $ordersAdminA['kpis'][0]['value']);
+        $this->assertEquals(140000.0, (float) $ordersAdminA['kpis'][1]['value']);
+
+        // 4. Form options lintas cabang untuk filter riwayat
+        $ownerAllBranchesOpts = $this->actingAs($ctx['owner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/procurement/quick-purchases/form-options?all_branches=1')
+            ->assertStatus(200)
+            ->json('data');
+        $ownerWhIds = array_column($ownerAllBranchesOpts['warehouses'], 'id');
+        $this->assertContains($ctx['whA'], $ownerWhIds);
+        $this->assertContains($ctx['whB'], $ownerWhIds);
+
+        // Dengan branch_id spesifik -> hanya gudang cabang tsb
+        $ownerBranchAOpts = $this->actingAs($ctx['owner'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/procurement/quick-purchases/form-options?branch_id=' . $ctx['branchA'])
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertSame([$ctx['whA']], array_column($ownerBranchAOpts['warehouses'], 'id'));
+
+        // adminA dengan all_branches=1 -> hanya gudang yang boleh diakses (whA)
+        $adminAllOpts = $this->actingAs($ctx['adminA'], 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $ctx['tenantId'])
+            ->getJson('/api/v2/procurement/quick-purchases/form-options?all_branches=1')
+            ->assertStatus(200)
+            ->json('data');
+        $this->assertSame([$ctx['whA']], array_column($adminAllOpts['warehouses'], 'id'));
+    }
 }

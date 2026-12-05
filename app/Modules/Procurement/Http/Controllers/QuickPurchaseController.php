@@ -91,7 +91,9 @@ class QuickPurchaseController
     {
         $user = $request->user();
         $tenantId = $this->resolveTenantId($request);
-        $branchId = $this->resolveBranchId($request, $tenantId);
+        $branchId = (!$request->filled('branch_id') && $request->boolean('all_branches'))
+            ? null
+            : $this->resolveBranchId($request, $tenantId);
 
         try {
             $options = $this->quickPurchaseService->getFormOptions($tenantId, $user, $branchId);
