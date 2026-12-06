@@ -22,10 +22,14 @@ class OnlineStore extends Model
         'logo_url',
         'banner_url',
         'primary_color',
+        'template_key',
+        'template_version',
+        'template_customization',
         'is_published',
     ];
 
     protected $casts = [
         'is_published' => 'boolean',
+        'template_customization' => 'array',
     ];
 }

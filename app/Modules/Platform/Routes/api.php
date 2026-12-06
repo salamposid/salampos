@@ -8,6 +8,7 @@ use App\Modules\Platform\Http\Controllers\PlatformConsoleController;
 use App\Modules\Platform\Http\Controllers\PlatformDemoAccessController;
 use App\Modules\Platform\Http\Controllers\PlatformFinanceController;
 use App\Modules\Platform\Http\Controllers\PlatformLandingPageController;
+use App\Modules\Platform\Http\Controllers\PlatformStoreTemplateController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/ping', function () {
@@ -126,5 +127,18 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/rollback/{versionId}', [PlatformLandingPageController::class, 'rollback'])->whereNumber('versionId');
         Route::post('/media', [PlatformLandingPageController::class, 'uploadMedia']);
         Route::delete('/media/{mediaId}', [PlatformLandingPageController::class, 'deleteMedia'])->whereNumber('mediaId');
+    });
+
+    // Website Management — Store Template Catalog Management (Phase 2B)
+    Route::prefix('store-templates')->group(function () {
+        Route::get('/', [PlatformStoreTemplateController::class, 'index']);
+        Route::post('/sync', [PlatformStoreTemplateController::class, 'sync']);
+        Route::post('/reorder', [PlatformStoreTemplateController::class, 'reorder']);
+        Route::put('/{templateKey}', [PlatformStoreTemplateController::class, 'update']);
+        Route::post('/{templateKey}/availability', [PlatformStoreTemplateController::class, 'toggleAvailability']);
+        Route::post('/{templateKey}/featured', [PlatformStoreTemplateController::class, 'toggleFeatured']);
+        Route::post('/{templateKey}/media', [PlatformStoreTemplateController::class, 'uploadMedia']);
+        Route::delete('/{templateKey}/preview-image', [PlatformStoreTemplateController::class, 'removePreviewImage']);
+        Route::get('/{templateKey}/preview', [PlatformStoreTemplateController::class, 'preview']);
     });
 });

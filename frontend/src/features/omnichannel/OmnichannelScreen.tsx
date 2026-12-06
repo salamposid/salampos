@@ -28,6 +28,7 @@ import {
   Link2,
   KeyRound,
   Calculator,
+  LayoutTemplate,
 } from 'lucide-react';
 import {
   omnichannelService,
@@ -45,6 +46,7 @@ import { getCachedStoreSettings, storeSettingsService, type StoreBranch } from '
 import { usePosStore } from '../../stores/usePosStore';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { MarketplacePriceSimulatorModal } from './MarketplacePriceSimulatorModal';
+import { StoreAppearancePanel } from './StoreAppearancePanel';
 import { useExperience } from '../../hooks/useExperience';
 import {
   getBaseDomain,
@@ -59,7 +61,7 @@ export const OmnichannelScreen: React.FC = () => {
   const canOnlineStore = hasFeature('omnichannel.online_store');
   const canMarketplace = hasFeature('omnichannel.marketplace_sync');
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'omni_settings'>(() => {
+  const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'omni_settings'>(() => {
     if (hasFeature('omnichannel.order_queue')) return 'orders';
     if (hasFeature('omnichannel.online_store')) return 'store_settings';
     if (hasFeature('omnichannel.marketplace_sync')) return 'channels';
@@ -239,10 +241,13 @@ export const OmnichannelScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    const allowed: Array<'orders' | 'channels' | 'store_settings' | 'omni_settings'> = [];
+    const allowed: Array<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'omni_settings'> = [];
     if (canOrderQueue) allowed.push('orders');
     if (canMarketplace) allowed.push('channels');
-    if (canOnlineStore) allowed.push('store_settings');
+    if (canOnlineStore) {
+      allowed.push('store_settings');
+      allowed.push('store_appearance');
+    }
     allowed.push('omni_settings');
 
     if (!allowed.includes(activeTab)) {
@@ -711,6 +716,21 @@ export const OmnichannelScreen: React.FC = () => {
               >
                 <Store className="w-4 h-4" />
                 <span>Pengaturan Storefront</span>
+              </button>
+            )}
+
+            {canOnlineStore && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('store_appearance')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'store_appearance'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <LayoutTemplate className="w-4 h-4" />
+                <span>Tampilan Toko</span>
               </button>
             )}
 
@@ -1600,6 +1620,8 @@ export const OmnichannelScreen: React.FC = () => {
         {/* ========================================================================= */}
         {/* TAB 4: PENGATURAN OPERASIONAL OMNICHANNEL */}
         {/* ========================================================================= */}
+        {activeTab === 'store_appearance' && canOnlineStore && <StoreAppearancePanel />}
+
         {activeTab === 'omni_settings' && (
           <form
             onSubmit={handleSaveOmniSettings}

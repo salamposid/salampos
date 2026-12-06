@@ -27,6 +27,7 @@ export type PlatformTabType =
   | 'notes'
   | 'settings'
   | 'landing_page'
+  | 'store_templates'
   | 'audit';
 
 export interface TenantItem {

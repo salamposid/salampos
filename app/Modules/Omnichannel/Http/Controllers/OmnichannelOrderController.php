@@ -1467,4 +1467,75 @@ class OmnichannelOrderController extends Controller
         }
         return $tenantId;
     }
+
+    /**
+     * Phase 2C: Daftar katalog template tersedia & template aktif milik tenant.
+     * GET /api/v2/omnichannel/store/templates
+     */
+    public function getStoreTemplates(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $service = app(\App\Modules\Omnichannel\Application\Services\TenantStoreTemplateService::class);
+
+        return ApiResponse::success(
+            $service->getStoreTemplatesForTenant($tenantId),
+            'Daftar template toko online berhasil diambil.'
+        );
+    }
+
+    /**
+     * Phase 2C: Pilih template aktif dari katalog untuk toko tenant.
+     * POST /api/v2/omnichannel/store/templates/select
+     */
+    public function selectStoreTemplate(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $validated = $request->validate([
+            'template_key' => ['required', 'string', 'max:64'],
+        ]);
+
+        $service = app(\App\Modules\Omnichannel\Application\Services\TenantStoreTemplateService::class);
+        $data = $service->selectTemplate($tenantId, $validated['template_key']);
+
+        return ApiResponse::success($data, 'Template storefront berhasil diterapkan.');
+    }
+
+    /**
+     * Phase 2C: Simpan personalisasi template aktif milik tenant.
+     * PUT /api/v2/omnichannel/store/templates/customization
+     */
+    public function updateStoreTemplateCustomization(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $validated = $request->validate([
+            'customization' => ['required', 'array'],
+        ]);
+
+        $service = app(\App\Modules\Omnichannel\Application\Services\TenantStoreTemplateService::class);
+        $data = $service->updateCustomization($tenantId, $validated['customization']);
+
+        return ApiResponse::success($data, 'Personalisasi tampilan toko berhasil disimpan.');
+    }
+
+    /**
+     * Phase 2C: Preview template/personalisasi dengan data toko tenant tanpa menyimpan perubahan.
+     * POST /api/v2/omnichannel/store/templates/preview
+     */
+    public function previewStoreTemplate(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $validated = $request->validate([
+            'template_key' => ['nullable', 'string', 'max:64'],
+            'customization' => ['nullable', 'array'],
+        ]);
+
+        $service = app(\App\Modules\Omnichannel\Application\Services\TenantStoreTemplateService::class);
+        $bundle = $service->buildTenantPreviewBundle(
+            tenantId: $tenantId,
+            templateKey: $validated['template_key'] ?? null,
+            draftCustomization: $validated['customization'] ?? null
+        );
+
+        return ApiResponse::success($bundle, 'Preview tampilan toko berhasil disiapkan.');
+    }
 }

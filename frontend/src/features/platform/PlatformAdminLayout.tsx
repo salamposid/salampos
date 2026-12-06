@@ -30,6 +30,7 @@ import {
   KeyRound,
   CreditCard,
   Globe,
+  LayoutTemplate,
 } from 'lucide-react';
 
 interface PlatformAdminLayoutProps {
@@ -141,6 +142,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
       title: 'Website Management',
       items: [
         { id: 'landing_page' as PlatformTabType, label: 'Landing Page', icon: Globe },
+        { id: 'store_templates' as PlatformTabType, label: 'Store Templates', icon: LayoutTemplate },
       ],
     },
   ];

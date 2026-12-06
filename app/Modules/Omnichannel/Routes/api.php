@@ -46,6 +46,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::middleware('feature:omnichannel.online_store')->group(function () {
         Route::get('/store', [OmnichannelOrderController::class, 'getStore']);
         Route::post('/store', [OmnichannelOrderController::class, 'updateStore']);
+        Route::get('/store/templates', [OmnichannelOrderController::class, 'getStoreTemplates']);
+        Route::post('/store/templates/select', [OmnichannelOrderController::class, 'selectStoreTemplate']);
+        Route::put('/store/templates/customization', [OmnichannelOrderController::class, 'updateStoreTemplateCustomization']);
+        Route::post('/store/templates/preview', [OmnichannelOrderController::class, 'previewStoreTemplate']);
         Route::get('/webstore-catalog', [OmnichannelOrderController::class, 'getWebstoreCatalog']);
         Route::post('/webstore-catalog', [OmnichannelOrderController::class, 'saveWebstoreCatalog']);
         Route::get('/settings', [OmnichannelOrderController::class, 'getSettings']);

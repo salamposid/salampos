@@ -130,6 +130,18 @@ export interface PublicStoreProduct {
   unit_symbol: string;
 }
 
+export interface PublicStorefrontTemplateMeta {
+  key: string;
+  version: string;
+  requested_key?: string;
+  requested_version?: string;
+  is_fallback?: boolean;
+  fallback_reason?: string | null;
+  name?: string;
+  category?: string;
+  supported_features?: string[];
+}
+
 export interface PublicStorefrontBundle {
   store: {
     id: number;
@@ -142,6 +154,8 @@ export interface PublicStorefrontBundle {
     phone?: string | null;
     address?: string | null;
   };
+  template?: PublicStorefrontTemplateMeta;
+  customization?: Record<string, any>;
   settings: {
     pickup_in_store_enabled: boolean;
     delivery_enabled: boolean;
@@ -337,6 +351,33 @@ export const omnichannelService = {
 
   async updateStore(payload: Partial<OnlineStoreProfile>): Promise<OnlineStoreProfile> {
     const res: any = await apiClient.post('/omnichannel/store', payload);
+    return res.data?.data || res.data;
+  },
+
+  async getStoreTemplates(): Promise<any> {
+    const res: any = await apiClient.get('/omnichannel/store/templates');
+    return res.data?.data || res.data;
+  },
+
+  async selectStoreTemplate(templateKey: string): Promise<any> {
+    const res: any = await apiClient.post('/omnichannel/store/templates/select', {
+      template_key: templateKey,
+    });
+    return res.data?.data || res.data;
+  },
+
+  async updateStoreTemplateCustomization(customization: Record<string, any>): Promise<any> {
+    const res: any = await apiClient.put('/omnichannel/store/templates/customization', {
+      customization,
+    });
+    return res.data?.data || res.data;
+  },
+
+  async previewStoreTemplate(payload: {
+    template_key?: string;
+    customization?: Record<string, any>;
+  }): Promise<PublicStorefrontBundle> {
+    const res: any = await apiClient.post('/omnichannel/store/templates/preview', payload);
     return res.data?.data || res.data;
   },
 

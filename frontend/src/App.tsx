@@ -51,6 +51,7 @@ import { PlatformAnnouncementsScreen } from './features/platform/PlatformAnnounc
 import { PlatformNotificationsScreen } from './features/platform/PlatformNotificationsScreen';
 import { PlatformAuditTrailScreen } from './features/platform/PlatformAuditTrailScreen';
 import { PlatformLandingPageScreen } from './features/platform/PlatformLandingPageScreen';
+import { PlatformStoreTemplatesScreen } from './features/platform/PlatformStoreTemplatesScreen';
 import { PlatformRetentionScreen } from './features/platform/PlatformRetentionScreen';
 import { PlatformTicketsScreen } from './features/platform/PlatformTicketsScreen';
 import { PlatformTeamScreen } from './features/platform/PlatformTeamScreen';
@@ -525,6 +526,7 @@ export const App: React.FC = () => {
           {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}
           {activePlatformTab === 'notes' && <PlatformNotesScreen />}
           {activePlatformTab === 'landing_page' && <PlatformLandingPageScreen />}
+          {activePlatformTab === 'store_templates' && <PlatformStoreTemplatesScreen />}
 
           {/* Global Modals */}
           <LoginModal

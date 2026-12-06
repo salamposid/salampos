@@ -22,6 +22,7 @@ import { PlatformUsersScreen } from '../features/platform/PlatformUsersScreen';
 import { PlatformHealthScreen } from '../features/platform/PlatformHealthScreen';
 import { PlatformNotesScreen } from '../features/platform/PlatformNotesScreen';
 import { PlatformLandingPageScreen } from '../features/platform/PlatformLandingPageScreen';
+import { PlatformStoreTemplatesScreen } from '../features/platform/PlatformStoreTemplatesScreen';
 import { OfflineBanner } from '../components/feedback/OfflineBanner';
 import { usePlatformStore, type PlatformTabType } from '../stores/usePlatformStore';
 import {
@@ -159,6 +160,7 @@ const ConsoleApp: React.FC = () => {
         {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}
         {activePlatformTab === 'notes' && <PlatformNotesScreen />}
         {activePlatformTab === 'landing_page' && <PlatformLandingPageScreen />}
+        {activePlatformTab === 'store_templates' && <PlatformStoreTemplatesScreen />}
       </PlatformAdminLayout>
     </ToastProvider>
   );

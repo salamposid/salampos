@@ -1,9 +1,9 @@
 {
-  "_App-C1L3TZ42.js": {
-    "file": "assets/App-C1L3TZ42.js",
+  "_App-CKCdHjo8.js": {
+    "file": "assets/App-CKCdHjo8.js",
     "name": "App",
     "imports": [
-      "_x-CU1rO35e.js"
+      "_x-CFGLXjTF.js"
     ],
     "assets": [
       "assets/hero_umkm_cashier_1796525858196-BkFIqrqy.jpg",
@@ -11,74 +11,74 @@
       "assets/umkm_storefront_owner_1796525859197-DY9l_cDk.jpg"
     ]
   },
-  "_OfflineBanner-C0pKJwZi.js": {
-    "file": "assets/OfflineBanner-C0pKJwZi.js",
+  "_OfflineBanner-BB9j5N-W.js": {
+    "file": "assets/OfflineBanner-BB9j5N-W.js",
     "name": "OfflineBanner",
     "imports": [
-      "_x-CU1rO35e.js",
-      "_apiClient-DUDkHZ4c.js",
-      "_App-C1L3TZ42.js"
+      "_x-CFGLXjTF.js",
+      "_StoreTemplateRenderer-s66ntoLe.js",
+      "_App-CKCdHjo8.js"
     ]
   },
-  "_PublicStorefrontPage-C5NmAVGN.js": {
-    "file": "assets/PublicStorefrontPage-C5NmAVGN.js",
+  "_PublicStorefrontPage-De2sQzUL.js": {
+    "file": "assets/PublicStorefrontPage-De2sQzUL.js",
     "name": "PublicStorefrontPage",
     "imports": [
-      "_x-CU1rO35e.js",
-      "_apiClient-DUDkHZ4c.js"
+      "_x-CFGLXjTF.js",
+      "_StoreTemplateRenderer-s66ntoLe.js"
     ]
   },
-  "_apiClient-DUDkHZ4c.js": {
-    "file": "assets/apiClient-DUDkHZ4c.js",
-    "name": "apiClient",
+  "_StoreTemplateRenderer-s66ntoLe.js": {
+    "file": "assets/StoreTemplateRenderer-s66ntoLe.js",
+    "name": "StoreTemplateRenderer",
     "imports": [
-      "_x-CU1rO35e.js"
+      "_x-CFGLXjTF.js"
     ]
   },
   "_x-!~{005}~.js": {
-    "file": "assets/x-BW_EdkmP.css",
+    "file": "assets/x-eqfnZ0YC.css",
     "src": "_x-!~{005}~.js"
   },
-  "_x-CU1rO35e.js": {
-    "file": "assets/x-CU1rO35e.js",
+  "_x-CFGLXjTF.js": {
+    "file": "assets/x-CFGLXjTF.js",
     "name": "x",
     "css": [
-      "assets/x-BW_EdkmP.css"
+      "assets/x-eqfnZ0YC.css"
     ]
   },
   "console.html": {
-    "file": "assets/console-CEP7PXe_.js",
+    "file": "assets/console-COKrTOzN.js",
     "name": "console",
     "src": "console.html",
     "isEntry": true,
     "imports": [
-      "_x-CU1rO35e.js",
-      "_apiClient-DUDkHZ4c.js",
-      "_OfflineBanner-C0pKJwZi.js",
-      "_App-C1L3TZ42.js"
+      "_x-CFGLXjTF.js",
+      "_StoreTemplateRenderer-s66ntoLe.js",
+      "_OfflineBanner-BB9j5N-W.js",
+      "_App-CKCdHjo8.js"
     ]
   },
   "index.html": {
-    "file": "assets/main-BcNUs08O.js",
+    "file": "assets/main-pPDl0xCA.js",
     "name": "main",
     "src": "index.html",
     "isEntry": true,
     "imports": [
-      "_x-CU1rO35e.js",
-      "_apiClient-DUDkHZ4c.js",
-      "_PublicStorefrontPage-C5NmAVGN.js",
-      "_OfflineBanner-C0pKJwZi.js",
-      "_App-C1L3TZ42.js"
+      "_x-CFGLXjTF.js",
+      "_StoreTemplateRenderer-s66ntoLe.js",
+      "_PublicStorefrontPage-De2sQzUL.js",
+      "_OfflineBanner-BB9j5N-W.js",
+      "_App-CKCdHjo8.js"
     ]
   },
   "landing.html": {
-    "file": "assets/landing-CwJfPnMq.js",
+    "file": "assets/landing-CWC-pefr.js",
     "name": "landing",
     "src": "landing.html",
     "isEntry": true,
     "imports": [
-      "_x-CU1rO35e.js",
-      "_App-C1L3TZ42.js"
+      "_x-CFGLXjTF.js",
+      "_App-CKCdHjo8.js"
     ]
   },
   "src/landing/assets/images/hero_umkm_cashier_1796525858196.jpg": {
@@ -94,14 +94,14 @@
     "src": "src/landing/assets/images/umkm_warehouse_stock_1796525859812.jpg"
   },
   "storefront.html": {
-    "file": "assets/storefront-C0V0SVWI.js",
+    "file": "assets/storefront-y4qDBDpN.js",
     "name": "storefront",
     "src": "storefront.html",
     "isEntry": true,
     "imports": [
-      "_x-CU1rO35e.js",
-      "_apiClient-DUDkHZ4c.js",
-      "_PublicStorefrontPage-C5NmAVGN.js"
+      "_x-CFGLXjTF.js",
+      "_StoreTemplateRenderer-s66ntoLe.js",
+      "_PublicStorefrontPage-De2sQzUL.js"
     ]
   }
 }

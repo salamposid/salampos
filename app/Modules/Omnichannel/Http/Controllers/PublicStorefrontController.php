@@ -6,6 +6,7 @@ use App\Core\Api\ApiResponse;
 use App\Http\Controllers\Controller;
 use App\Modules\Catalog\Application\Services\PricingEngineService;
 use App\Modules\Omnichannel\Application\Services\OmnichannelOrderService;
+use App\Modules\Omnichannel\Application\Templates\StoreTemplateRegistry;
 use App\Modules\Omnichannel\Domain\Models\OnlineStore;
 use App\Modules\Omnichannel\Domain\Models\SalesChannel;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
@@ -19,7 +20,8 @@ class PublicStorefrontController extends Controller
     public function __construct(
         protected OmnichannelOrderService $orderService,
         protected PricingEngineService $pricingEngine,
-        protected TenantEntitlementService $entitlementService
+        protected TenantEntitlementService $entitlementService,
+        protected StoreTemplateRegistry $templateRegistry
     ) {}
 
     private function ensureStorefrontEntitled(OnlineStore $store): ?JsonResponse
@@ -157,6 +159,13 @@ class PublicStorefrontController extends Controller
                 : '/storage/' . ltrim($tenant->logo, '/');
         }
 
+        $resolvedTemplate = $this->templateRegistry->resolveForStore($store);
+        $resolvedCustomization = $this->templateRegistry->resolveCustomization(
+            store: $store,
+            templateMeta: $resolvedTemplate['metadata'],
+            fallbackLogoUrl: $logoUrl
+        );
+
         return ApiResponse::success([
             'store' => [
                 'id' => $store->id,
@@ -164,11 +173,23 @@ class PublicStorefrontController extends Controller
                 'slug' => $store->slug,
                 'tagline' => $store->tagline,
                 'description' => $store->description,
-                'primary_color' => $store->primary_color ?: '#0D9488',
-                'logo_url' => $logoUrl,
+                'primary_color' => $resolvedCustomization['primary_color'] ?: ($store->primary_color ?: '#0D9488'),
+                'logo_url' => $resolvedCustomization['logo_url'] ?? $logoUrl,
                 'phone' => $tenant->phone ?? null,
                 'address' => $tenant->address ?? null,
             ],
+            'template' => [
+                'key' => $resolvedTemplate['resolved_key'],
+                'version' => $resolvedTemplate['resolved_version'],
+                'requested_key' => $resolvedTemplate['requested_key'],
+                'requested_version' => $resolvedTemplate['requested_version'],
+                'is_fallback' => $resolvedTemplate['is_fallback'],
+                'fallback_reason' => $resolvedTemplate['fallback_reason'],
+                'name' => $resolvedTemplate['metadata']['name'],
+                'category' => $resolvedTemplate['metadata']['category'],
+                'supported_features' => $resolvedTemplate['metadata']['supported_features'],
+            ],
+            'customization' => $resolvedCustomization,
             'settings' => [
                 'pickup_in_store_enabled' => (bool) $settings['pickup_in_store_enabled'],
                 'delivery_enabled' => (bool) $settings['delivery_enabled'],
