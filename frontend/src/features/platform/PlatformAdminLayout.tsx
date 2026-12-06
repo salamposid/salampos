@@ -90,62 +90,62 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
 
   const navGroups = [
     {
-      title: 'Ringkasan & Analitik',
+      title: 'Dashboard & Analitik',
       items: [
         { id: 'dashboard' as PlatformTabType, label: 'Dashboard Platform', icon: LayoutDashboard },
         { id: 'retention' as PlatformTabType, label: 'Retensi & Churn', icon: TrendingUp },
       ],
     },
     {
-      title: 'Manajemen Pelanggan',
+      title: 'Pelanggan & Tenant',
       items: [
         { id: 'tenants' as PlatformTabType, label: 'Organisasi & Tenant', icon: Building2 },
-        { id: 'entitlements' as PlatformTabType, label: 'Entitlement & Override', icon: KeyRound },
-        { id: 'demo_env' as PlatformTabType, label: 'Platform Demo Environment', icon: Sparkles },
         { id: 'users' as PlatformTabType, label: 'Pengguna Toko', icon: Users },
-        { id: 'tickets' as PlatformTabType, label: 'Tiket Bantuan', icon: LifeBuoy },
+        { id: 'entitlements' as PlatformTabType, label: 'Entitlement & Override', icon: KeyRound },
       ],
     },
     {
-      title: 'Produk & Paket',
+      title: 'Produk & Monetisasi',
       items: [
-        { id: 'plans' as PlatformTabType, label: 'Subscription Plans', icon: Layers },
-        { id: 'features' as PlatformTabType, label: 'Feature Catalog', icon: Sliders },
-        { id: 'plan_mapping' as PlatformTabType, label: 'Plan Feature Mapping', icon: ShieldCheck },
+        { id: 'plans' as PlatformTabType, label: 'Paket Langganan', icon: Layers },
+        { id: 'features' as PlatformTabType, label: 'Katalog Fitur', icon: Sliders },
+        { id: 'plan_mapping' as PlatformTabType, label: 'Pemetaan Fitur Paket', icon: ShieldCheck },
+        { id: 'functional_addons' as PlatformTabType, label: 'Add-on Fungsional', icon: PackagePlus },
+        { id: 'capacity_addons' as PlatformTabType, label: 'Add-on Kapasitas', icon: Gauge },
       ],
     },
     {
-      title: 'Add-on',
+      title: 'Langganan & Billing',
       items: [
-        { id: 'functional_addons' as PlatformTabType, label: 'Functional Add-ons', icon: PackagePlus },
-        { id: 'capacity_addons' as PlatformTabType, label: 'Capacity Add-ons', icon: Gauge },
-      ],
-    },
-    {
-      title: 'Billing',
-      items: [
-        { id: 'subscriptions' as PlatformTabType, label: 'Subscription Tenants', icon: CreditCard },
-        { id: 'billing' as PlatformTabType, label: 'Invoices & Payments', icon: Receipt },
+        { id: 'subscriptions' as PlatformTabType, label: 'Langganan Tenant', icon: CreditCard },
+        { id: 'billing' as PlatformTabType, label: 'Tagihan & Pembayaran', icon: Receipt },
         { id: 'finance' as PlatformTabType, label: 'Keuangan Platform', icon: Landmark },
       ],
     },
     {
-      title: 'Operasional & Sistem',
+      title: 'Customer Support',
       items: [
-        { id: 'announcements' as PlatformTabType, label: 'Pengumuman Sistem', icon: Megaphone },
+        { id: 'tickets' as PlatformTabType, label: 'Tiket Bantuan', icon: LifeBuoy },
         { id: 'notifications' as PlatformTabType, label: 'Notifikasi & Tindak Lanjut', icon: Bell },
+        { id: 'announcements' as PlatformTabType, label: 'Pengumuman Sistem', icon: Megaphone },
+        { id: 'notes' as PlatformTabType, label: 'Catatan', icon: StickyNote },
+      ],
+    },
+    {
+      title: 'Operasional & Keamanan',
+      items: [
+        { id: 'demo_env' as PlatformTabType, label: 'Demo Environment', icon: Sparkles },
         { id: 'team' as PlatformTabType, label: 'Tim Platform & RBAC', icon: UserCog },
         { id: 'health' as PlatformTabType, label: 'Kesehatan Sistem', icon: Server },
         { id: 'backups' as PlatformTabType, label: 'Backup & Keamanan', icon: DatabaseBackup },
         { id: 'audit' as PlatformTabType, label: 'Audit Trail Platform', icon: ShieldCheck },
-        { id: 'notes' as PlatformTabType, label: 'Catatan', icon: StickyNote },
       ],
     },
     {
       title: 'Website Management',
       items: [
         { id: 'landing_page' as PlatformTabType, label: 'Landing Page', icon: Globe },
-        { id: 'store_templates' as PlatformTabType, label: 'Store Templates', icon: LayoutTemplate },
+        { id: 'store_templates' as PlatformTabType, label: 'Template Toko', icon: LayoutTemplate },
       ],
     },
   ];
@@ -360,21 +360,21 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                         key={item.id}
                         type="button"
                         onClick={() => handleSelectTab(item.id)}
-                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
+                        className={`w-full flex items-center justify-between gap-2 text-left px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
                           isActive
                             ? 'bg-teal-50 text-[#0F766E] font-bold shadow-2xs border border-teal-200'
                             : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                         }`}
                       >
-                        <div className="flex items-center space-x-2.5">
+                        <div className="flex items-center space-x-2.5 min-w-0">
                           <Icon
-                            className={`w-4 h-4 ${
+                            className={`w-4 h-4 shrink-0 ${
                               isActive ? 'text-[#0D9488]' : 'text-slate-400'
                             }`}
                           />
-                          <span>{item.label}</span>
+                          <span className="text-left leading-snug">{item.label}</span>
                         </div>
-                        {isActive && <ChevronRight className="w-3.5 h-3.5 text-[#0D9488]" />}
+                        {isActive && <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#0D9488]" />}
                       </button>
                     );
                   })}
@@ -422,17 +422,17 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                             key={item.id}
                             type="button"
                             onClick={() => handleSelectTab(item.id)}
-                            className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                            className={`w-full flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
                               isActive
                                 ? 'bg-teal-50 text-[#0F766E] font-bold border border-teal-200'
                                 : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                             }`}
                           >
-                            <div className="flex items-center space-x-2.5">
-                              <Icon className={`w-4 h-4 ${isActive ? 'text-[#0D9488]' : 'text-slate-400'}`} />
-                              <span>{item.label}</span>
+                            <div className="flex items-center space-x-2.5 min-w-0">
+                              <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#0D9488]' : 'text-slate-400'}`} />
+                              <span className="text-left leading-snug">{item.label}</span>
                             </div>
-                            {isActive && <ChevronRight className="w-3.5 h-3.5 text-[#0D9488]" />}
+                            {isActive && <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#0D9488]" />}
                           </button>
                         );
                       })}

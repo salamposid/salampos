@@ -11,8 +11,8 @@
       "assets/umkm_storefront_owner_1796525859197-DY9l_cDk.jpg"
     ]
   },
-  "_OfflineBanner-D2pfwu5-.js": {
-    "file": "assets/OfflineBanner-D2pfwu5-.js",
+  "_OfflineBanner-T4zztytC.js": {
+    "file": "assets/OfflineBanner-T4zztytC.js",
     "name": "OfflineBanner",
     "imports": [
       "_x--zF6kkEQ.js",
@@ -47,19 +47,19 @@
     ]
   },
   "console.html": {
-    "file": "assets/console--3jzbNUH.js",
+    "file": "assets/console-B5kTUUt4.js",
     "name": "console",
     "src": "console.html",
     "isEntry": true,
     "imports": [
       "_x--zF6kkEQ.js",
       "_StoreTemplateRenderer-B4Z3Bv4c.js",
-      "_OfflineBanner-D2pfwu5-.js",
+      "_OfflineBanner-T4zztytC.js",
       "_App-BWRlHb9F.js"
     ]
   },
   "index.html": {
-    "file": "assets/main-CtPeucC0.js",
+    "file": "assets/main-Cc4gE_bF.js",
     "name": "main",
     "src": "index.html",
     "isEntry": true,
@@ -67,7 +67,7 @@
       "_x--zF6kkEQ.js",
       "_StoreTemplateRenderer-B4Z3Bv4c.js",
       "_PublicStorefrontPage-D7dsICf2.js",
-      "_OfflineBanner-D2pfwu5-.js",
+      "_OfflineBanner-T4zztytC.js",
       "_App-BWRlHb9F.js"
     ]
   },
