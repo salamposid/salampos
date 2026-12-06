@@ -396,4 +396,77 @@ class CoreFeatureManagementTest extends TestCase
         // Endpoint langsung showLogo ditolak 403 setelah downgrade
         $this->get("/api/v2/saas/store-logo/{$tenantId}")->assertStatus(403);
     }
+
+    public function test_14_receipt_snapshot_preserves_historical_receipt_after_downgrade_while_new_sales_use_standard(): void
+    {
+        $proPlan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
+        $tenantId = 1;
+        $origSub = DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->orderByDesc('id')->first();
+
+        // Pastikan tenant 1 sementara di paket PRO (punya pos.receipt_customization & store.logo)
+        DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->update([
+            'subscription_plan_id' => $proPlan->id,
+            'status' => 'active',
+        ]);
+
+        DB::table('tenant_settings')->updateOrInsert(
+            ['tenant_id' => $tenantId, 'setting_key' => 'store_operational_settings'],
+            ['setting_value' => json_encode(['slogan' => 'Slogan PRO', 'receipt_footer' => 'Diskon Member VIP 2026']), 'updated_at' => now()]
+        );
+
+        $user = User::where('email', 'admin@salampos.id')->firstOrFail();
+        $variant = DB::table('product_variants')->where('tenant_id', $tenantId)->first();
+        $paymentMethod = DB::table('payment_methods')->where('tenant_id', $tenantId)->first();
+        $balance = $variant
+            ? DB::table('inventory_balances')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->where('available_qty', '>=', 2)->first()
+            : null;
+
+        if (!$variant || !$paymentMethod || !$balance) {
+            $this->markTestSkipped('Data demo varian/stok tidak mencukupi untuk uji checkout snapshot.');
+        }
+
+        Sanctum::actingAs($user);
+        $price = (float) ($variant->selling_price ?? 10000);
+
+        // 1. Checkout saat berlangganan PRO -> snapshot menangkap footer kustom
+        $res1 = $this->postJson('/api/v2/pos/checkout', [
+            'branch_id' => 1,
+            'warehouse_id' => (int) $balance->warehouse_id,
+            'items' => [['product_variant_id' => $variant->id, 'quantity' => 1, 'unit_price' => $price]],
+            'payments' => [['payment_method_id' => $paymentMethod->id, 'tender_amount' => $price]],
+        ])->assertStatus(201);
+
+        $sale1Id = (int) $res1->json('data.id');
+        $sale1 = \App\Modules\Sales\Domain\Models\Sale::withoutGlobalScopes()->findOrFail($sale1Id);
+        $this->assertIsArray($sale1->receipt_snapshot);
+        $this->assertSame('Diskon Member VIP 2026', $sale1->receipt_snapshot['receipt_footer']);
+        $this->assertSame('custom', $sale1->receipt_snapshot['template_type']);
+
+        // 2. Downgrade tenant (hapus langganan berbayar)
+        DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->delete();
+
+        // 3. Struk historis tetap memakai footer snapshot saat transaksi dibuat
+        $waService = app(\App\Modules\Sales\Application\Services\WhatsAppService::class);
+        $historicalText = $waService->formatReceiptText($sale1->load(['items', 'customer', 'user', 'paymentAllocations.payment.paymentMethod']));
+        $this->assertStringContainsString('Diskon Member VIP 2026', $historicalText);
+
+        // 4. Transaksi baru setelah downgrade menggunakan template standar SalamPOS (tanpa footer berbayar)
+        $res2 = $this->postJson('/api/v2/pos/checkout', [
+            'branch_id' => 1,
+            'warehouse_id' => (int) $balance->warehouse_id,
+            'items' => [['product_variant_id' => $variant->id, 'quantity' => 1, 'unit_price' => $price]],
+            'payments' => [['payment_method_id' => $paymentMethod->id, 'tender_amount' => $price]],
+        ])->assertStatus(201);
+
+        $sale2 = \App\Modules\Sales\Domain\Models\Sale::withoutGlobalScopes()->findOrFail((int) $res2->json('data.id'));
+        $this->assertSame('salampos_standard', $sale2->receipt_snapshot['template_type']);
+        $this->assertSame('Terima kasih telah berbelanja!', $sale2->receipt_snapshot['receipt_footer']);
+        $this->assertNull($sale2->receipt_snapshot['logo_path']);
+
+        // 5. Transaksi lama tanpa snapshot (null) tetap aman tanpa backfill paksa
+        $sale1->receipt_snapshot = null;
+        $legacyText = $waService->formatReceiptText($sale1);
+        $this->assertStringNotContainsString('Diskon Member VIP 2026', $legacyText);
+        $this->assertStringContainsString('Terima kasih telah berbelanja!', $legacyText);
+    }
 }

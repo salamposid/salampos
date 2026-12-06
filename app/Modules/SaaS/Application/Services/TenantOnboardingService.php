@@ -158,56 +158,44 @@ class TenantOnboardingService
                 ]);
             }
 
-            // 5. Paket Langganan (Subscription Plan & Tenant Subscription)
-            $planCatalog = [
-                'TRIAL' => [
-                    'name' => 'Uji Coba Gratis 14 Hari',
-                    'description' => 'Akses penuh fitur Pro selama 14 hari tanpa biaya.',
-                    'price_monthly' => 0,
-                    'price_yearly' => 0,
-                ],
-                'STARTER' => [
-                    'name' => 'Paket Starter',
-                    'description' => '1 Cabang Toko, 2 Kasir, POS Kasir Cepat.',
-                    'price_monthly' => 150000,
-                    'price_yearly' => 1500000,
-                ],
-                'PRO' => [
-                    'name' => 'Paket Pro Bisnis',
-                    'description' => 'Hingga 3 Cabang, Multi-gudang, CRM & Limit Tempo.',
-                    'price_monthly' => 250000,
-                    'price_yearly' => 2500000,
-                ],
-            ];
-
-            if (!isset($planCatalog[$planCode])) {
-                $planCode = 'TRIAL';
+            // 5. Paket Langganan (wajib tersedia, aktif, dan valid di subscription_plans)
+            $requestedPlanCode = strtoupper(trim((string) $planCode));
+            if ($requestedPlanCode === '') {
+                $requestedPlanCode = 'TRIAL';
             }
 
-            $plan = DB::table('subscription_plans')->where('code', $planCode)->first();
-            if (!$plan) {
-                $planMeta = $planCatalog[$planCode];
-                $planId = DB::table('subscription_plans')->insertGetId([
-                    'code' => $planCode,
-                    'name' => $planMeta['name'],
-                    'description' => $planMeta['description'],
-                    'price_monthly' => $planMeta['price_monthly'],
-                    'price_yearly' => $planMeta['price_yearly'],
-                    'is_active' => true,
-                    'created_at' => now(),
-                    'updated_at' => now(),
+            $plan = DB::table('subscription_plans')->where('code', $requestedPlanCode)->first();
+            $isAvailableForNew = $plan && property_exists($plan, 'is_available_for_new')
+                ? (bool) $plan->is_available_for_new
+                : (bool) $plan;
+
+            if (!$plan || !(bool) $plan->is_active || !$isAvailableForNew) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'plan_code' => ["Paket {$requestedPlanCode} tidak tersedia untuk pendaftaran baru."],
                 ]);
-                $plan = DB::table('subscription_plans')->where('id', $planId)->first();
             }
 
-            $isTrial = $planCode === 'TRIAL';
-            $trialDays = (int) (DB::table('plan_entitlements')
-                ->where('subscription_plan_id', $plan->id)
-                ->where('entitlement_key', 'trial_days')
-                ->value('entitlement_value') ?? 14);
-            $trialDays = max(1, $trialDays);
+            $isTrial = $requestedPlanCode === 'TRIAL';
+            $isFree = $requestedPlanCode === 'FREE';
             $subStart = now();
-            $subEnd = $isTrial ? now()->addDays($trialDays) : now()->addMonth();
+            $subEnd = null;
+
+            if ($isTrial) {
+                $rawTrialDays = DB::table('plan_entitlements')
+                    ->where('subscription_plan_id', $plan->id)
+                    ->where('entitlement_key', 'trial_days')
+                    ->value('entitlement_value');
+
+                $trialDays = is_numeric($rawTrialDays) ? (int) $rawTrialDays : 0;
+                if ($trialDays <= 0) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'plan_code' => ['Konfigurasi durasi paket TRIAL belum valid (trial_days harus > 0).'],
+                    ]);
+                }
+                $subEnd = now()->addDays($trialDays);
+            } elseif (!$isFree) {
+                $subEnd = now()->addMonth();
+            }
 
             $subscriptionId = DB::table('tenant_subscriptions')->insertGetId([
                 'tenant_id' => $tenantId,
@@ -216,7 +204,7 @@ class TenantOnboardingService
                 'end_date' => $subEnd,
                 'billing_cycle' => 'monthly',
                 'status' => $isTrial ? 'trial' : 'active',
-                'auto_renew' => true,
+                'auto_renew' => !$isFree,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);

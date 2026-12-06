@@ -355,14 +355,28 @@ class StoreSettingsController
             'logo' => ['nullable', 'image', 'max:2048'],
         ]);
 
-        if ($request->hasFile('logo') && !$entitlementService->hasFeature($tenantId, 'store.logo')) {
-            return ApiResponse::error(
-                title: 'Fitur Tidak Termasuk dalam Paket',
-                message: 'Paket langganan atau add-on toko Anda belum mencakup fitur unggah Logo Toko Kustom (store.logo).',
-                statusCode: Response::HTTP_FORBIDDEN,
-                errorCode: 'FEATURE_NOT_AVAILABLE',
-                errors: ['feature_keys' => ['store.logo']]
-            );
+        if ($request->hasFile('logo')) {
+            if (!$entitlementService->hasFeature($tenantId, 'store.logo')) {
+                return ApiResponse::error(
+                    title: 'Fitur Tidak Termasuk dalam Paket',
+                    message: 'Paket langganan atau add-on toko Anda belum mencakup fitur unggah Logo Toko Kustom (store.logo).',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'FEATURE_NOT_AVAILABLE',
+                    errors: ['feature_keys' => ['store.logo']]
+                );
+            }
+
+            $metering = app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class);
+            $maxStorageGb = (float) $entitlementService->getQuota($tenantId, 'max_storage_gb');
+            $incomingSize = (int) ($request->file('logo')->getSize() ?? 0);
+            if ($storageErr = $metering->checkStorageQuota($tenantId, $incomingSize, $maxStorageGb)) {
+                return ApiResponse::error(
+                    title: $storageErr['title'],
+                    message: $storageErr['message'],
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: $storageErr['code']
+                );
+            }
         }
 
         $oldMeta = $this->getJsonSetting($tenantId, 'store_operational_settings', [
@@ -397,17 +411,49 @@ class StoreSettingsController
             'updated_at' => now(),
         ];
 
+        $newLogoPath = null;
+        $newLogoBytes = 0;
+        $oldLogoPath = $oldTenant?->logo;
+        $metering = app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class);
+
         if ($request->hasFile('logo')) {
-            $path = $request->file('logo')->store("tenants/{$tenantId}/branding", 'public');
-            $updateData['logo'] = $path;
+            // 1. Simpan file logo baru terlebih dahulu
+            $newLogoPath = $request->file('logo')->store("tenants/{$tenantId}/branding", 'public');
+            $newLogoBytes = (int) ($request->file('logo')->getSize() ?? 0);
+            $updateData['logo'] = $newLogoPath;
         }
 
-        DB::table('tenants')->where('id', $tenantId)->update($updateData);
+        // 2. Jalankan pembaruan DB dan counter storage baru dalam transaksi
+        try {
+            DB::transaction(function () use ($tenantId, $updateData, $validated, $oldMeta, $newLogoPath, $newLogoBytes, $metering) {
+                DB::table('tenants')->where('id', $tenantId)->update($updateData);
 
-        $this->putJsonSetting($tenantId, 'store_operational_settings', [
-            'slogan' => array_key_exists('slogan', $validated) ? ($validated['slogan'] ?? '') : ($oldMeta['slogan'] ?? ''),
-            'receipt_footer' => array_key_exists('receipt_footer', $validated) ? ($validated['receipt_footer'] ?? '') : ($oldMeta['receipt_footer'] ?? ''),
-        ]);
+                $this->putJsonSetting($tenantId, 'store_operational_settings', [
+                    'slogan' => array_key_exists('slogan', $validated) ? ($validated['slogan'] ?? '') : ($oldMeta['slogan'] ?? ''),
+                    'receipt_footer' => array_key_exists('receipt_footer', $validated) ? ($validated['receipt_footer'] ?? '') : ($oldMeta['receipt_footer'] ?? ''),
+                ]);
+
+                if ($newLogoPath !== null && $newLogoBytes > 0) {
+                    $metering->recordStorageDelta($tenantId, $newLogoBytes);
+                }
+            });
+        } catch (\Throwable $e) {
+            // 3. Jika transaksi DB gagal, hapus file logo baru sebagai kompensasi
+            if ($newLogoPath && \Illuminate\Support\Facades\Storage::disk('public')->exists($newLogoPath)) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($newLogoPath);
+            }
+            throw $e;
+        }
+
+        // 4 & 5. Setelah commit berhasil, hapus logo lama dan kurangi counter hanya jika penghapusan berhasil
+        if ($newLogoPath !== null && !empty($oldLogoPath) && $oldLogoPath !== $newLogoPath) {
+            if (\Illuminate\Support\Facades\Storage::disk('public')->exists($oldLogoPath)) {
+                $oldLogoBytes = (int) \Illuminate\Support\Facades\Storage::disk('public')->size($oldLogoPath);
+                if (\Illuminate\Support\Facades\Storage::disk('public')->delete($oldLogoPath) && $oldLogoBytes > 0) {
+                    $metering->recordStorageDelta($tenantId, -$oldLogoBytes);
+                }
+            }
+        }
 
         TenantAuditLogger::logInternal(
             $request,
@@ -451,6 +497,10 @@ class StoreSettingsController
 
         $plans = DB::table('subscription_plans')
             ->where('is_active', true)
+            ->when(
+                Schema::hasColumn('subscription_plans', 'is_available_for_new'),
+                fn ($q) => $q->where('is_available_for_new', true)
+            )
             ->orderBy('price_monthly')
             ->get()
             ->map(function ($plan) use ($allModules) {
@@ -988,6 +1038,26 @@ class StoreSettingsController
                     message: 'Admin cabang tidak dapat mengubah karyawan dari cabang lain.',
                     statusCode: Response::HTTP_FORBIDDEN,
                     errorCode: 'ERR_BRANCH_FORBIDDEN'
+                );
+            }
+        }
+
+        $oldRole = strtolower((string) $user->role);
+        $newRole = strtolower((string) $validated['role']);
+        $oldStatus = strtolower((string) $user->status);
+        $newStatus = strtolower((string) $validated['status']);
+
+        $oldQuotaGroup = $oldRole === 'cashier' ? 'cashiers' : 'staff';
+        $newQuotaGroup = $newRole === 'cashier' ? 'cashiers' : 'staff';
+
+        if ($newStatus === 'active' && ($oldStatus !== 'active' || $oldQuotaGroup !== $newQuotaGroup)) {
+            $entitlementService = app(TenantEntitlementService::class);
+            if ($quotaErr = $entitlementService->checkQuota($tenantId, $newQuotaGroup)) {
+                return ApiResponse::error(
+                    title: $quotaErr['title'],
+                    message: $quotaErr['message'],
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: $quotaErr['code']
                 );
             }
         }

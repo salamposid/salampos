@@ -142,12 +142,14 @@ class TenantEntitlementService
             ->join('users as u', 'u.id', '=', 'tu.user_id')
             ->where('tu.tenant_id', $tenantId)
             ->where('tu.membership_status', 'active')
+            ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
             ->whereRaw("LOWER(COALESCE(u.role, '')) = 'cashier'")
             ->count();
         $usedStaff = DB::table('tenant_users as tu')
             ->join('users as u', 'u.id', '=', 'tu.user_id')
             ->where('tu.tenant_id', $tenantId)
             ->where('tu.membership_status', 'active')
+            ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
             ->whereRaw("LOWER(COALESCE(u.role, '')) != 'cashier'")
             ->count();
         $usedProducts = DB::table('products')->where('tenant_id', $tenantId)->count();
@@ -160,7 +162,11 @@ class TenantEntitlementService
         if ($tenant && $tenant->status === 'suspended') {
             $lifecycleState = 'suspended';
         } elseif ($subscription) {
-            if (in_array((string) $subscription->status, ['suspended', 'expired', 'cancelled'], true)) {
+            $isFreePlan = strtoupper((string) ($subscription->plan_code ?? '')) === 'FREE';
+            if ($isFreePlan) {
+                $lifecycleState = 'active';
+                $daysRemaining = null;
+            } elseif (in_array((string) $subscription->status, ['suspended', 'expired', 'cancelled'], true)) {
                 $lifecycleState = 'suspended';
                 $daysRemaining = 0;
             } elseif (!empty($subscription->end_date)) {
@@ -207,6 +213,14 @@ class TenantEntitlementService
             $modulesMap[$m->code] = $enabled;
         }
 
+        $metering = app(CapacityMeteringService::class);
+        $usedStorageGb = round($metering->getStorageUsedBytes($tenantId) / (1024 * 1024 * 1024), 4);
+        $maxStorageGb = $subscription ? (float) ($entitlements['max_storage_gb'] ?? 0) : 0;
+        $maxStorageGb = max(0, $maxStorageGb + (float) ($capacityDeltas['max_storage_gb'] ?? 0) + (float) ($quotaOverrideDeltas['max_storage_gb'] ?? 0));
+        $usedTransactions = $metering->getMonthlyTransactionCount($tenantId);
+        $maxTransactions = $subscription ? (int) ($entitlements['max_transactions'] ?? 0) : 0;
+        $maxTransactions = max(0, $maxTransactions + (int) round($capacityDeltas['max_transactions'] ?? 0) + (int) round($quotaOverrideDeltas['max_transactions'] ?? 0));
+
         return [
             'tenant_id' => $tenantId,
             'lifecycle_state' => $lifecycleState,
@@ -238,6 +252,10 @@ class TenantEntitlementService
                 'max_staff' => $maxStaff,
                 'used_staff' => $usedStaff,
                 'addon_extra_staff' => 0,
+                'max_storage_gb' => $this->normalizeNumber($maxStorageGb),
+                'used_storage_gb' => $usedStorageGb,
+                'max_transactions' => $maxTransactions,
+                'used_transactions' => $usedTransactions,
             ],
             'modules' => $modulesMap,
         ];
@@ -298,6 +316,23 @@ class TenantEntitlementService
                 'title' => 'Kuota Staf Tercapai',
                 'message' => "Batas maksimal staf non-kasir untuk paket Anda adalah {$q['max_staff']} akun (terpakai {$q['used_staff']}). Silakan upgrade paket atau tambah Add-On staf.",
             ];
+        }
+
+        if ($resource === 'storage' && ($q['max_storage_gb'] ?? 0) > 0) {
+            if ($storageErr = app(CapacityMeteringService::class)->checkStorageQuota($tenantId, 0, (float) $q['max_storage_gb'])) {
+                return $storageErr;
+            }
+        }
+
+        if ($resource === 'transactions' && ($q['max_transactions'] ?? 0) > 0) {
+            $usedTx = app(CapacityMeteringService::class)->getMonthlyTransactionCount($tenantId);
+            if ($usedTx >= (int) $q['max_transactions']) {
+                return [
+                    'code' => 'ERR_QUOTA_TRANSACTION_EXCEEDED',
+                    'title' => 'Kuota Transaksi Bulanan Tercapai',
+                    'message' => "Kuota transaksi bulanan toko Anda telah mencapai batas paket ({$usedTx} / {$q['max_transactions']} transaksi). Silakan upgrade paket atau tambah Add-On transaksi.",
+                ];
+            }
         }
 
         return null;
@@ -401,9 +436,38 @@ class TenantEntitlementService
             'max_cashiers' => true,
             'max_products' => true,
             'max_staff' => true,
-            'max_storage_gb' => false,
+            'max_storage_gb' => true,
             'max_api_requests' => false,
-            'max_transactions' => false,
+            'max_transactions' => true,
+        ];
+
+        $metering = app(CapacityMeteringService::class);
+        $storageBytes = $metering->getStorageUsedBytes($tenantId);
+        $storageGbUsed = round($storageBytes / (1024 * 1024 * 1024), 4);
+        $monthlyTxUsed = $metering->getMonthlyTransactionCount($tenantId);
+        $monthlyApiUsed = $metering->getMonthlyApiRequests($tenantId);
+
+        $usedCounts = [
+            'max_branches' => DB::table('branches')->where('tenant_id', $tenantId)->count(),
+            'max_warehouses' => DB::table('warehouses')->where('tenant_id', $tenantId)->count(),
+            'max_cashiers' => DB::table('tenant_users as tu')
+                ->join('users as u', 'u.id', '=', 'tu.user_id')
+                ->where('tu.tenant_id', $tenantId)
+                ->where('tu.membership_status', 'active')
+                ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
+                ->whereRaw("LOWER(COALESCE(u.role, '')) = 'cashier'")
+                ->count(),
+            'max_staff' => DB::table('tenant_users as tu')
+                ->join('users as u', 'u.id', '=', 'tu.user_id')
+                ->where('tu.tenant_id', $tenantId)
+                ->where('tu.membership_status', 'active')
+                ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
+                ->whereRaw("LOWER(COALESCE(u.role, '')) != 'cashier'")
+                ->count(),
+            'max_products' => DB::table('products')->where('tenant_id', $tenantId)->count(),
+            'max_storage_gb' => $storageGbUsed,
+            'max_transactions' => $monthlyTxUsed,
+            'max_api_requests' => $monthlyApiUsed,
         ];
 
         $allKeys = collect(array_keys($defaultBases))
@@ -435,6 +499,15 @@ class TenantEntitlementService
                 ? 0
                 : max(0, $base + $legacyExtra + $addonExtra + $overrideAdj);
 
+            $usedVal = $usedCounts[$key] ?? 0;
+            $effectiveNorm = $this->normalizeNumber($rawEffective);
+            $pct = (!$isUnlimited && $effectiveNorm > 0)
+                ? round(($usedVal / $effectiveNorm) * 100, 1)
+                : 0;
+            $status = $isUnlimited || $effectiveNorm <= 0
+                ? 'unlimited'
+                : ($usedVal >= $effectiveNorm ? 'exceeded' : ($pct >= 80 ? 'warning' : 'normal'));
+
             $summary[$key] = [
                 'quota_key' => $key,
                 'base_plan' => $this->normalizeNumber($base),
@@ -443,7 +516,10 @@ class TenantEntitlementService
                 'override_adjustment' => $this->normalizeNumber($overrideAdj),
                 'is_unlimited' => $isUnlimited,
                 'metering_ready' => $meteringReadyKeys[$key] ?? false,
-                'effective' => $this->normalizeNumber($rawEffective),
+                'effective' => $effectiveNorm,
+                'used' => $usedVal,
+                'percentage' => $pct,
+                'status' => $status,
             ];
         }
 
@@ -520,7 +596,13 @@ class TenantEntitlementService
                     'plan_code' => $subscription->plan_code,
                     'plan_name' => $subscription->plan_name,
                 ];
-            } elseif ($isEligible && $planIsUsable && !$hasPlanFeatureRules && !$isCoreFeature) {
+            } elseif (
+                $isEligible
+                && $planIsUsable
+                && !$hasPlanFeatureRules
+                && !$isCoreFeature
+                && strtoupper((string) ($subscription->plan_code ?? '')) !== 'FREE'
+            ) {
                 $sources[] = [
                     'source' => 'legacy_plan_fallback',
                     'plan_code' => $subscription->plan_code,

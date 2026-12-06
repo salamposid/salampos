@@ -17,12 +17,16 @@ class SubscriptionPlan extends Model
         'price_monthly',
         'price_yearly',
         'is_active',
+        'is_available_for_new',
+        'sort_order',
     ];
 
     protected $casts = [
         'price_monthly' => 'float',
         'price_yearly' => 'float',
         'is_active' => 'boolean',
+        'is_available_for_new' => 'boolean',
+        'sort_order' => 'integer',
     ];
 
     public function planFeatures(): HasMany

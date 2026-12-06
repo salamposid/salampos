@@ -61,6 +61,16 @@ interface SaleHistoryItem {
   grand_total: number;
   paid_amount: number;
   change_amount: number;
+  receipt_snapshot?: {
+    store_name?: string;
+    branch_name?: string;
+    store_address?: string;
+    store_phone?: string;
+    slogan?: string;
+    receipt_footer?: string;
+    logo_path?: string | null;
+    template_type?: string;
+  } | null;
   receivable?: {
     receivable_number?: string;
     issue_date?: string;
@@ -193,6 +203,7 @@ export const SalesHistoryScreen: React.FC = () => {
         grand_total: Number(s.grand_total ?? 0),
         paid_amount: Number(s.paid_amount ?? 0),
         change_amount: Number(s.change_amount ?? 0),
+        receipt_snapshot: s.receipt_snapshot ?? null,
         receivable: s.receivable || null,
         items: (s.items || []).map((i: any) => ({
           id: i.id,
@@ -334,13 +345,14 @@ export const SalesHistoryScreen: React.FC = () => {
       sale.payment_status === 'unpaid' ||
       sale.payment_status === 'partially_paid';
 
+    const snap = sale.receipt_snapshot;
     return {
-      storeName: storeInfo.storeName,
-      branchName: storeInfo.branchName,
-      slogan: storeInfo.slogan,
-      storeAddress: storeInfo.storeAddress,
-      storePhone: storeInfo.storePhone,
-      receiptFooter: storeInfo.receiptFooter,
+      storeName: snap?.store_name || storeInfo.storeName,
+      branchName: snap?.branch_name || storeInfo.branchName,
+      slogan: snap ? (snap.slogan ?? '') : storeInfo.slogan,
+      storeAddress: snap ? (snap.store_address ?? '') : storeInfo.storeAddress,
+      storePhone: snap ? (snap.store_phone ?? '') : storeInfo.storePhone,
+      receiptFooter: snap?.receipt_footer || storeInfo.receiptFooter,
       isReprint,
       invoice_number: sale.invoice_number,
       sale_date: sale.sale_date_iso || sale.created_at || new Date().toISOString(),

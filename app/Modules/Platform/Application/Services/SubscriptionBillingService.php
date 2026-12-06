@@ -41,6 +41,21 @@ class SubscriptionBillingService
             ]);
         }
 
+        $isAvailableForNew = property_exists($plan, 'is_available_for_new') ? (bool) $plan->is_available_for_new : true;
+        if (!$isAvailableForNew) {
+            $isExistingSubscriber = DB::table('tenant_subscriptions')
+                ->where('tenant_id', $tenantId)
+                ->where('subscription_plan_id', $plan->id)
+                ->whereIn('status', ['active', 'trial'])
+                ->exists();
+
+            if (!$isExistingSubscriber) {
+                throw ValidationException::withMessages([
+                    'subscription_plan_id' => ['Paket langganan ini sudah tidak tersedia untuk pembelian baru.'],
+                ]);
+            }
+        }
+
         return DB::transaction(function () use (
             $tenantId,
             $plan,
@@ -746,7 +761,14 @@ class SubscriptionBillingService
             : 0;
 
         $expiredSubscriptions = 0;
+        $trialTransitionedToFree = 0;
+        $freePlan = DB::table('subscription_plans')
+            ->where('code', 'FREE')
+            ->where('is_active', true)
+            ->first();
+
         $candidateSubs = DB::table('tenant_subscriptions as ts')
+            ->leftJoin('subscription_plans as sp', 'sp.id', '=', 'ts.subscription_plan_id')
             ->leftJoin('plan_entitlements as pe', function ($join) {
                 $join->on('pe.subscription_plan_id', '=', 'ts.subscription_plan_id')
                     ->where('pe.entitlement_key', '=', 'grace_period_days');
@@ -754,13 +776,97 @@ class SubscriptionBillingService
             ->whereIn('ts.status', ['active', 'trial'])
             ->whereNotNull('ts.end_date')
             ->where('ts.end_date', '<', $now)
-            ->select('ts.id', 'ts.end_date', 'pe.entitlement_value as grace_days')
+            ->select('ts.id', 'ts.tenant_id', 'ts.status', 'ts.end_date', 'sp.code as plan_code', 'pe.entitlement_value as grace_days')
             ->get();
 
         foreach ($candidateSubs as $sub) {
+            $planCode = strtoupper((string) ($sub->plan_code ?? ''));
+            if ($planCode === 'FREE') {
+                continue;
+            }
+
             $graceDays = max(0, (int) ($sub->grace_days ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS));
             $graceEnd = Carbon::parse($sub->end_date)->addDays($graceDays);
-            if ($now->gt($graceEnd)) {
+            if (!$now->gt($graceEnd)) {
+                continue;
+            }
+
+            $isTrialSub = $sub->status === 'trial' || $planCode === 'TRIAL';
+
+            if ($isTrialSub) {
+                // Jangan pindahkan ke FREE jika tenant memiliki invoice upgrade/pembayaran yang masih diproses
+                $hasInProgressPayment = Schema::hasTable('saas_invoices') && DB::table('saas_invoices')
+                    ->where('tenant_id', $sub->tenant_id)
+                    ->where(function ($q) use ($now) {
+                        $q->where('status', 'pending_verification')
+                            ->orWhere(function ($q2) use ($now) {
+                                $q2->whereIn('status', ['unpaid', 'pending', 'waiting_verification'])
+                                    ->where(function ($q3) use ($now) {
+                                        $q3->whereNotNull('proof_path')
+                                            ->orWhereNull('due_date')
+                                            ->orWhere('due_date', '>=', $now);
+                                    });
+                            });
+                    })
+                    ->exists();
+
+                if ($hasInProgressPayment) {
+                    continue;
+                }
+
+                DB::transaction(function () use ($sub, $freePlan, $now, &$expiredSubscriptions, &$trialTransitionedToFree) {
+                    $locked = DB::table('tenant_subscriptions')
+                        ->where('id', $sub->id)
+                        ->whereIn('status', ['active', 'trial'])
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$locked) {
+                        return;
+                    }
+
+                    $expiredSubscriptions += DB::table('tenant_subscriptions')
+                        ->where('id', $sub->id)
+                        ->update([
+                            'status' => 'expired',
+                            'updated_at' => $now,
+                        ]);
+
+                    if ($freePlan) {
+                        $alreadyFree = DB::table('tenant_subscriptions')
+                            ->where('tenant_id', $sub->tenant_id)
+                            ->where('subscription_plan_id', $freePlan->id)
+                            ->where('status', 'active')
+                            ->exists();
+
+                        if (!$alreadyFree) {
+                            DB::table('tenant_subscriptions')->insert([
+                                'tenant_id' => $sub->tenant_id,
+                                'subscription_plan_id' => $freePlan->id,
+                                'start_date' => $now,
+                                'end_date' => null,
+                                'billing_cycle' => 'monthly',
+                                'status' => 'active',
+                                'auto_renew' => false,
+                                'created_at' => $now,
+                                'updated_at' => $now,
+                            ]);
+                            $trialTransitionedToFree++;
+
+                            \App\Modules\SaaS\Application\Services\TenantAuditLogger::logPlatform(
+                                request: null,
+                                tenantId: (int) $sub->tenant_id,
+                                action: 'TRIAL_EXPIRED_TO_FREE',
+                                description: "Masa percobaan (Trial) tenant #{$sub->tenant_id} telah berakhir; langganan dialihkan otomatis ke paket FREE permanen.",
+                                severity: 'important',
+                                subjectType: 'TenantSubscription',
+                                subjectId: (int) $sub->id
+                            );
+                        }
+                    }
+                });
+            } else {
+                // Langganan berbayar yang berakhir menjadi expired (tidak otomatis menjadi FREE)
                 $expiredSubscriptions += DB::table('tenant_subscriptions')
                     ->where('id', $sub->id)
                     ->whereIn('status', ['active', 'trial'])
@@ -775,6 +881,7 @@ class SubscriptionBillingService
             'expired_invoices' => $expiredInvoices,
             'expired_addons' => $expiredAddons,
             'expired_subscriptions' => $expiredSubscriptions,
+            'trial_transitioned_to_free' => $trialTransitionedToFree,
         ];
     }
 
@@ -905,8 +1012,8 @@ class SubscriptionBillingService
             ->orderByDesc('id')
             ->first();
 
-        $isSameActivePlan = $sub
-            && (int) $sub->subscription_plan_id === $planId
+        $isSamePlan = $sub && (int) $sub->subscription_plan_id === $planId;
+        $isSameActivePlan = $isSamePlan
             && $sub->status === 'active'
             && $sub->end_date
             && Carbon::parse($sub->end_date)->isFuture();
@@ -915,15 +1022,26 @@ class SubscriptionBillingService
         $newEndDate = $baseDate->copy()->addMonths(max(1, $durationMonths));
         $cycle = $durationMonths >= 12 ? 'yearly' : 'monthly';
 
-        if ($sub) {
+        if ($isSamePlan) {
+            // Perpanjangan / re-aktivasi pada paket yang sama: perbarui baris existing agar tidak ada duplikasi
             DB::table('tenant_subscriptions')->where('id', $sub->id)->update([
-                'subscription_plan_id' => $planId,
                 'billing_cycle' => $cycle,
                 'status' => 'active',
                 'end_date' => $newEndDate,
+                'auto_renew' => true,
                 'updated_at' => now(),
             ]);
         } else {
+            // Perpindahan paket (mis. TRIAL -> BUSINESS, FREE -> BUSINESS, BUSINESS -> STARTER):
+            // Tutup subscription aktif/trial sebelumnya sebagai expired agar riwayat tetap utuh
+            DB::table('tenant_subscriptions')
+                ->where('tenant_id', $invoice->tenant_id)
+                ->whereIn('status', ['active', 'trial'])
+                ->update([
+                    'status' => 'expired',
+                    'updated_at' => now(),
+                ]);
+
             DB::table('tenant_subscriptions')->insert([
                 'tenant_id' => $invoice->tenant_id,
                 'subscription_plan_id' => $planId,

@@ -476,7 +476,18 @@ class ProductCatalogController
                 ]);
 
                 if ($request->hasFile('image')) {
+                    $metering = app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class);
+                    $maxStorageGb = (float) app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+                        ->getQuota($tenantId, 'max_storage_gb');
+                    $imgSize = (int) ($request->file('image')->getSize() ?? 0);
+                    if ($storageErr = $metering->checkStorageQuota($tenantId, $imgSize, $maxStorageGb)) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'image' => [$storageErr['message']],
+                        ]);
+                    }
+
                     $storedImagePath = $request->file('image')->store("tenants/{$tenantId}/products", 'public');
+                    $metering->recordStorageDelta($tenantId, $imgSize);
                     DB::table('product_media')->insert([
                         'tenant_id' => $tenantId,
                         'product_id' => $product->id,
@@ -618,24 +629,26 @@ class ProductCatalogController
             );
         }
 
+        $metering = app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class);
+        $maxStorageGb = (float) app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+            ->getQuota($tenantId, 'max_storage_gb');
+        $incomingSize = (int) ($request->file('image')->getSize() ?? 0);
+        if ($storageErr = $metering->checkStorageQuota($tenantId, $incomingSize, $maxStorageGb)) {
+            return ApiResponse::error(
+                title: $storageErr['title'],
+                message: $storageErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $storageErr['code']
+            );
+        }
+
         $oldMedia = DB::table('product_media')
             ->where('tenant_id', $tenantId)
             ->where('product_id', $product->id)
             ->where('media_type', 'image')
             ->get();
 
-        foreach ($oldMedia as $media) {
-            if ($media->file_path && Storage::disk('public')->exists($media->file_path)) {
-                Storage::disk('public')->delete($media->file_path);
-            }
-        }
-
-        DB::table('product_media')
-            ->where('tenant_id', $tenantId)
-            ->where('product_id', $product->id)
-            ->where('media_type', 'image')
-            ->delete();
-
+        // 1. Simpan file baru terlebih dahulu sebelum mengubah DB atau menghapus file lama
         $path = $request->file('image')->store("tenants/{$tenantId}/products", 'public');
 
         $defaultVariantId = DB::table('product_variants')
@@ -644,17 +657,56 @@ class ProductCatalogController
             ->orderByDesc('is_default')
             ->value('id');
 
-        DB::table('product_media')->insert([
-            'tenant_id' => $tenantId,
-            'product_id' => $product->id,
-            'product_variant_id' => $defaultVariantId,
-            'file_path' => $path,
-            'media_type' => 'image',
-            'is_primary' => true,
-            'sort_order' => 0,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        // 2. Perbarui referensi DB & tambahkan counter storage baru dalam transaksi
+        try {
+            DB::transaction(function () use ($tenantId, $product, $defaultVariantId, $path, $metering, $incomingSize) {
+                DB::table('product_media')
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $product->id)
+                    ->where('media_type', 'image')
+                    ->delete();
+
+                DB::table('product_media')->insert([
+                    'tenant_id' => $tenantId,
+                    'product_id' => $product->id,
+                    'product_variant_id' => $defaultVariantId,
+                    'file_path' => $path,
+                    'media_type' => 'image',
+                    'is_primary' => true,
+                    'sort_order' => 0,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                $product->update([
+                    'image_url' => "/api/v2/catalog/products/{$product->id}/image?v=" . time(),
+                ]);
+
+                if ($incomingSize > 0) {
+                    $metering->recordStorageDelta($tenantId, $incomingSize);
+                }
+            });
+        } catch (\Throwable $e) {
+            // 3. Jika transaksi DB gagal, hapus file baru sebagai kompensasi agar tidak menjadi orphan
+            if ($path && Storage::disk('public')->exists($path)) {
+                Storage::disk('public')->delete($path);
+            }
+            throw $e;
+        }
+
+        // 4 & 5. Setelah commit berhasil, hapus file lama; kurangi counter hanya jika penghapusan berhasil
+        $deletedBytes = 0;
+        foreach ($oldMedia as $media) {
+            if ($media->file_path && Storage::disk('public')->exists($media->file_path)) {
+                $size = (int) Storage::disk('public')->size($media->file_path);
+                if (Storage::disk('public')->delete($media->file_path)) {
+                    $deletedBytes += $size;
+                }
+            }
+        }
+        if ($deletedBytes > 0) {
+            $metering->recordStorageDelta($tenantId, -$deletedBytes);
+        }
 
         $imageUrl = "/api/v2/catalog/products/{$product->id}/image?v=" . time();
         $product->update(['image_url' => $imageUrl]);

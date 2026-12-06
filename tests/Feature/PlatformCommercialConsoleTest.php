@@ -179,8 +179,8 @@ class PlatformCommercialConsoleTest extends TestCase
             'is_sellable' => true,
         ])->assertStatus(200);
 
-        // 7. Capacity Add-on tanpa metering & Functional Add-on tanpa implementasi tidak bisa diaktifkan untuk dijual
-        foreach (['CAP-STAFF', 'CAP-STORAGE', 'CAP-API', 'CAP-TRANSACTION'] as $code) {
+        // 7. Capacity Add-on tanpa metering (CAP-API) & Functional Add-on tanpa implementasi tidak bisa diaktifkan untuk dijual
+        foreach (['CAP-API'] as $code) {
             $cap = AddonProduct::where('addon_code', $code)->firstOrFail();
             $this->putJson("/api/v2/platform/commercial/addons/{$cap->id}", [
                 'name' => $cap->name,
@@ -280,5 +280,135 @@ class PlatformCommercialConsoleTest extends TestCase
             ->assertStatus(200);
 
         $this->assertDatabaseMissing('subscription_plans', ['id' => $custom->id]);
+    }
+
+    public function test_create_plan_validates_unique_code_updates_quotas_tiers_availability_and_records_history(): void
+    {
+        $superAdmin = $this->createUserWithRole('super_admin');
+        Sanctum::actingAs($superAdmin);
+
+        $code = 'GROWTH_' . strtoupper(Str::random(4));
+
+        // 1. Tambah paket baru berhasil, default tidak aktif & tidak tersedia untuk pelanggan baru
+        $createRes = $this->postJson('/api/v2/platform/commercial/plans', [
+            'code' => $code,
+            'name' => 'Paket Growth',
+            'description' => 'Paket pertumbuhan UMKM',
+            'price_monthly' => 300000,
+            'price_yearly' => 3000000,
+            'quotas' => [
+                'max_branches' => 4,
+                'max_warehouses' => 4,
+                'max_cashiers' => 8,
+                'max_staff' => 5,
+                'max_products' => 2500,
+                'grace_period_days' => 7,
+            ],
+            'reason' => 'Peluncuran paket Growth Q4',
+        ])->assertStatus(201);
+
+        $planId = (int) $createRes->json('data.id');
+        $this->assertFalse((bool) $createRes->json('data.is_active'));
+        $this->assertFalse((bool) $createRes->json('data.is_available_for_new'));
+
+        // 2. Kode duplikat ditolak (422)
+        $this->postJson('/api/v2/platform/commercial/plans', [
+            'code' => $code,
+            'name' => 'Duplicate',
+            'price_monthly' => 100000,
+            'price_yearly' => 1000000,
+        ])->assertStatus(422);
+
+        // 3. Buat invoice historis dulu, lalu ubah harga/kuota/billing_tiers/availability -> invoice historis tetap utuh
+        DB::table('subscription_plans')->where('id', $planId)->update(['is_active' => true, 'is_available_for_new' => true]);
+        $tenantId = (int) DB::table('tenants')->value('id');
+        $billingService = app(SubscriptionBillingService::class);
+        $invoice = $billingService->createSubscriptionInvoice($tenantId, $planId, 1);
+        $invoiceItemBefore = DB::table('saas_invoice_items')->where('saas_invoice_id', $invoice->id)->first();
+
+        $this->putJson("/api/v2/platform/commercial/plans/{$planId}", [
+            'name' => 'Paket Growth Plus',
+            'description' => 'Updated desc',
+            'price_monthly' => 350000,
+            'price_yearly' => 3500000,
+            'is_active' => true,
+            'is_available_for_new' => false,
+            'quotas' => [
+                'max_branches' => 6,
+                'max_warehouses' => 6,
+                'max_cashiers' => 12,
+                'max_staff' => 8,
+                'max_products' => 5000,
+                'grace_period_days' => 10,
+            ],
+            'billing_tiers' => [
+                ['months' => 1, 'discount_type' => 'percent', 'discount_value' => 0, 'is_active' => true],
+                ['months' => 3, 'discount_type' => 'percent', 'discount_value' => 7, 'is_active' => true],
+                ['months' => 6, 'discount_type' => 'percent', 'discount_value' => 12, 'is_active' => true],
+                ['months' => 12, 'discount_type' => 'percent', 'discount_value' => 20, 'is_active' => true],
+                ['months' => 24, 'discount_type' => 'percent', 'discount_value' => 25, 'is_active' => true],
+                ['months' => 36, 'discount_type' => 'percent', 'discount_value' => 30, 'is_active' => true],
+            ],
+            'reason' => 'Penyesuaian kuota dan tutup penjualan baru',
+        ])->assertStatus(200);
+
+        $invoiceItemAfter = DB::table('saas_invoice_items')->where('saas_invoice_id', $invoice->id)->first();
+        $this->assertSame((string) $invoiceItemBefore->unit_price, (string) $invoiceItemAfter->unit_price);
+
+        // 4. Riwayat perubahan paket tercatat di /plans/history
+        $histRes = $this->getJson('/api/v2/platform/commercial/plans/history')->assertStatus(200);
+        $latest = $histRes->json('data.0');
+        $this->assertSame($code, $latest['plan_code']);
+        $this->assertSame('Penyesuaian kuota dan tutup penjualan baru', $latest['reason']);
+        $this->assertSame(300000.0, (float) $latest['before']['price_monthly']);
+        $this->assertSame(350000.0, (float) $latest['after']['price_monthly']);
+
+        // 5. Role selain super_admin ditolak 403 saat membuat/mengubah paket
+        $finance = $this->createUserWithRole('platform_finance');
+        Sanctum::actingAs($finance);
+        $this->postJson('/api/v2/platform/commercial/plans', [
+            'code' => 'FIN_BLOCK_' . strtoupper(Str::random(4)),
+            'name' => 'Blocked',
+            'price_monthly' => 100000,
+            'price_yearly' => 1000000,
+        ])->assertStatus(403);
+        $this->putJson("/api/v2/platform/commercial/plans/{$planId}", [
+            'name' => 'Blocked Edit',
+            'price_monthly' => 100000,
+            'price_yearly' => 1000000,
+            'is_active' => true,
+        ])->assertStatus(403);
+    }
+
+    public function test_business_plan_mapping_syncs_trial_features_in_same_transaction(): void
+    {
+        $superAdmin = $this->createUserWithRole('super_admin');
+        Sanctum::actingAs($superAdmin);
+
+        $businessPlan = SubscriptionPlan::where('code', 'BUSINESS')->firstOrFail();
+        $trialPlan = SubscriptionPlan::where('code', 'TRIAL')->firstOrFail();
+
+        $sampleFeatureIds = Feature::where('is_active', true)
+            ->where('feature_type', '!=', 'future')
+            ->limit(5)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $this->putJson("/api/v2/platform/commercial/plan-mapping/{$businessPlan->id}", [
+            'feature_ids' => $sampleFeatureIds,
+        ])->assertStatus(200);
+
+        $trialMapped = DB::table('plan_features')
+            ->where('subscription_plan_id', $trialPlan->id)
+            ->where('is_enabled', true)
+            ->pluck('feature_id')
+            ->map(fn ($id) => (int) $id)
+            ->sort()
+            ->values()
+            ->all();
+
+        sort($sampleFeatureIds);
+        $this->assertSame($sampleFeatureIds, $trialMapped);
     }
 }

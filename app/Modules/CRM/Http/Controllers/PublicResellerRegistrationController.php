@@ -194,6 +194,14 @@ class PublicResellerRegistrationController
 
             DB::commit();
 
+            $totalKycBytes = (int) ($request->file('id_card_photo')->getSize() ?? 0)
+                + (int) ($request->file('selfie_photo')->getSize() ?? 0)
+                + ($request->hasFile('store_photo') ? (int) ($request->file('store_photo')->getSize() ?? 0) : 0);
+            if ($totalKycBytes > 0) {
+                app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class)
+                    ->recordStorageDelta($tenantId, $totalKycBytes);
+            }
+
             return ApiResponse::success([
                 'customer_code' => $customer->customer_code,
                 'business_name' => $customer->business_name,

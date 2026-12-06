@@ -45,6 +45,7 @@ class Sale extends Model
         'payment_status',
         'status',
         'notes',
+        'receipt_snapshot',
     ];
 
     protected $casts = [
@@ -57,6 +58,7 @@ class Sale extends Model
         'grand_total' => 'decimal:4',
         'paid_amount' => 'decimal:4',
         'change_amount' => 'decimal:4',
+        'receipt_snapshot' => 'array',
     ];
 
     public function items(): HasMany

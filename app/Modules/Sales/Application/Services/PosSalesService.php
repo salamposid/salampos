@@ -235,7 +235,8 @@ class PosSalesService
             $redeemPoints,
             $recipientId,
             $recipientName,
-            $payload
+            $payload,
+            $entitlementService
         ) {
             // 0. Idempotency lock di dalam transaksi DB untuk mencegah race condition klik ganda
             if (!empty($offlineSaleUuid)) {
@@ -391,7 +392,14 @@ class PosSalesService
                 }
             }
 
-            // 5. Simpan Header Penjualan (Sale)
+            // 4.5 Konsumsi kuota transaksi bulanan secara atomik (hanya untuk transaksi baru, bukan retry idempotent)
+            $maxMonthlyTransactions = (float) $entitlementService->getQuota($tenantId, 'max_transactions');
+            app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class)
+                ->consumeTransactionQuota($tenantId, $maxMonthlyTransactions);
+
+            // 5. Simpan Header Penjualan (Sale) beserta snapshot konfigurasi struk saat transaksi dibuat
+            $receiptSnapshot = $this->buildReceiptSnapshot($tenantId, $branchId);
+
             $sale = Sale::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
                 'branch_id' => $branchId,
@@ -418,6 +426,7 @@ class PosSalesService
                 'payment_status' => $paymentStatus,
                 'status' => 'completed',
                 'notes' => $notes,
+                'receipt_snapshot' => $receiptSnapshot,
             ]);
 
             // 6. Simpan Detail Item (SaleItem) & Potong Stok Fisik via Modul 4
@@ -785,5 +794,48 @@ class PosSalesService
             })
             ->whereIn('roles.slug', ['owner', 'admin', 'supervisor', 'manager'])
             ->exists();
+    }
+
+    /**
+     * Tangkap snapshot konfigurasi tampilan struk saat transaksi dibuat sesuai entitlement aktif.
+     */
+    protected function buildReceiptSnapshot(int $tenantId, int $branchId): array
+    {
+        $tenant = DB::table('tenants')
+            ->where('id', $tenantId)
+            ->first(['name', 'address', 'phone', 'logo']);
+        $branch = DB::table('branches')
+            ->where('id', $branchId)
+            ->first(['name', 'address', 'phone']);
+
+        $opRaw = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->where('setting_key', 'store_operational_settings')
+            ->value('setting_value');
+        $opMeta = is_string($opRaw) ? (json_decode($opRaw, true) ?: []) : [];
+
+        $entitlements = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class);
+        $hasStoreLogo = $entitlements->hasFeature($tenantId, 'store.logo');
+        $hasReceiptCustomization = $entitlements->hasFeature($tenantId, 'pos.receipt_customization');
+
+        $logoPath = ($hasStoreLogo && !empty($tenant?->logo)) ? (string) $tenant->logo : null;
+        $customFooter = trim((string) ($opMeta['receipt_footer'] ?? ''));
+        $receiptFooter = ($hasReceiptCustomization && $customFooter !== '')
+            ? $customFooter
+            : 'Terima kasih telah berbelanja!';
+
+        return [
+            'store_name' => (string) ($tenant->name ?? 'SalamPOS Store'),
+            'branch_name' => (string) ($branch->name ?? 'Cabang Utama'),
+            'store_address' => (string) ($branch->address ?? $tenant->address ?? ''),
+            'store_phone' => (string) ($branch->phone ?? $tenant->phone ?? ''),
+            'slogan' => (string) ($opMeta['slogan'] ?? ''),
+            'logo_path' => $logoPath,
+            'receipt_footer' => $receiptFooter,
+            'has_custom_logo' => $logoPath !== null,
+            'has_custom_footer' => $hasReceiptCustomization && $customFooter !== '',
+            'template_type' => $hasReceiptCustomization ? 'custom' : 'salampos_standard',
+            'captured_at' => Carbon::now()->toIso8601String(),
+        ];
     }
 }

@@ -324,7 +324,12 @@ class CustomerDeletionService
             if (!empty($path)) {
                 try {
                     if (Storage::disk('local')->exists($path)) {
+                        $deletedBytes = (int) Storage::disk('local')->size($path);
                         Storage::disk('local')->delete($path);
+                        if ($deletedBytes > 0) {
+                            app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class)
+                                ->recordStorageDelta((int) $customer->tenant_id, -$deletedBytes);
+                        }
                     }
                 } catch (\Throwable) {
                     // Jangan gagalkan hard delete bila file lokal sudah tidak ada

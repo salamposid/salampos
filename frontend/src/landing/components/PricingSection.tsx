@@ -157,7 +157,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
             <div className="space-y-1.5">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-[#CCFBF1] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#115E59]">
                 <Sparkles className="h-3 w-3" />
-                <span>{locale === 'id' ? 'Gratis 14 Hari · Tanpa Kartu Kredit' : '14-Day Free Trial · No Credit Card'}</span>
+                <span>{locale === 'id' ? 'Gratis 30 Hari · Tanpa Kartu Kredit' : '30-Day Free Trial · No Credit Card'}</span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
                 <h3 className="text-lg font-extrabold text-slate-900">{trialPlan.name}</h3>

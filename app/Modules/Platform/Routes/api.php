@@ -104,6 +104,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // Commercial & Entitlement Management (Tahap 6H)
     Route::prefix('commercial')->group(function () {
         Route::get('/plans', [PlatformCommercialController::class, 'plans']);
+        Route::post('/plans', [PlatformCommercialController::class, 'storePlan']);
+        Route::get('/plans/history', [PlatformCommercialController::class, 'planHistory']);
         Route::put('/plans/{id}', [PlatformCommercialController::class, 'updatePlan'])->whereNumber('id');
         Route::delete('/plans/{id}', [PlatformCommercialController::class, 'deletePlan'])->whereNumber('id');
         Route::get('/features', [PlatformCommercialController::class, 'features']);
@@ -119,6 +121,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/subscriptions', [PlatformCommercialController::class, 'subscriptions']);
         Route::get('/invoices', [PlatformCommercialController::class, 'invoices']);
         Route::get('/tenants/{tenantId}/entitlements', [PlatformCommercialController::class, 'tenantEntitlements'])->whereNumber('tenantId');
+        Route::post('/tenants/{tenantId}/reconcile-capacity', [PlatformCommercialController::class, 'reconcileTenantCapacity'])->whereNumber('tenantId');
         Route::post('/tenants/{tenantId}/overrides', [PlatformCommercialController::class, 'storeTenantOverride'])->whereNumber('tenantId');
         Route::post('/overrides/{overrideId}/toggle', [PlatformCommercialController::class, 'toggleTenantOverride'])->whereNumber('overrideId');
     });

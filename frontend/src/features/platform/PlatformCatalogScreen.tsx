@@ -6,15 +6,19 @@ import {
   Check,
   Edit3,
   Gauge,
+  History,
   Layers,
   Lock,
   PackagePlus,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sliders,
   Trash2,
   X,
 } from 'lucide-react';
+import { getUserStorageKey } from '../../utils/ecosystem';
+import { normalizeUserRole } from '../../utils/navigation';
 
 export type CatalogSectionType =
   | 'plans'
@@ -24,6 +28,14 @@ export type CatalogSectionType =
   | 'functional_addons'
   | 'capacity_addons';
 
+interface BillingTierConfig {
+  months: number;
+  label: string;
+  discount_type: 'percent' | 'fixed_price';
+  discount_value: number;
+  is_active: boolean;
+}
+
 interface CommercialPlan {
   id: number;
   code: string;
@@ -32,17 +44,36 @@ interface CommercialPlan {
   price_monthly: number;
   price_yearly: number;
   is_active: boolean;
+  is_available_for_new: boolean;
   sort_order: number;
   subscribers_count: number;
   can_delete?: boolean;
+  trial_days?: number | null;
   quotas: {
     max_branches: number;
     max_warehouses: number;
     max_cashiers: number;
+    max_staff?: number;
     max_products: number;
     grace_period_days: number;
   };
+  billing_tiers?: BillingTierConfig[];
   feature_ids: number[];
+}
+
+interface PlanHistoryRow {
+  id: number;
+  action: string;
+  description: string;
+  plan_id: number;
+  plan_code: string | null;
+  plan_name: string | null;
+  reason: string | null;
+  before: Record<string, any> | null;
+  after: Record<string, any> | null;
+  admin_name: string;
+  admin_email: string | null;
+  created_at: string;
 }
 
 interface CatalogFeature {
@@ -80,25 +111,87 @@ interface CatalogAddon {
 
 const fmtIdr = (n: number) => `Rp ${Math.round(n || 0).toLocaleString('id-ID')}`;
 
+const DEFAULT_BILLING_TIERS: BillingTierConfig[] = [
+  { months: 1, label: '1 Bulan', discount_type: 'percent', discount_value: 0, is_active: true },
+  { months: 3, label: '3 Bulan', discount_type: 'percent', discount_value: 5, is_active: true },
+  { months: 6, label: '6 Bulan', discount_type: 'percent', discount_value: 10, is_active: true },
+  { months: 12, label: '1 Tahun', discount_type: 'percent', discount_value: 20, is_active: true },
+  { months: 24, label: '2 Tahun', discount_type: 'percent', discount_value: 25, is_active: true },
+  { months: 36, label: '3 Tahun', discount_type: 'percent', discount_value: 30, is_active: true },
+];
+
 export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = ({ section }) => {
   if (section === 'core_features') {
     return <CoreFeatureManagementPanel />;
   }
+
+  const isSuperAdmin = (() => {
+    try {
+      const raw = localStorage.getItem(getUserStorageKey());
+      const parsed = raw ? JSON.parse(raw) : null;
+      return normalizeUserRole(parsed?.role, parsed?.email) === 'super_admin';
+    } catch {
+      return false;
+    }
+  })();
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [plans, setPlans] = useState<CommercialPlan[]>([]);
+  const [planHistory, setPlanHistory] = useState<PlanHistoryRow[]>([]);
+  const [showPlanHistory, setShowPlanHistory] = useState(false);
   const [features, setFeatures] = useState<CatalogFeature[]>([]);
   const [addons, setAddons] = useState<CatalogAddon[]>([]);
   const [mappingMatrix, setMappingMatrix] = useState<Record<number, number[]>>({});
   const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
   const [featureFilter, setFeatureFilter] = useState<string>('all');
 
-  // Edit modals
+  // Create / Edit plan modals
+  const [creatingPlan, setCreatingPlan] = useState(false);
   const [editingPlan, setEditingPlan] = useState<CommercialPlan | null>(null);
-  const [planForm, setPlanForm] = useState({ name: '', description: '', price_monthly: 0, price_yearly: 0, is_active: true, sort_order: 0 });
+  const [planForm, setPlanForm] = useState<{
+    code: string;
+    name: string;
+    description: string;
+    price_monthly: number;
+    price_yearly: number;
+    is_active: boolean;
+    is_available_for_new: boolean;
+    sort_order: number;
+    trial_days: number;
+    quotas: {
+      max_branches: number;
+      max_warehouses: number;
+      max_cashiers: number;
+      max_staff: number;
+      max_products: number;
+      grace_period_days: number;
+    };
+    billing_tiers: BillingTierConfig[];
+    reason: string;
+  }>({
+    code: '',
+    name: '',
+    description: '',
+    price_monthly: 0,
+    price_yearly: 0,
+    is_active: false,
+    is_available_for_new: false,
+    sort_order: 10,
+    trial_days: 30,
+    quotas: {
+      max_branches: 1,
+      max_warehouses: 1,
+      max_cashiers: 2,
+      max_staff: 0,
+      max_products: 100,
+      grace_period_days: 5,
+    },
+    billing_tiers: DEFAULT_BILLING_TIERS,
+    reason: '',
+  });
 
   const [editingFeature, setEditingFeature] = useState<CatalogFeature | null>(null);
   const [featureForm, setFeatureForm] = useState({ name: '', description: '', is_active: true });
@@ -110,8 +203,12 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
     setLoading(true);
     try {
       if (section === 'plans') {
-        const res: any = await apiClient.get('/platform/commercial/plans');
-        setPlans(Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []));
+        const [plansRes, histRes]: any[] = await Promise.all([
+          apiClient.get('/platform/commercial/plans'),
+          apiClient.get('/platform/commercial/plans/history'),
+        ]);
+        setPlans(Array.isArray(plansRes?.data) ? plansRes.data : (plansRes?.data?.data ?? []));
+        setPlanHistory(Array.isArray(histRes?.data) ? histRes.data : []);
       } else if (section === 'features') {
         const res: any = await apiClient.get('/platform/commercial/features');
         setFeatures(Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []));
@@ -141,19 +238,81 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
     loadData();
   }, [loadData]);
 
+  const openCreatePlanModal = () => {
+    setEditingPlan(null);
+    setCreatingPlan(true);
+    setPlanForm({
+      code: '',
+      name: '',
+      description: '',
+      price_monthly: 0,
+      price_yearly: 0,
+      is_active: false,
+      is_available_for_new: false,
+      sort_order: plans.length + 1,
+      trial_days: 30,
+      quotas: {
+        max_branches: 1,
+        max_warehouses: 1,
+        max_cashiers: 2,
+        max_staff: 0,
+        max_products: 100,
+        grace_period_days: 5,
+      },
+      billing_tiers: DEFAULT_BILLING_TIERS.map((t) => ({ ...t })),
+      reason: '',
+    });
+  };
+
   const handleSavePlan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPlan) return;
-    if (!window.confirm(`Simpan perubahan paket ${editingPlan.code}? Perubahan harga hanya berlaku untuk invoice baru.`)) return;
+    if (!editingPlan && !creatingPlan) return;
+
+    const confirmMsg = creatingPlan
+      ? `Buat paket baru ${planForm.code.toUpperCase()}?`
+      : `Simpan perubahan paket ${editingPlan?.code}? Perubahan harga hanya berlaku untuk invoice baru.`;
+    if (!window.confirm(confirmMsg)) return;
 
     setSaving(true);
+    setFeedback(null);
     try {
-      await apiClient.put(`/platform/commercial/plans/${editingPlan.id}`, planForm);
-      setEditingPlan(null);
-      setFeedback({ type: 'ok', text: `Paket ${editingPlan.code} berhasil diperbarui.` });
+      if (creatingPlan) {
+        await apiClient.post('/platform/commercial/plans', {
+          code: planForm.code.trim().toUpperCase(),
+          name: planForm.name,
+          description: planForm.description,
+          price_monthly: planForm.price_monthly,
+          price_yearly: planForm.price_yearly,
+          is_active: planForm.is_active,
+          is_available_for_new: planForm.is_available_for_new,
+          sort_order: planForm.sort_order,
+          quotas: planForm.quotas,
+          billing_tiers: planForm.price_monthly > 0 ? planForm.billing_tiers : undefined,
+          reason: planForm.reason || undefined,
+        });
+        setCreatingPlan(false);
+        setFeedback({ type: 'ok', text: `Paket ${planForm.code.toUpperCase()} berhasil dibuat.` });
+      } else if (editingPlan) {
+        const isTrial = editingPlan.code.toUpperCase() === 'TRIAL';
+        await apiClient.put(`/platform/commercial/plans/${editingPlan.id}`, {
+          name: planForm.name,
+          description: planForm.description,
+          price_monthly: planForm.price_monthly,
+          price_yearly: planForm.price_yearly,
+          is_active: planForm.is_active,
+          is_available_for_new: planForm.is_available_for_new,
+          sort_order: planForm.sort_order,
+          quotas: planForm.quotas,
+          trial_days: isTrial ? planForm.trial_days : undefined,
+          billing_tiers: planForm.price_monthly > 0 ? planForm.billing_tiers : undefined,
+          reason: planForm.reason || undefined,
+        });
+        setEditingPlan(null);
+        setFeedback({ type: 'ok', text: `Paket ${editingPlan.code} berhasil diperbarui.` });
+      }
       await loadData();
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal menyimpan paket.' });
+      setFeedback({ type: 'err', text: err?.response?.data?.message || err?.message || 'Gagal menyimpan paket.' });
     } finally {
       setSaving(false);
     }
@@ -260,14 +419,42 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
             <p className="text-sm text-slate-500 mt-0.5">{meta.desc}</p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={loadData}
-          className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="w-4 h-4" />
-          Muat Ulang
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {section === 'plans' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowPlanHistory((v) => !v)}
+                className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg border cursor-pointer ${
+                  showPlanHistory
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <History className="w-4 h-4" />
+                {showPlanHistory ? 'Kembali ke Daftar Paket' : `Riwayat (${planHistory.length})`}
+              </button>
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={openCreatePlanModal}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Tambah Paket
+                </button>
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            onClick={loadData}
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Muat Ulang
+          </button>
+        </div>
       </div>
 
       {feedback && (
@@ -284,16 +471,21 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
       ) : null}
 
       {/* SECTION: PLANS */}
-      {!loading && section === 'plans' && (
+      {!loading && section === 'plans' && !showPlanHistory && (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {plans.map((p) => (
             <div key={p.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between space-y-4">
               <div>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-100 text-slate-700">{p.code}</span>
-                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${p.is_active ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>
-                    {p.is_active ? 'Aktif' : 'Nonaktif'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${p.is_active ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>
+                      {p.is_active ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                    <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${p.is_available_for_new ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      {p.is_available_for_new ? 'Terbuka' : 'Tertutup (Lama Saja)'}
+                    </span>
+                  </div>
                 </div>
                 <h3 className="text-lg font-bold text-slate-900 mt-2">{p.name}</h3>
                 <p className="text-xs text-slate-500 mt-1 line-clamp-2">{p.description || '—'}</p>
@@ -312,45 +504,142 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                 <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-600 space-y-1 tabular-nums">
                   <div className="flex justify-between"><span>Cabang / Gudang</span><span>{p.quotas.max_branches} / {p.quotas.max_warehouses}</span></div>
                   <div className="flex justify-between"><span>Kasir / Produk</span><span>{p.quotas.max_cashiers} / {p.quotas.max_products || 'Unlimited'}</span></div>
+                  {p.code.toUpperCase() === 'TRIAL' && (
+                    <div className="flex justify-between"><span>Durasi Trial</span><span className="font-semibold text-teal-700">{p.trial_days ?? 30} hari</span></div>
+                  )}
+                  <div className="flex justify-between"><span>Grace Period</span><span>{p.quotas.grace_period_days} hari</span></div>
                   <div className="flex justify-between"><span>Feature Terpetakan</span><span className="font-semibold">{p.feature_ids.length} fitur</span></div>
                   <div className="flex justify-between"><span>Tenant Aktif</span><span className="font-semibold">{p.subscribers_count} toko</span></div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingPlan(p);
-                    setPlanForm({
-                      name: p.name,
-                      description: p.description || '',
-                      price_monthly: p.price_monthly,
-                      price_yearly: p.price_yearly,
-                      is_active: p.is_active,
-                      sort_order: p.sort_order,
-                    });
-                  }}
-                  className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700"
-                >
-                  <Edit3 className="w-4 h-4" />
-                  Ubah Paket & Harga
-                </button>
-                {p.can_delete && (
+              {isSuperAdmin && (
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    disabled={saving}
-                    onClick={() => handleDeletePlan(p)}
-                    title={`Hapus paket ${p.code}`}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    onClick={() => {
+                      setCreatingPlan(false);
+                      setEditingPlan(p);
+                      setPlanForm({
+                        code: p.code,
+                        name: p.name,
+                        description: p.description || '',
+                        price_monthly: p.price_monthly,
+                        price_yearly: p.price_yearly,
+                        is_active: p.is_active,
+                        is_available_for_new: Boolean(p.is_available_for_new),
+                        sort_order: p.sort_order,
+                        trial_days: p.trial_days ?? 30,
+                        quotas: {
+                          max_branches: p.quotas.max_branches,
+                          max_warehouses: p.quotas.max_warehouses,
+                          max_cashiers: p.quotas.max_cashiers,
+                          max_staff: p.quotas.max_staff ?? 0,
+                          max_products: p.quotas.max_products,
+                          grace_period_days: p.quotas.grace_period_days,
+                        },
+                        billing_tiers: p.billing_tiers && p.billing_tiers.length > 0
+                          ? p.billing_tiers.map((t) => ({ ...t }))
+                          : DEFAULT_BILLING_TIERS.map((t) => ({ ...t })),
+                        reason: '',
+                      });
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
                   >
-                    <Trash2 className="w-4 h-4" />
-                    Hapus
+                    <Edit3 className="w-4 h-4" />
+                    Ubah Paket
                   </button>
-                )}
-              </div>
+                  {p.can_delete && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleDeletePlan(p)}
+                      title={`Hapus paket ${p.code}`}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ))}
+        </div>
+      )}
+
+      {/* SECTION: PLAN CHANGE HISTORY */}
+      {!loading && section === 'plans' && showPlanHistory && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+            <h2 className="text-sm font-bold text-slate-900">Riwayat Perubahan Paket Langganan</h2>
+            <span className="text-xs text-slate-500">{planHistory.length} catatan</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3 font-bold">Waktu</th>
+                  <th className="px-4 py-3 font-bold">Administrator</th>
+                  <th className="px-4 py-3 font-bold">Perubahan &amp; Paket</th>
+                  <th className="px-4 py-3 font-bold">Alasan</th>
+                  <th className="px-4 py-3 font-bold">Ringkasan Sebelum → Sesudah</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {planHistory.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-10 text-center text-slate-500">
+                      Belum ada riwayat perubahan paket.
+                    </td>
+                  </tr>
+                ) : (
+                  planHistory.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/70 align-top">
+                      <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap tabular-nums">{item.created_at}</td>
+                      <td className="px-4 py-3 text-xs">
+                        <div className="font-semibold text-slate-900">{item.admin_name}</div>
+                        {item.admin_email && <div className="text-slate-500">{item.admin_email}</div>}
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <span className="inline-block font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 mb-1">
+                          {item.action}
+                        </span>
+                        <div className="font-semibold text-slate-900">
+                          {item.plan_code ? `${item.plan_code} — ` : ''}{item.plan_name || item.description}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-700 max-w-xs">{item.reason || '—'}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600 tabular-nums space-y-0.5">
+                        {item.before && item.after ? (
+                          <>
+                            <div>
+                              Harga/bln: <span className="text-slate-500">{fmtIdr(Number(item.before.price_monthly ?? 0))}</span> →{' '}
+                              <strong className="text-slate-900">{fmtIdr(Number(item.after.price_monthly ?? 0))}</strong>
+                            </div>
+                            <div>
+                              Status: <span className="text-slate-500">{item.before.is_active ? 'Aktif' : 'Nonaktif'}</span> →{' '}
+                              <strong className="text-slate-900">{item.after.is_active ? 'Aktif' : 'Nonaktif'}</strong>
+                              {' · '}
+                              Baru: <span className="text-slate-500">{item.before.is_available_for_new ? 'Ya' : 'Tidak'}</span> →{' '}
+                              <strong className="text-slate-900">{item.after.is_available_for_new ? 'Ya' : 'Tidak'}</strong>
+                            </div>
+                          </>
+                        ) : item.after ? (
+                          <div>
+                            Dibuat: <strong>{fmtIdr(Number(item.after.price_monthly ?? 0))}/bln</strong> ·{' '}
+                            {item.after.is_active ? 'Aktif' : 'Draft/Nonaktif'}
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">{item.description}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -598,51 +887,286 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
         </div>
       )}
 
-      {/* MODAL: EDIT PLAN */}
-      {editingPlan && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <form onSubmit={handleSavePlan} className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">Edit Paket {editingPlan.code}</h3>
-              <button type="button" onClick={() => setEditingPlan(null)}><X className="w-5 h-5 text-slate-400" /></button>
-            </div>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Paket</label>
-                <input type="text" required value={planForm.name} onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+      {/* MODAL: CREATE / EDIT PLAN */}
+      {(editingPlan || creatingPlan) && (() => {
+        const activeCode = creatingPlan ? planForm.code.toUpperCase() : (editingPlan?.code.toUpperCase() || '');
+        const isFreePlan = activeCode === 'FREE';
+        const isTrialPlan = activeCode === 'TRIAL';
+        const isZeroPriceSystemPlan = isFreePlan || isTrialPlan;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+            <form onSubmit={handleSavePlan} className="bg-white rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-xl overflow-hidden">
+              <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+                <h3 className="text-lg font-bold text-slate-900">
+                  {creatingPlan ? 'Tambah Paket Langganan Baru' : `Edit Paket ${editingPlan?.code}`}
+                </h3>
+                <button type="button" onClick={() => { setEditingPlan(null); setCreatingPlan(false); }}>
+                  <X className="w-5 h-5 text-slate-400" />
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Deskripsi</label>
-                <textarea rows={2} value={planForm.description} onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Bulanan (Rp)</label>
-                  <FormattedNumberInput value={planForm.price_monthly} onChange={(v: number) => setPlanForm({ ...planForm, price_monthly: v })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
+
+              <div className="p-6 space-y-4 overflow-y-auto">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {creatingPlan && (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Kode Paket (Unik)</label>
+                      <input
+                        type="text"
+                        required
+                        value={planForm.code}
+                        onChange={(e) => setPlanForm({ ...planForm, code: e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '') })}
+                        placeholder="MISAL: GROWTH"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-mono uppercase"
+                      />
+                    </div>
+                  )}
+                  <div className={creatingPlan ? '' : 'sm:col-span-2'}>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Paket</label>
+                    <input
+                      type="text"
+                      required
+                      value={planForm.name}
+                      onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                    />
+                  </div>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Tahunan (Rp)</label>
-                  <FormattedNumberInput value={planForm.price_yearly} onChange={(v: number) => setPlanForm({ ...planForm, price_yearly: v })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Deskripsi</label>
+                  <textarea
+                    rows={2}
+                    value={planForm.description}
+                    onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  />
+                </div>
+
+                {!isZeroPriceSystemPlan && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Bulanan (Rp)</label>
+                      <FormattedNumberInput
+                        value={planForm.price_monthly}
+                        onChange={(v: number) => setPlanForm({ ...planForm, price_monthly: v })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Tahunan (Rp)</label>
+                      <FormattedNumberInput
+                        value={planForm.price_yearly}
+                        onChange={(v: number) => setPlanForm({ ...planForm, price_yearly: v })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Urutan Tampilan</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={planForm.sort_order}
+                      onChange={(e) => setPlanForm({ ...planForm, sort_order: Number(e.target.value) })}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-700 sm:mt-5">
+                    <input
+                      type="checkbox"
+                      disabled={isFreePlan}
+                      checked={planForm.is_active}
+                      onChange={(e) => setPlanForm({ ...planForm, is_active: e.target.checked })}
+                      className="w-4 h-4 accent-teal-600 disabled:opacity-50"
+                    />
+                    <span>Paket Aktif {isFreePlan ? '(Terkunci)' : ''}</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-slate-700 sm:mt-5">
+                    <input
+                      type="checkbox"
+                      checked={planForm.is_available_for_new}
+                      onChange={(e) => setPlanForm({ ...planForm, is_available_for_new: e.target.checked })}
+                      className="w-4 h-4 accent-teal-600"
+                    />
+                    <span>Tersedia Pelanggan Baru</span>
+                  </label>
+                </div>
+
+                {/* Quotas Section */}
+                <div className="border-t border-slate-200 pt-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2.5">
+                    Batas Kuota &amp; Masa Tenggang
+                  </h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Maks. Cabang</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={planForm.quotas.max_branches}
+                        onChange={(e) => setPlanForm({ ...planForm, quotas: { ...planForm.quotas, max_branches: Number(e.target.value) } })}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Maks. Gudang</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={planForm.quotas.max_warehouses}
+                        onChange={(e) => setPlanForm({ ...planForm, quotas: { ...planForm.quotas, max_warehouses: Number(e.target.value) } })}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Maks. Kasir</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={planForm.quotas.max_cashiers}
+                        onChange={(e) => setPlanForm({ ...planForm, quotas: { ...planForm.quotas, max_cashiers: Number(e.target.value) } })}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Maks. Staf (0=∞)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={planForm.quotas.max_staff}
+                        onChange={(e) => setPlanForm({ ...planForm, quotas: { ...planForm.quotas, max_staff: Number(e.target.value) } })}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">Maks. Produk (0=∞)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={planForm.quotas.max_products}
+                        onChange={(e) => setPlanForm({ ...planForm, quotas: { ...planForm.quotas, max_products: Number(e.target.value) } })}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                      />
+                    </div>
+                    {!isFreePlan && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Grace Period (Hari)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={60}
+                          value={planForm.quotas.grace_period_days}
+                          onChange={(e) => setPlanForm({ ...planForm, quotas: { ...planForm.quotas, grace_period_days: Number(e.target.value) } })}
+                          className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm tabular-nums"
+                        />
+                      </div>
+                    )}
+                    {isTrialPlan && (
+                      <div>
+                        <label className="block text-xs font-semibold text-teal-700 mb-1">Durasi Trial (Hari)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={planForm.trial_days}
+                          onChange={(e) => setPlanForm({ ...planForm, trial_days: Number(e.target.value) })}
+                          className="w-full px-3 py-1.5 border border-teal-300 rounded-lg text-sm tabular-nums"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Billing Tiers (Only for paid plans) */}
+                {!isZeroPriceSystemPlan && planForm.price_monthly > 0 && (
+                  <div className="border-t border-slate-200 pt-4">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2.5">
+                      Billing Tiers (1, 3, 6, 12, 24, 36 Bulan)
+                    </h4>
+                    <div className="space-y-2">
+                      {planForm.billing_tiers.map((tier, idx) => (
+                        <div key={tier.months} className="grid grid-cols-12 gap-2 items-center text-xs">
+                          <label className="col-span-4 inline-flex items-center gap-2 font-semibold text-slate-700">
+                            <input
+                              type="checkbox"
+                              disabled={tier.months === 1}
+                              checked={tier.is_active}
+                              onChange={(e) => {
+                                const next = [...planForm.billing_tiers];
+                                next[idx] = { ...tier, is_active: e.target.checked };
+                                setPlanForm({ ...planForm, billing_tiers: next });
+                              }}
+                              className="w-3.5 h-3.5 accent-teal-600"
+                            />
+                            <span>{tier.label}</span>
+                          </label>
+                          <select
+                            disabled={tier.months === 1 || !tier.is_active}
+                            value={tier.discount_type}
+                            onChange={(e) => {
+                              const next = [...planForm.billing_tiers];
+                              next[idx] = { ...tier, discount_type: e.target.value as 'percent' | 'fixed_price' };
+                              setPlanForm({ ...planForm, billing_tiers: next });
+                            }}
+                            className="col-span-4 px-2 py-1 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                          >
+                            <option value="percent">Diskon (%)</option>
+                            <option value="fixed_price">Harga Tetap (Rp)</option>
+                          </select>
+                          <input
+                            type="number"
+                            min={0}
+                            disabled={tier.months === 1 || !tier.is_active}
+                            value={tier.discount_value}
+                            onChange={(e) => {
+                              const next = [...planForm.billing_tiers];
+                              next[idx] = { ...tier, discount_value: Number(e.target.value) };
+                              setPlanForm({ ...planForm, billing_tiers: next });
+                            }}
+                            className="col-span-4 px-2 py-1 border border-slate-300 rounded-lg tabular-nums disabled:bg-slate-100"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Alasan Perubahan (Audit Trail)</label>
+                  <input
+                    type="text"
+                    value={planForm.reason}
+                    onChange={(e) => setPlanForm({ ...planForm, reason: e.target.value })}
+                    placeholder="Opsional: jelaskan alasan perubahan paket..."
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                  />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3 items-center">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Urutan Tampilan</label>
-                  <input type="number" min={0} value={planForm.sort_order} onChange={(e) => setPlanForm({ ...planForm, sort_order: Number(e.target.value) })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
-                </div>
-                <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700 mt-5">
-                  <input type="checkbox" checked={planForm.is_active} onChange={(e) => setPlanForm({ ...planForm, is_active: e.target.checked })} className="w-4 h-4 accent-teal-600" />
-                  Paket Aktif
-                </label>
+
+              <div className="flex justify-end gap-2 px-6 py-4 bg-slate-50 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => { setEditingPlan(null); setCreatingPlan(false); }}
+                  className="px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
+                >
+                  {saving ? 'Menyimpan...' : creatingPlan ? 'Buat Paket' : 'Simpan Perubahan'}
+                </button>
               </div>
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingPlan(null)} className="px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 text-slate-700">Batal</button>
-              <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700">Simpan</button>
-            </div>
-          </form>
-        </div>
-      )}
+            </form>
+          </div>
+        );
+      })()}
 
       {/* MODAL: EDIT FEATURE */}
       {editingFeature && (

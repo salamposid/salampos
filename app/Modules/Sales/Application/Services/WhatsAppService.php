@@ -19,34 +19,53 @@ class WhatsAppService
         $customerName = $sale->customer?->name ?? 'Pelanggan Umum';
         $cashierName = $sale->user?->name ?? 'Kasir Utama';
 
-        $tenant = DB::table('tenants')->where('id', $sale->tenant_id)->first(['name', 'address', 'phone']);
-        $branch = DB::table('branches')->where('id', $sale->branch_id)->first(['name', 'address', 'phone']);
-        $opRow = DB::table('tenant_settings')
-            ->where('tenant_id', $sale->tenant_id)
-            ->where('setting_key', 'store_operational_settings')
-            ->first();
-        $opMeta = $opRow && !empty($opRow->setting_value)
-            ? json_decode((string) $opRow->setting_value, true)
-            : [];
+        $snapshot = is_array($sale->receipt_snapshot) ? $sale->receipt_snapshot : null;
 
-        $taxRow = DB::table('tenant_settings')
-            ->where('tenant_id', $sale->tenant_id)
-            ->where('setting_key', 'store_tax_settings')
-            ->first();
-        $taxMeta = $taxRow && !empty($taxRow->setting_value)
-            ? json_decode((string) $taxRow->setting_value, true)
-            : [];
+        if ($snapshot !== null) {
+            $storeTitle = strtoupper((string) ($snapshot['store_name'] ?? 'SalamPOS Store'));
+            $branchTitle = (string) ($snapshot['branch_name'] ?? 'Cabang Utama');
+            $slogan = (string) ($snapshot['slogan'] ?? '');
+            $storeAddress = (string) ($snapshot['store_address'] ?? '');
+            $storePhone = (string) ($snapshot['store_phone'] ?? '');
+            $receiptFooter = (string) ($snapshot['receipt_footer'] ?? 'Terima kasih telah berbelanja!');
 
-        $storeTitle = strtoupper((string) ($tenant->name ?? 'SalamPOS Store'));
-        $branchTitle = (string) ($branch->name ?? 'Cabang Utama');
-        $slogan = (string) ($opMeta['slogan'] ?? '');
-        $storeAddress = (string) ($branch->address ?? $tenant->address ?? '');
-        $storePhone = (string) ($branch->phone ?? $tenant->phone ?? '');
-        $hasReceiptCustomization = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
-            ->hasFeature((int) $sale->tenant_id, 'pos.receipt_customization');
-        $receiptFooter = $hasReceiptCustomization
-            ? (string) ($opMeta['receipt_footer'] ?? 'Terima kasih telah berbelanja!')
-            : 'Terima kasih telah berbelanja!';
+            $taxRow = DB::table('tenant_settings')
+                ->where('tenant_id', $sale->tenant_id)
+                ->where('setting_key', 'store_tax_settings')
+                ->first();
+            $taxMeta = $taxRow && !empty($taxRow->setting_value)
+                ? json_decode((string) $taxRow->setting_value, true)
+                : [];
+        } else {
+            $tenant = DB::table('tenants')->where('id', $sale->tenant_id)->first(['name', 'address', 'phone']);
+            $branch = DB::table('branches')->where('id', $sale->branch_id)->first(['name', 'address', 'phone']);
+            $opRow = DB::table('tenant_settings')
+                ->where('tenant_id', $sale->tenant_id)
+                ->where('setting_key', 'store_operational_settings')
+                ->first();
+            $opMeta = $opRow && !empty($opRow->setting_value)
+                ? json_decode((string) $opRow->setting_value, true)
+                : [];
+
+            $taxRow = DB::table('tenant_settings')
+                ->where('tenant_id', $sale->tenant_id)
+                ->where('setting_key', 'store_tax_settings')
+                ->first();
+            $taxMeta = $taxRow && !empty($taxRow->setting_value)
+                ? json_decode((string) $taxRow->setting_value, true)
+                : [];
+
+            $storeTitle = strtoupper((string) ($tenant->name ?? 'SalamPOS Store'));
+            $branchTitle = (string) ($branch->name ?? 'Cabang Utama');
+            $slogan = (string) ($opMeta['slogan'] ?? '');
+            $storeAddress = (string) ($branch->address ?? $tenant->address ?? '');
+            $storePhone = (string) ($branch->phone ?? $tenant->phone ?? '');
+            $hasReceiptCustomization = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+                ->hasFeature((int) $sale->tenant_id, 'pos.receipt_customization');
+            $receiptFooter = $hasReceiptCustomization
+                ? (string) ($opMeta['receipt_footer'] ?? 'Terima kasih telah berbelanja!')
+                : 'Terima kasih telah berbelanja!';
+        }
         $taxLabel = (string) ($taxMeta['tax_name'] ?? 'PPN');
         $roundingLabel = (string) ($taxMeta['rounding_label'] ?? 'Pembulatan');
 

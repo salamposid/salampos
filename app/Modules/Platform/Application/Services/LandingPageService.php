@@ -413,6 +413,11 @@ class LandingPageService
             if (Schema::hasTable('subscription_plans')) {
                 $dbPlans = DB::table('subscription_plans')
                     ->where('is_active', true)
+                    ->where('code', '!=', 'FREE')
+                    ->when(
+                        Schema::hasColumn('subscription_plans', 'is_available_for_new'),
+                        fn ($q) => $q->where('is_available_for_new', true)
+                    )
                     ->orderBy('sort_order')
                     ->orderBy('id')
                     ->get();

@@ -38,7 +38,20 @@ export const ReceiptModal: React.FC = () => {
 
   if (!isReceiptModalOpen || !lastSale) return null;
 
-  const getStoreInfo = () => getEffectiveStoreInfo();
+  const getStoreInfo = () => {
+    const base = getEffectiveStoreInfo();
+    const snap = (lastSale as any)?.receipt_snapshot;
+    if (!snap) return base;
+    return {
+      ...base,
+      storeName: snap.store_name || base.storeName,
+      branchName: snap.branch_name || base.branchName,
+      slogan: snap.slogan ?? base.slogan,
+      storeAddress: snap.store_address ?? base.storeAddress,
+      storePhone: snap.store_phone ?? base.storePhone,
+      receiptFooter: snap.receipt_footer || base.receiptFooter,
+    };
+  };
 
   const storeInfo = getStoreInfo();
   const effectiveTaxCfg = getEffectiveTaxConfig();

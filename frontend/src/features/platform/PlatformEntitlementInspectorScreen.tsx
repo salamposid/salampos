@@ -166,32 +166,80 @@ export const PlatformEntitlementInspectorScreen: React.FC = () => {
 
           {/* Quotas Table */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 font-bold text-slate-900">Rincian Kuota Efektif</div>
+            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-slate-900">Rincian Kuota &amp; Pemakaian Aktual</span>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={async () => {
+                  if (!selectedTenantId) return;
+                  setSaving(true);
+                  try {
+                    await apiClient.post(`/platform/commercial/tenants/${selectedTenantId}/reconcile-capacity`);
+                    setFeedback({ type: 'ok', text: 'Rekonsiliasi pemakaian kapasitas berhasil dijalankan.' });
+                    await loadEntitlements(selectedTenantId);
+                  } catch (e: any) {
+                    setFeedback({ type: 'err', text: e?.response?.data?.message || 'Gagal melakukan rekonsiliasi kapasitas.' });
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Rekonsiliasi Kapasitas
+              </button>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-600 border-b border-slate-200">
                   <tr>
                     <th className="px-4 py-2.5">Quota Key</th>
-                    <th className="px-4 py-2.5 text-right">Base Plan</th>
-                    <th className="px-4 py-2.5 text-right">Capacity Add-on</th>
-                    <th className="px-4 py-2.5 text-right">Legacy Extra</th>
-                    <th className="px-4 py-2.5 text-right">Override</th>
-                    <th className="px-4 py-2.5 text-right">Effective</th>
+                    <th className="px-4 py-2.5 text-right">Base</th>
+                    <th className="px-4 py-2.5 text-right">Add-on / Override</th>
+                    <th className="px-4 py-2.5 text-right">Pemakaian Aktual</th>
+                    <th className="px-4 py-2.5 text-right">Batas Efektif</th>
+                    <th className="px-4 py-2.5 text-right">Persentase</th>
+                    <th className="px-4 py-2.5">Status</th>
                     <th className="px-4 py-2.5">Metering</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 tabular-nums">
-                  {quotasList.map((q: any) => (
-                    <tr key={q.quota_key}>
-                      <td className="px-4 py-2.5 font-mono text-xs">{q.quota_key}</td>
-                      <td className="px-4 py-2.5 text-right">{q.base_plan}</td>
-                      <td className="px-4 py-2.5 text-right text-teal-700">+{q.capacity_addons}</td>
-                      <td className="px-4 py-2.5 text-right">+{q.legacy_settings_extra}</td>
-                      <td className="px-4 py-2.5 text-right">{q.override_adjustment >= 0 ? `+${q.override_adjustment}` : q.override_adjustment}</td>
-                      <td className="px-4 py-2.5 text-right font-bold text-slate-900">{q.is_unlimited ? 'Unlimited' : q.effective}</td>
-                      <td className="px-4 py-2.5 text-xs">{q.metering_ready ? 'Siap' : 'Belum Ready'}</td>
-                    </tr>
-                  ))}
+                  {quotasList.map((q: any) => {
+                    const statusBadge =
+                      q.status === 'exceeded'
+                        ? 'bg-rose-100 text-rose-800'
+                        : q.status === 'warning'
+                          ? 'bg-amber-100 text-amber-800'
+                          : q.status === 'normal'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-100 text-slate-600';
+                    const statusLabel =
+                      q.status === 'exceeded'
+                        ? 'Melewati Batas'
+                        : q.status === 'warning'
+                          ? 'Mendekati Batas'
+                          : q.status === 'normal'
+                            ? 'Normal'
+                            : 'Unlimited';
+
+                    const extraTotal = Number(q.capacity_addons || 0) + Number(q.legacy_settings_extra || 0) + Number(q.override_adjustment || 0);
+
+                    return (
+                      <tr key={q.quota_key}>
+                        <td className="px-4 py-2.5 font-mono text-xs">{q.quota_key}</td>
+                        <td className="px-4 py-2.5 text-right">{q.base_plan}</td>
+                        <td className="px-4 py-2.5 text-right text-teal-700">{extraTotal >= 0 ? `+${extraTotal}` : extraTotal}</td>
+                        <td className="px-4 py-2.5 text-right font-semibold text-slate-900">{q.used ?? 0}</td>
+                        <td className="px-4 py-2.5 text-right font-bold text-slate-900">{q.is_unlimited ? 'Unlimited' : q.effective}</td>
+                        <td className="px-4 py-2.5 text-right">{q.is_unlimited || !q.effective ? '—' : `${q.percentage ?? 0}%`}</td>
+                        <td className="px-4 py-2.5 text-xs">
+                          <span className={`px-2 py-0.5 rounded-full font-semibold ${statusBadge}`}>{statusLabel}</span>
+                        </td>
+                        <td className="px-4 py-2.5 text-xs">{q.metering_ready ? 'Siap' : 'Fondasi'}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

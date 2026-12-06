@@ -44,3 +44,9 @@ Schedule::command('saas:process-expirations')
     ->hourly()
     ->withoutOverlapping();
 
+// Rekonsiliasi berkala pemakaian storage dan transaksi bulanan seluruh tenant secara bertahap & idempoten
+Schedule::command('saas:reconcile-capacities --chunk=50 --max-seconds=300')
+    ->dailyAt('03:15')
+    ->withoutOverlapping()
+    ->runInBackground();
+

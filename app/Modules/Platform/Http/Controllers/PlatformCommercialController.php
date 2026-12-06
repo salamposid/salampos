@@ -20,10 +20,7 @@ use Symfony\Component\HttpFoundation\Response;
 class PlatformCommercialController extends Controller
 {
     private const UNMETERING_READY_CAPACITIES = [
-        'CAP-STAFF',
-        'CAP-STORAGE',
         'CAP-API',
-        'CAP-TRANSACTION',
     ];
 
     public function __construct(
@@ -130,8 +127,9 @@ class PlatformCommercialController extends Controller
                     ? DB::table('saas_invoices')->where('subscription_plan_id', $p->id)->count()
                     : 0;
 
-                $isCoreCode = in_array(strtoupper((string) $p->code), ['TRIAL', 'STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'], true);
+                $isCoreCode = in_array(strtoupper((string) $p->code), ['FREE', 'TRIAL', 'STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'], true);
                 $canDelete = !$p->is_active && !$isCoreCode && $totalSubscriptionsCount === 0 && $invoicesCount === 0;
+                $rawTiers = isset($ent['billing_tiers']) ? json_decode((string) $ent['billing_tiers'], true) : null;
 
                 return [
                     'id' => (int) $p->id,
@@ -141,21 +139,138 @@ class PlatformCommercialController extends Controller
                     'price_monthly' => (float) $p->price_monthly,
                     'price_yearly' => (float) $p->price_yearly,
                     'is_active' => (bool) $p->is_active,
+                    'is_available_for_new' => (bool) ($p->is_available_for_new ?? true),
                     'sort_order' => (int) ($p->sort_order ?? 0),
                     'subscribers_count' => $subscribersCount,
                     'can_delete' => $canDelete,
+                    'trial_days' => strtoupper((string) $p->code) === 'TRIAL'
+                        ? (int) ($ent['trial_days'] ?? 30)
+                        : null,
                     'quotas' => [
                         'max_branches' => (int) ($ent['max_branches'] ?? 1),
                         'max_warehouses' => (int) ($ent['max_warehouses'] ?? 1),
                         'max_cashiers' => (int) ($ent['max_cashiers'] ?? 2),
+                        'max_staff' => (int) ($ent['max_staff'] ?? 0),
                         'max_products' => (int) ($ent['max_products'] ?? 0),
                         'grace_period_days' => (int) ($ent['grace_period_days'] ?? 5),
                     ],
+                    'billing_tiers' => $this->normalizeCommercialBillingTiers(
+                        (float) $p->price_monthly,
+                        (float) $p->price_yearly,
+                        is_array($rawTiers) ? $rawTiers : null
+                    ),
                     'feature_ids' => $featureIds,
                 ];
             });
 
         return ApiResponse::success($plans, 'Daftar paket langganan komersial.');
+    }
+
+    public function storePlan(Request $request): JsonResponse
+    {
+        if ($err = $this->ensureSuperAdmin($request)) {
+            return $err;
+        }
+
+        $validated = $request->validate([
+            'code' => ['required', 'string', 'max:32', 'regex:/^[A-Za-z0-9_-]+$/'],
+            'name' => ['required', 'string', 'max:150'],
+            'description' => ['nullable', 'string', 'max:500'],
+            'price_monthly' => ['required', 'numeric', 'min:0'],
+            'price_yearly' => ['required', 'numeric', 'min:0'],
+            'is_active' => ['sometimes', 'boolean'],
+            'is_available_for_new' => ['sometimes', 'boolean'],
+            'sort_order' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            'quotas' => ['sometimes', 'array'],
+            'quotas.max_branches' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'quotas.max_warehouses' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'quotas.max_cashiers' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'quotas.max_staff' => ['sometimes', 'integer', 'min:0', 'max:10000'],
+            'quotas.max_products' => ['sometimes', 'integer', 'min:0', 'max:10000000'],
+            'quotas.grace_period_days' => ['sometimes', 'integer', 'min:0', 'max:60'],
+            'billing_tiers' => ['sometimes', 'nullable', 'array'],
+            'reason' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $code = strtoupper(trim($validated['code']));
+        if (DB::table('subscription_plans')->where('code', $code)->exists()) {
+            return ApiResponse::error(
+                title: 'Kode Paket Sudah Terdaftar',
+                message: "Kode paket {$code} sudah digunakan oleh paket lain.",
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_PLAN_CODE_EXISTS'
+            );
+        }
+
+        // Paket baru default tidak aktif & belum ditawarkan ke pelanggan baru sampai diaktifkan admin
+        $isActive = array_key_exists('is_active', $validated) ? (bool) $validated['is_active'] : false;
+        $isAvailableForNew = array_key_exists('is_available_for_new', $validated) ? (bool) $validated['is_available_for_new'] : false;
+        $quotas = array_merge([
+            'max_branches' => 1,
+            'max_warehouses' => 1,
+            'max_cashiers' => 2,
+            'max_staff' => 0,
+            'max_products' => 100,
+            'grace_period_days' => 5,
+        ], $validated['quotas'] ?? []);
+
+        $tiers = $this->normalizeCommercialBillingTiers(
+            (float) $validated['price_monthly'],
+            (float) $validated['price_yearly'],
+            $validated['billing_tiers'] ?? null
+        );
+
+        $plan = DB::transaction(function () use ($code, $validated, $isActive, $isAvailableForNew, $quotas, $tiers) {
+            $created = SubscriptionPlan::create([
+                'code' => $code,
+                'name' => trim($validated['name']),
+                'description' => $validated['description'] ?? null,
+                'price_monthly' => $validated['price_monthly'],
+                'price_yearly' => $validated['price_yearly'],
+                'is_active' => $isActive,
+                'is_available_for_new' => $isAvailableForNew,
+                'sort_order' => (int) ($validated['sort_order'] ?? 10),
+            ]);
+
+            foreach ($quotas as $key => $val) {
+                $this->upsertPlanEntitlement((int) $created->id, $key, (string) (int) $val);
+            }
+
+            if ((float) $validated['price_monthly'] > 0) {
+                $this->upsertPlanEntitlement((int) $created->id, 'billing_tiers', $this->encodeCommercialBillingTiers($tiers));
+            }
+
+            return $created;
+        });
+
+        $reason = trim((string) ($validated['reason'] ?? 'Pembuatan paket langganan baru'));
+        $this->recordAudit(
+            request: $request,
+            action: 'COMMERCIAL_PLAN_CREATED',
+            description: "Membuat paket baru {$plan->code} ({$plan->name}). Alasan: {$reason}",
+            subjectType: 'SubscriptionPlan',
+            subjectId: (int) $plan->id,
+            tenantId: 1,
+            extraProps: [
+                'plan_id' => (int) $plan->id,
+                'plan_code' => $plan->code,
+                'plan_name' => $plan->name,
+                'reason' => $reason,
+                'before' => null,
+                'after' => [
+                    'name' => $plan->name,
+                    'price_monthly' => (float) $plan->price_monthly,
+                    'price_yearly' => (float) $plan->price_yearly,
+                    'is_active' => (bool) $plan->is_active,
+                    'is_available_for_new' => (bool) $plan->is_available_for_new,
+                    'quotas' => $quotas,
+                ],
+                'admin_name' => $request->user()?->name,
+                'admin_email' => $request->user()?->email,
+            ]
+        );
+
+        return ApiResponse::success($plan->fresh(), 'Paket langganan baru berhasil dibuat.', Response::HTTP_CREATED);
     }
 
     public function updatePlan(Request $request, int $id): JsonResponse
@@ -175,29 +290,255 @@ class PlatformCommercialController extends Controller
             'price_monthly' => ['required', 'numeric', 'min:0'],
             'price_yearly' => ['required', 'numeric', 'min:0'],
             'is_active' => ['required', 'boolean'],
+            'is_available_for_new' => ['sometimes', 'boolean'],
             'sort_order' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            'quotas' => ['sometimes', 'array'],
+            'quotas.max_branches' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'quotas.max_warehouses' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'quotas.max_cashiers' => ['sometimes', 'integer', 'min:1', 'max:10000'],
+            'quotas.max_staff' => ['sometimes', 'integer', 'min:0', 'max:10000'],
+            'quotas.max_products' => ['sometimes', 'integer', 'min:0', 'max:10000000'],
+            'quotas.grace_period_days' => ['sometimes', 'integer', 'min:0', 'max:60'],
+            'trial_days' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:365'],
+            'billing_tiers' => ['sometimes', 'nullable', 'array'],
+            'reason' => ['nullable', 'string', 'max:500'],
         ]);
 
-        DB::transaction(function () use ($plan, $validated) {
+        $upperCode = strtoupper((string) $plan->code);
+        if ($upperCode === 'FREE' && !(bool) $validated['is_active']) {
+            return ApiResponse::error(
+                title: 'Paket Free Dilindungi',
+                message: 'Paket FREE permanen tidak boleh dinonaktifkan agar tenant Free tetap memiliki akses dasar.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_FREE_PLAN_PROTECTED'
+            );
+        }
+
+        $beforeEnt = DB::table('plan_entitlements')
+            ->where('subscription_plan_id', $plan->id)
+            ->pluck('entitlement_value', 'entitlement_key');
+
+        $beforeSummary = [
+            'name' => $plan->name,
+            'price_monthly' => (float) $plan->price_monthly,
+            'price_yearly' => (float) $plan->price_yearly,
+            'is_active' => (bool) $plan->is_active,
+            'is_available_for_new' => (bool) ($plan->is_available_for_new ?? true),
+            'quotas' => [
+                'max_branches' => (int) ($beforeEnt['max_branches'] ?? 1),
+                'max_warehouses' => (int) ($beforeEnt['max_warehouses'] ?? 1),
+                'max_cashiers' => (int) ($beforeEnt['max_cashiers'] ?? 2),
+                'max_staff' => (int) ($beforeEnt['max_staff'] ?? 0),
+                'max_products' => (int) ($beforeEnt['max_products'] ?? 0),
+                'grace_period_days' => (int) ($beforeEnt['grace_period_days'] ?? 5),
+            ],
+            'trial_days' => $upperCode === 'TRIAL' ? (int) ($beforeEnt['trial_days'] ?? 30) : null,
+        ];
+
+        $effectivePriceMonthly = in_array($upperCode, ['FREE', 'TRIAL'], true) ? 0.0 : (float) $validated['price_monthly'];
+        $effectivePriceYearly = in_array($upperCode, ['FREE', 'TRIAL'], true) ? 0.0 : (float) $validated['price_yearly'];
+
+        DB::transaction(function () use ($plan, $validated, $upperCode, $effectivePriceMonthly, $effectivePriceYearly) {
             $plan->update([
                 'name' => trim($validated['name']),
                 'description' => $validated['description'] ?? null,
-                'price_monthly' => $validated['price_monthly'],
-                'price_yearly' => $validated['price_yearly'],
+                'price_monthly' => $effectivePriceMonthly,
+                'price_yearly' => $effectivePriceYearly,
                 'is_active' => (bool) $validated['is_active'],
+                'is_available_for_new' => array_key_exists('is_available_for_new', $validated)
+                    ? (bool) $validated['is_available_for_new']
+                    : (bool) ($plan->is_available_for_new ?? true),
                 'sort_order' => (int) ($validated['sort_order'] ?? $plan->sort_order ?? 0),
             ]);
+
+            if (!empty($validated['quotas']) && is_array($validated['quotas'])) {
+                foreach ($validated['quotas'] as $key => $val) {
+                    if ($upperCode === 'FREE' && $key === 'grace_period_days') {
+                        continue;
+                    }
+                    $this->upsertPlanEntitlement((int) $plan->id, (string) $key, (string) (int) $val);
+                }
+            }
+
+            if ($upperCode === 'TRIAL' && array_key_exists('trial_days', $validated) && $validated['trial_days'] !== null) {
+                $this->upsertPlanEntitlement((int) $plan->id, 'trial_days', (string) (int) $validated['trial_days']);
+            }
+
+            if ($effectivePriceMonthly > 0 && array_key_exists('billing_tiers', $validated) && is_array($validated['billing_tiers'])) {
+                $tiers = $this->normalizeCommercialBillingTiers($effectivePriceMonthly, $effectivePriceYearly, $validated['billing_tiers']);
+                $this->upsertPlanEntitlement((int) $plan->id, 'billing_tiers', $this->encodeCommercialBillingTiers($tiers));
+            }
         });
 
+        $afterEnt = DB::table('plan_entitlements')
+            ->where('subscription_plan_id', $plan->id)
+            ->pluck('entitlement_value', 'entitlement_key');
+
+        $afterSummary = [
+            'name' => $plan->name,
+            'price_monthly' => (float) $plan->price_monthly,
+            'price_yearly' => (float) $plan->price_yearly,
+            'is_active' => (bool) $plan->is_active,
+            'is_available_for_new' => (bool) ($plan->is_available_for_new ?? true),
+            'quotas' => [
+                'max_branches' => (int) ($afterEnt['max_branches'] ?? 1),
+                'max_warehouses' => (int) ($afterEnt['max_warehouses'] ?? 1),
+                'max_cashiers' => (int) ($afterEnt['max_cashiers'] ?? 2),
+                'max_staff' => (int) ($afterEnt['max_staff'] ?? 0),
+                'max_products' => (int) ($afterEnt['max_products'] ?? 0),
+                'grace_period_days' => (int) ($afterEnt['grace_period_days'] ?? 5),
+            ],
+            'trial_days' => $upperCode === 'TRIAL' ? (int) ($afterEnt['trial_days'] ?? 30) : null,
+        ];
+
+        $reason = trim((string) ($validated['reason'] ?? 'Pembaruan konfigurasi paket melalui Platform Console'));
         $this->recordAudit(
-            $request,
-            'COMMERCIAL_PLAN_UPDATED',
-            "Memperbarui paket {$plan->code} ({$plan->name}): Rp " . number_format((float) $plan->price_monthly, 0, ',', '.') . "/bln, Rp " . number_format((float) $plan->price_yearly, 0, ',', '.') . "/thn.",
-            'SubscriptionPlan',
-            (int) $plan->id
+            request: $request,
+            action: 'COMMERCIAL_PLAN_UPDATED',
+            description: "Memperbarui paket {$plan->code} ({$plan->name}): Rp " . number_format((float) $plan->price_monthly, 0, ',', '.') . "/bln, Rp " . number_format((float) $plan->price_yearly, 0, ',', '.') . "/thn. Alasan: {$reason}",
+            subjectType: 'SubscriptionPlan',
+            subjectId: (int) $plan->id,
+            tenantId: 1,
+            extraProps: [
+                'plan_id' => (int) $plan->id,
+                'plan_code' => $plan->code,
+                'plan_name' => $plan->name,
+                'reason' => $reason,
+                'before' => $beforeSummary,
+                'after' => $afterSummary,
+                'admin_name' => $request->user()?->name,
+                'admin_email' => $request->user()?->email,
+            ]
         );
 
         return ApiResponse::success($plan->fresh(), 'Paket langganan berhasil diperbarui.');
+    }
+
+    public function planHistory(Request $request): JsonResponse
+    {
+        if ($err = $this->ensurePlatformReader($request)) {
+            return $err;
+        }
+
+        if (!Schema::hasTable('activity_logs')) {
+            return ApiResponse::success([], 'Riwayat perubahan paket langganan.');
+        }
+
+        $logs = DB::table('activity_logs as al')
+            ->leftJoin('users as u', 'u.id', '=', 'al.user_id')
+            ->where('al.module', 'platform')
+            ->where('al.subject_type', 'SubscriptionPlan')
+            ->orderByDesc('al.id')
+            ->limit(100)
+            ->select(
+                'al.id',
+                'al.action',
+                'al.description',
+                'al.subject_id',
+                'al.properties',
+                'al.created_at',
+                'u.name as admin_name',
+                'u.email as admin_email'
+            )
+            ->get()
+            ->map(function ($row) {
+                $props = is_string($row->properties) ? (json_decode($row->properties, true) ?: []) : [];
+                return [
+                    'id' => (int) $row->id,
+                    'action' => $row->action,
+                    'description' => $row->description,
+                    'plan_id' => (int) ($props['plan_id'] ?? $row->subject_id),
+                    'plan_code' => $props['plan_code'] ?? null,
+                    'plan_name' => $props['plan_name'] ?? null,
+                    'reason' => $props['reason'] ?? null,
+                    'before' => $props['before'] ?? null,
+                    'after' => $props['after'] ?? null,
+                    'admin_name' => $row->admin_name ?? ($props['admin_name'] ?? 'System'),
+                    'admin_email' => $row->admin_email ?? ($props['admin_email'] ?? null),
+                    'created_at' => $row->created_at,
+                ];
+            });
+
+        return ApiResponse::success($logs, 'Riwayat perubahan paket langganan.');
+    }
+
+    private function upsertPlanEntitlement(int $planId, string $key, string $value): void
+    {
+        DB::table('plan_entitlements')->updateOrInsert(
+            [
+                'subscription_plan_id' => $planId,
+                'entitlement_key' => $key,
+            ],
+            [
+                'entitlement_value' => $value,
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
+    }
+
+    private function normalizeCommercialBillingTiers(float $priceMonthly, float $priceYearly, ?array $rawTiers): array
+    {
+        $defaults = [
+            1 => ['months' => 1, 'label' => '1 Bulan', 'discount_type' => 'percent', 'discount_value' => 0, 'is_active' => true],
+            3 => ['months' => 3, 'label' => '3 Bulan', 'discount_type' => 'percent', 'discount_value' => 5, 'is_active' => true],
+            6 => ['months' => 6, 'label' => '6 Bulan', 'discount_type' => 'percent', 'discount_value' => 10, 'is_active' => true],
+            12 => [
+                'months' => 12,
+                'label' => '1 Tahun',
+                'discount_type' => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? 'fixed_price' : 'percent',
+                'discount_value' => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? round($priceYearly) : 20,
+                'is_active' => true,
+            ],
+            24 => ['months' => 24, 'label' => '2 Tahun', 'discount_type' => 'percent', 'discount_value' => 25, 'is_active' => true],
+            36 => ['months' => 36, 'label' => '3 Tahun', 'discount_type' => 'percent', 'discount_value' => 30, 'is_active' => true],
+        ];
+
+        $byMonths = [];
+        if ($rawTiers) {
+            foreach ($rawTiers as $t) {
+                if (is_array($t) && array_is_list($t) && count($t) >= 3) {
+                    $m = (int) $t[0];
+                    $type = $t[1] === 'f' ? 'fixed_price' : 'percent';
+                    $val = max(0, (float) $t[2]);
+                    $active = isset($t[3]) ? (bool) $t[3] : true;
+                } else {
+                    $m = (int) ($t['months'] ?? 0);
+                    $type = in_array($t['discount_type'] ?? '', ['percent', 'fixed_price'], true) ? $t['discount_type'] : 'percent';
+                    $val = max(0, (float) ($t['discount_value'] ?? 0));
+                    $active = array_key_exists('is_active', $t) ? (bool) $t['is_active'] : true;
+                }
+
+                if (in_array($m, [1, 3, 6, 12, 24, 36], true)) {
+                    $byMonths[$m] = [
+                        'months' => $m,
+                        'label' => $defaults[$m]['label'],
+                        'discount_type' => $type,
+                        'discount_value' => $type === 'percent' ? min(90, $val) : $val,
+                        'is_active' => $m === 1 ? true : $active,
+                    ];
+                }
+            }
+        }
+
+        $result = [];
+        foreach ([1, 3, 6, 12, 24, 36] as $m) {
+            $result[] = $byMonths[$m] ?? $defaults[$m];
+        }
+
+        return $result;
+    }
+
+    private function encodeCommercialBillingTiers(array $tiers): string
+    {
+        $compact = array_values(array_map(fn ($t) => [
+            (int) $t['months'],
+            $t['discount_type'] === 'fixed_price' ? 'f' : 'p',
+            $t['discount_value'],
+            !empty($t['is_active']) ? 1 : 0,
+        ], array_filter($tiers, fn ($t) => (int) $t['months'] > 1)));
+
+        return json_encode($compact);
     }
 
     public function deletePlan(Request $request, int $id): JsonResponse
@@ -217,7 +558,7 @@ class PlatformCommercialController extends Controller
             );
         }
 
-        if (in_array(strtoupper((string) $plan->code), ['TRIAL', 'STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'], true)) {
+        if (in_array(strtoupper((string) $plan->code), ['FREE', 'TRIAL', 'STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'], true)) {
             return ApiResponse::error(
                 title: 'Paket Inti Dilindungi',
                 message: 'Paket komersial inti SalamPOS tidak dapat dihapus.',
@@ -431,7 +772,8 @@ class PlatformCommercialController extends Controller
             }
         }
 
-        DB::transaction(function () use ($planId, $featureIds) {
+        $syncedTrial = false;
+        DB::transaction(function () use ($planId, $plan, $featureIds, &$syncedTrial) {
             DB::table('plan_features')->where('subscription_plan_id', $planId)->delete();
             $now = now();
             if (!empty($featureIds)) {
@@ -444,14 +786,42 @@ class PlatformCommercialController extends Controller
                 ], $featureIds);
                 DB::table('plan_features')->insert($rows);
             }
+
+            // Kebijakan produk: fitur TRIAL selalu setara BUSINESS
+            if (strtoupper((string) $plan->code) === 'BUSINESS') {
+                $trialPlanId = DB::table('subscription_plans')->where('code', 'TRIAL')->value('id');
+                if ($trialPlanId) {
+                    DB::table('plan_features')->where('subscription_plan_id', $trialPlanId)->delete();
+                    if (!empty($featureIds)) {
+                        $trialRows = array_map(fn ($fid) => [
+                            'subscription_plan_id' => (int) $trialPlanId,
+                            'feature_id' => $fid,
+                            'is_enabled' => true,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ], $featureIds);
+                        DB::table('plan_features')->insert($trialRows);
+                    }
+                    $syncedTrial = true;
+                }
+            }
         });
 
         $this->recordAudit(
-            $request,
-            'PLAN_FEATURE_MAPPING_UPDATED',
-            "Memperbarui mapping feature untuk paket {$plan->code} (" . count($featureIds) . ' feature aktif).',
-            'SubscriptionPlan',
-            (int) $plan->id
+            request: $request,
+            action: 'PLAN_FEATURE_MAPPING_UPDATED',
+            description: "Memperbarui mapping feature untuk paket {$plan->code} (" . count($featureIds) . ' feature aktif)'
+                . ($syncedTrial ? ' + sinkronisasi otomatis ke paket TRIAL.' : '.'),
+            subjectType: 'SubscriptionPlan',
+            subjectId: (int) $plan->id,
+            tenantId: 1,
+            extraProps: [
+                'plan_id' => (int) $plan->id,
+                'plan_code' => $plan->code,
+                'plan_name' => $plan->name,
+                'synced_to_trial' => $syncedTrial,
+                'feature_count' => count($featureIds),
+            ]
         );
 
         return ApiResponse::success([
@@ -815,6 +1185,35 @@ class PlatformCommercialController extends Controller
         );
 
         return ApiResponse::success($override->fresh(), 'Status override berhasil diperbarui.');
+    }
+
+    public function reconcileTenantCapacity(Request $request, int $tenantId): JsonResponse
+    {
+        if ($err = $this->ensureSuperAdmin($request)) {
+            return $err;
+        }
+
+        $tenant = DB::table('tenants')->where('id', $tenantId)->first();
+        if (!$tenant) {
+            return ApiResponse::error('Tenant Tidak Ditemukan', 'Tenant tidak ditemukan.', Response::HTTP_NOT_FOUND, 'ERR_TENANT_NOT_FOUND');
+        }
+
+        $reconciled = app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class)->reconcileTenantSafely($tenantId);
+
+        $this->recordAudit(
+            request: $request,
+            action: 'TENANT_CAPACITY_RECONCILED',
+            description: "Melakukan rekonsiliasi kapasitas aktual tenant {$tenant->name} (#{$tenantId}).",
+            subjectType: 'Tenant',
+            subjectId: $tenantId,
+            tenantId: $tenantId,
+            extraProps: $reconciled
+        );
+
+        return ApiResponse::success([
+            'reconciled' => $reconciled,
+            'quotas' => $this->entitlementService->getQuotasSummary($tenantId),
+        ], 'Rekonsiliasi kapasitas tenant berhasil dijalankan.');
     }
 
     /**

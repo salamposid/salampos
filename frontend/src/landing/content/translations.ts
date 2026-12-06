@@ -102,8 +102,8 @@ export const PLAN_SCHEMAS: PlanSchema[] = [
     code: 'trial',
     name: { id: 'Uji Coba Gratis', en: 'Free Trial' },
     tagline: {
-      id: 'Eksplorasi seluruh alur kasir, stok, dan laporan selama 14 hari tanpa kartu kredit.',
-      en: 'Explore full cashier, inventory, and reporting flows for 14 days with zero commitment.',
+      id: 'Eksplorasi seluruh alur kasir, stok, dan laporan selama 30 hari tanpa kartu kredit.',
+      en: 'Explore full cashier, inventory, and reporting flows for 30 days with zero commitment.',
     },
     monthlyPrice: 0,
     limits: {
@@ -409,7 +409,7 @@ export const TRANSLATIONS = {
       eyebrow: 'Skema Paket & Add-On Resmi',
       title: 'Harga transparan, hemat hingga 20% untuk langganan tahunan.',
       subtitle:
-        'Mulai dari uji coba gratis 14 hari. Tambah cabang, kasir, atau kapasitas produk kapan saja tanpa harus langsung naik paket.',
+        'Mulai dari uji coba gratis 30 hari. Tambah cabang, kasir, atau kapasitas produk kapan saja tanpa harus langsung naik paket.',
       popularTag: 'Paling Populer untuk UMKM',
       perMonth: '/ bulan',
       billedTotal: 'Total tagihan',
@@ -442,7 +442,7 @@ export const TRANSLATIONS = {
         },
         {
           q: 'Bagaimana proses pindah dari Uji Coba Gratis ke Starter atau Pro Bisnis?',
-          a: 'Semua data produk, stok, pelanggan, dan transaksi selama masa uji coba 14 hari tetap tersimpan. Anda cukup masuk ke akun toko dan memilih durasi langganan (1, 3, 6, atau 12 bulan).',
+          a: 'Semua data produk, stok, pelanggan, dan transaksi selama masa uji coba 30 hari tetap tersimpan. Anda cukup masuk ke akun toko dan memilih durasi langganan (1, 3, 6, atau 12 bulan).',
         },
       ],
       closingTitle: 'Siap merapikan kasir, stok, dan pembukuan toko Anda hari ini?',
@@ -596,7 +596,7 @@ export const TRANSLATIONS = {
       eyebrow: 'Official Plans & Flexible Add-Ons',
       title: 'Predictable pricing with up to 20% off on annual billing.',
       subtitle:
-        'Start with a 14-day free trial. Add extra branches, cashiers, or product capacity anytime without upgrading tiers.',
+        'Start with a 30-day free trial. Add extra branches, cashiers, or product capacity anytime without upgrading tiers.',
       popularTag: 'Recommended for Growing SMEs',
       perMonth: '/ month',
       billedTotal: 'Billed total',
@@ -629,7 +629,7 @@ export const TRANSLATIONS = {
         },
         {
           q: 'What happens to my data when moving from Free Trial to Starter or Pro Business?',
-          a: 'All products, stock balances, customer records, and sales history created during the 14-day trial remain intact. Simply sign in and choose a 1, 3, 6, or 12-month billing cycle.',
+          a: 'All products, stock balances, customer records, and sales history created during the 30-day trial remain intact. Simply sign in and choose a 1, 3, 6, or 12-month billing cycle.',
         },
       ],
       closingTitle: 'Ready to unify your counter, inventory, and accounting today?',

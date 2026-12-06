@@ -74,6 +74,12 @@ interface Tenant360Payload {
       max_products: number;
       used_products: number;
       addon_extra_products: number;
+      max_staff?: number;
+      used_staff?: number;
+      max_storage_gb?: number;
+      used_storage_gb?: number;
+      max_transactions?: number;
+      used_transactions?: number;
     };
   };
   available_plans: Array<{
@@ -494,8 +500,18 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
               {q ? `${q.used_cashiers} / ${q.max_cashiers}` : t.users_count}
             </p>
             <p className="text-slate-600 font-semibold">
-              Produk: {q ? `${q.used_products.toLocaleString('id-ID')} / ${q.max_products > 0 ? q.max_products.toLocaleString('id-ID') : '∞'}` : `${t.products_count} SKU`}
+              Staf: {q ? `${q.used_staff ?? 0} / ${(q.max_staff ?? 0) > 0 ? q.max_staff : '∞'}` : '—'} · Produk:{' '}
+              {q ? `${q.used_products.toLocaleString('id-ID')} / ${q.max_products > 0 ? q.max_products.toLocaleString('id-ID') : '∞'}` : `${t.products_count} SKU`}
             </p>
+            {q && (
+              <p className="text-[11px] text-slate-500 font-medium">
+                Storage: {(q.used_storage_gb ?? 0).toLocaleString('id-ID', { maximumFractionDigits: 3 })} / {(q.max_storage_gb ?? 0) > 0 ? `${q.max_storage_gb} GB` : '∞'}
+                {(q.max_storage_gb ?? 0) > 0 ? ` (${Math.round(((q.used_storage_gb ?? 0) / (q.max_storage_gb || 1)) * 100)}%)` : ''}
+                {' · '}
+                Trx/Bln: {(q.used_transactions ?? 0).toLocaleString('id-ID')} / {(q.max_transactions ?? 0) > 0 ? q.max_transactions?.toLocaleString('id-ID') : '∞'}
+                {(q.max_transactions ?? 0) > 0 ? ` (${Math.round(((q.used_transactions ?? 0) / (q.max_transactions || 1)) * 100)}%)` : ''}
+              </p>
+            )}
           </div>
         </div>
 
