@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Minus, Plus } from 'lucide-react';
 import {
   ADDON_RATES,
@@ -8,21 +8,66 @@ import {
   PLAN_SCHEMAS,
   TRANSLATIONS,
 } from '../content/translations';
+import { PricingContext, ResolvedPricingPlan } from '../content/landingCms';
 
 interface PricingSectionProps {
   locale: Locale;
-  onSelectPlan: (planCode: 'trial' | 'starter' | 'pro') => void;
+  onSelectPlan: (planCode: string) => void;
+  plans?: ResolvedPricingPlan[];
+  addons?: PricingContext['addons'];
+  billingTiers?: PricingContext['billing_tiers'];
+  content?: Partial<Record<keyof typeof TRANSLATIONS['id']['pricing'], string>>;
 }
 
-export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelectPlan }) => {
-  const t = TRANSLATIONS[locale].pricing;
+export const PricingSection: React.FC<PricingSectionProps> = ({
+  locale,
+  onSelectPlan,
+  plans,
+  addons,
+  billingTiers,
+  content,
+}) => {
+  const t = { ...TRANSLATIONS[locale].pricing, ...(content || {}) };
+
+  const resolvedPlans: ResolvedPricingPlan[] = useMemo(() => {
+    if (plans && plans.length > 0) return plans;
+    return PLAN_SCHEMAS.map((p) => ({
+      code: p.code,
+      name: p.name[locale],
+      tagline: p.tagline[locale],
+      monthlyPrice: p.monthlyPrice,
+      highlight: Boolean(p.highlight),
+      limits: {
+        branches: p.limits.branches[locale],
+        cashiers: p.limits.cashiers[locale],
+        products: p.limits.products[locale],
+      },
+      modules: p.modules[locale],
+      ctaLabel: p.ctaLabel[locale],
+    }));
+  }, [plans, locale]);
+
+  const resolvedTiers = billingTiers && billingTiers.length > 0 ? billingTiers : BILLING_TIERS;
+  const resolvedAddons = addons ?? ADDON_RATES;
+
+  const paidPlans = useMemo(
+    () => resolvedPlans.filter((p) => p.monthlyPrice > 0),
+    [resolvedPlans]
+  );
+
   const [selectedMonths, setSelectedMonths] = useState<number>(12);
-  const [calcPlanCode, setCalcPlanCode] = useState<'starter' | 'pro'>('starter');
+  const [calcPlanCode, setCalcPlanCode] = useState<string>(paidPlans[0]?.code ?? 'starter');
   const [extraBranches, setExtraBranches] = useState(0);
   const [extraCashiers, setExtraCashiers] = useState(0);
   const [extraProductBlocks, setExtraProductBlocks] = useState(0);
 
-  const activeTier = BILLING_TIERS.find((tier) => tier.months === selectedMonths) ?? BILLING_TIERS[0];
+  useEffect(() => {
+    if (paidPlans.length > 0 && !paidPlans.some((p) => p.code === calcPlanCode)) {
+      setCalcPlanCode(paidPlans[0].code);
+    }
+  }, [paidPlans, calcPlanCode]);
+
+  const activeTier = resolvedTiers.find((tier) => tier.months === selectedMonths) ?? resolvedTiers[0];
 
   const computeTieredPricing = (monthlyPrice: number) => {
     if (monthlyPrice === 0) {
@@ -39,13 +84,15 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
   };
 
   const addonMonthlyTotal =
-    extraBranches * ADDON_RATES.branchMonthly +
-    extraCashiers * ADDON_RATES.cashierMonthly +
-    extraProductBlocks * ADDON_RATES.product500Monthly;
+    extraBranches * resolvedAddons.branchMonthly +
+    extraCashiers * resolvedAddons.cashierMonthly +
+    extraProductBlocks * resolvedAddons.product500Monthly;
 
-  const calculatorBasePlan = PLAN_SCHEMAS.find((p) => p.code === calcPlanCode) ?? PLAN_SCHEMAS[1];
+  const calculatorBasePlan =
+    paidPlans.find((p) => p.code === calcPlanCode) ?? paidPlans[0] ?? resolvedPlans[0];
+
   const calculatorMonthlyTotal = useMemo(() => {
-    const baseEffective = computeTieredPricing(calculatorBasePlan.monthlyPrice).effectiveMonthly;
+    const baseEffective = computeTieredPricing(calculatorBasePlan?.monthlyPrice ?? 0).effectiveMonthly;
     return baseEffective + addonMonthlyTotal;
   }, [calculatorBasePlan, addonMonthlyTotal, activeTier]);
 
@@ -61,9 +108,9 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
             <p className="mt-3 text-sm leading-relaxed text-slate-600 sm:text-base">{t.subtitle}</p>
           </div>
 
-          {/* Billing Cycle Selector matching SubscriptionPlansScreen.tsx */}
+          {/* Billing Cycle Selector */}
           <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1 self-start">
-            {BILLING_TIERS.map((tier) => {
+            {resolvedTiers.map((tier) => {
               const active = tier.months === selectedMonths;
               return (
                 <button
@@ -92,9 +139,13 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
           </div>
         </div>
 
-        {/* 3 Official Plans */}
-        <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
-          {PLAN_SCHEMAS.map((plan) => {
+        {/* Official Plans */}
+        <div
+          className={`mt-10 grid grid-cols-1 gap-6 ${
+            resolvedPlans.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          }`}
+        >
+          {resolvedPlans.map((plan) => {
             const { effectiveMonthly, totalBilled, saved } = computeTieredPricing(plan.monthlyPrice);
             const isHighlighted = Boolean(plan.highlight);
 
@@ -109,14 +160,14 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-lg font-extrabold text-slate-900">{plan.name[locale]}</h3>
+                    <h3 className="text-lg font-extrabold text-slate-900">{plan.name}</h3>
                     {isHighlighted && (
                       <span className="text-xs font-bold text-[#0D9488]">{t.popularTag}</span>
                     )}
                   </div>
 
                   <p className="mt-2 min-h-[42px] text-xs leading-relaxed text-slate-600 sm:text-sm">
-                    {plan.tagline[locale]}
+                    {plan.tagline}
                   </p>
 
                   <div className="mt-5 border-y border-slate-200 py-5">
@@ -148,20 +199,20 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
 
                   {/* Quotas Summary */}
                   <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-slate-700">
-                    <span>{plan.limits.branches[locale]}</span>
+                    <span>{plan.limits.branches}</span>
                     <span aria-hidden="true" className="text-slate-300">
                       ·
                     </span>
-                    <span>{plan.limits.cashiers[locale]}</span>
+                    <span>{plan.limits.cashiers}</span>
                     <span aria-hidden="true" className="text-slate-300">
                       ·
                     </span>
-                    <span>{plan.limits.products[locale]}</span>
+                    <span>{plan.limits.products}</span>
                   </div>
 
                   {/* Modules List */}
                   <ul className="mt-5 space-y-2.5">
-                    {plan.modules[locale].map((feat) => (
+                    {plan.modules.map((feat) => (
                       <li key={feat} className="flex items-start gap-2.5 text-xs text-slate-700 sm:text-sm">
                         <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#0D9488]" />
                         <span>{feat}</span>
@@ -179,14 +230,14 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
                       : 'border border-slate-300 bg-white text-slate-900 hover:border-[#0D9488] hover:text-[#0D9488]'
                   }`}
                 >
-                  {plan.ctaLabel[locale]}
+                  {plan.ctaLabel}
                 </button>
               </div>
             );
           })}
         </div>
 
-        {/* Flexible Add-On Calculator matching SubscriptionPlansScreen.tsx */}
+        {/* Flexible Add-On Calculator */}
         <div className="mt-10 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-6 sm:p-8">
           <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
             <div className="lg:col-span-7">
@@ -196,19 +247,19 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
                   <p className="mt-1 text-xs text-slate-600 sm:text-sm">{t.addonSubtitle}</p>
                 </div>
 
-                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1">
-                  {(['starter', 'pro'] as const).map((code) => (
+                <div className="inline-flex flex-wrap rounded-lg border border-slate-200 bg-white p-1">
+                  {paidPlans.map((p) => (
                     <button
-                      key={code}
+                      key={p.code}
                       type="button"
-                      onClick={() => setCalcPlanCode(code)}
+                      onClick={() => setCalcPlanCode(p.code)}
                       className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                        calcPlanCode === code
+                        calcPlanCode === p.code
                           ? 'bg-[#0D9488] text-white'
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      {code === 'starter' ? 'Starter' : 'Pro Bisnis'}
+                      {p.name}
                     </button>
                   ))}
                 </div>
@@ -218,19 +269,19 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
                 {[
                   {
                     label: t.addonBranch,
-                    rate: ADDON_RATES.branchMonthly,
+                    rate: resolvedAddons.branchMonthly,
                     val: extraBranches,
                     setter: setExtraBranches,
                   },
                   {
                     label: t.addonCashier,
-                    rate: ADDON_RATES.cashierMonthly,
+                    rate: resolvedAddons.cashierMonthly,
                     val: extraCashiers,
                     setter: setExtraCashiers,
                   },
                   {
                     label: t.addonProduct,
-                    rate: ADDON_RATES.product500Monthly,
+                    rate: resolvedAddons.product500Monthly,
                     val: extraProductBlocks,
                     setter: setExtraProductBlocks,
                   },
@@ -280,7 +331,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({ locale, onSelect
                   <span className="ml-1 text-xs font-medium text-slate-500">{t.perMonth}</span>
                 </p>
                 <p className="mt-1.5 text-xs text-slate-600">
-                  {t.basedOnPlan} <strong>{calculatorBasePlan.name[locale]}</strong> ({activeTier.label[locale]})
+                  {t.basedOnPlan} <strong>{calculatorBasePlan?.name}</strong> ({activeTier.label[locale]})
                 </p>
               </div>
 

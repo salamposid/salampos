@@ -39,10 +39,15 @@ interface CompletedReceipt {
 
 interface PosSimulatorProps {
   locale: Locale;
+  content?: {
+    sectionTitle?: string;
+    sectionSubtitle?: string;
+    shortcutsHint?: string;
+  };
 }
 
-export const PosSimulator: React.FC<PosSimulatorProps> = ({ locale }) => {
-  const t = TRANSLATIONS[locale].sim;
+export const PosSimulator: React.FC<PosSimulatorProps> = ({ locale, content }) => {
+  const t = { ...TRANSLATIONS[locale].sim, ...(content || {}) };
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isOffline, setIsOffline] = useState(false);

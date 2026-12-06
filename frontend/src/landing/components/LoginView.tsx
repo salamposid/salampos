@@ -17,7 +17,7 @@ import { getLandingUrls } from '../utils/ecosystemLinks';
 
 interface LoginViewProps {
   locale: Locale;
-  selectedPlanCode: 'trial' | 'starter' | 'pro' | null;
+  selectedPlanCode: string | null;
   onBackHome: () => void;
   onToggleLocale: (next: Locale) => void;
 }
@@ -69,7 +69,10 @@ export const LoginView: React.FC<LoginViewProps> = ({
   }, []);
 
   const selectedPlan = selectedPlanCode
-    ? PLAN_SCHEMAS.find((p) => p.code === selectedPlanCode) ?? null
+    ? PLAN_SCHEMAS.find((p) => p.code === selectedPlanCode.toLowerCase()) ?? {
+        code: selectedPlanCode as any,
+        name: { id: selectedPlanCode.toUpperCase(), en: selectedPlanCode.toUpperCase() },
+      }
     : null;
 
   const handleCapsLockCheck = (e: React.KeyboardEvent<HTMLInputElement>) => {

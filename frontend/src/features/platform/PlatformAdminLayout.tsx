@@ -29,6 +29,7 @@ import {
   Gauge,
   KeyRound,
   CreditCard,
+  Globe,
 } from 'lucide-react';
 
 interface PlatformAdminLayoutProps {
@@ -134,6 +135,12 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
         { id: 'backups' as PlatformTabType, label: 'Backup & Keamanan', icon: DatabaseBackup },
         { id: 'audit' as PlatformTabType, label: 'Audit Trail Platform', icon: ShieldCheck },
         { id: 'notes' as PlatformTabType, label: 'Catatan', icon: StickyNote },
+      ],
+    },
+    {
+      title: 'Website Management',
+      items: [
+        { id: 'landing_page' as PlatformTabType, label: 'Landing Page', icon: Globe },
       ],
     },
   ];

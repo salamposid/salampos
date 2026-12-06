@@ -50,6 +50,7 @@ import { PlatformFinanceScreen } from './features/platform/PlatformFinanceScreen
 import { PlatformAnnouncementsScreen } from './features/platform/PlatformAnnouncementsScreen';
 import { PlatformNotificationsScreen } from './features/platform/PlatformNotificationsScreen';
 import { PlatformAuditTrailScreen } from './features/platform/PlatformAuditTrailScreen';
+import { PlatformLandingPageScreen } from './features/platform/PlatformLandingPageScreen';
 import { PlatformRetentionScreen } from './features/platform/PlatformRetentionScreen';
 import { PlatformTicketsScreen } from './features/platform/PlatformTicketsScreen';
 import { PlatformTeamScreen } from './features/platform/PlatformTeamScreen';
@@ -523,6 +524,7 @@ export const App: React.FC = () => {
           {activePlatformTab === 'backups' && <PlatformBackupScreen />}
           {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}
           {activePlatformTab === 'notes' && <PlatformNotesScreen />}
+          {activePlatformTab === 'landing_page' && <PlatformLandingPageScreen />}
 
           {/* Global Modals */}
           <LoginModal

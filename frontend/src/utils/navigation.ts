@@ -44,6 +44,7 @@ export const PLATFORM_ROUTES: Record<string, string> = {
   health: '#/platform/health',
   backups: '#/platform/backups',
   notes: '#/platform/notes',
+  landing_page: '#/platform/landing-page',
   audit: '#/platform/audit',
 };
 
@@ -75,6 +76,7 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<
     'backups',
     'notes',
     'settings',
+    'landing_page',
     'audit',
   ],
   platform_finance: ['dashboard', 'demo_env', 'plans', 'subscriptions', 'billing', 'finance', 'notifications', 'notes'],

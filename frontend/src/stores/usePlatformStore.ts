@@ -26,6 +26,7 @@ export type PlatformTabType =
   | 'backups'
   | 'notes'
   | 'settings'
+  | 'landing_page'
   | 'audit';
 
 export interface TenantItem {

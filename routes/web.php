@@ -1,6 +1,7 @@
 <?php
 
 use App\Core\Tenancy\EcosystemResolver;
+use App\Modules\Platform\Application\Services\LandingPageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -22,20 +23,19 @@ Route::get('/{any?}', function (Request $request, EcosystemResolver $resolver) {
     $ecosystem = $resolved['ecosystem'];
 
     if ($ecosystem === 'landing') {
-        $plans = [];
-        try {
-            $plans = DB::table('subscription_plans')
-                ->where('is_active', true)
-                ->orderBy('price_monthly')
-                ->limit(4)
-                ->get(['code', 'name', 'price_monthly', 'price_yearly', 'description']);
-        } catch (\Throwable) {
-            $plans = [];
-        }
+        $landingService = app(LandingPageService::class);
+        $previewToken = (string) $request->query('preview_token', '');
+        $landingPayload = $previewToken !== ''
+            ? ($landingService->getPreviewByToken($previewToken) ?? $landingService->getPublicPayload())
+            : $landingService->getPublicPayload();
+
+        $plans = $landingPayload['pricing_context']['plans'] ?? [];
 
         return view('landing', [
             'ecosystem' => $resolved,
             'plans' => $plans,
+            'landingPayload' => $landingPayload,
+            'isPreview' => $previewToken !== '' && ($landingPayload['source'] ?? '') === 'preview',
         ]);
     }
 

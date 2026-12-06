@@ -7,6 +7,7 @@ interface NavbarProps {
   onOpenLogin: () => void;
   isLoginView?: boolean;
   onBackHome?: () => void;
+  content?: Partial<Record<keyof typeof TRANSLATIONS['id']['nav'], string>>;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -14,9 +15,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenLogin,
   isLoginView = false,
   onBackHome,
+  content,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const t = TRANSLATIONS[locale].nav;
+  const t = { ...TRANSLATIONS[locale].nav, ...(content || {}) };
 
   const navItems = [
     { href: '#simulasi', label: t.simulasi },

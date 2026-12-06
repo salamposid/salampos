@@ -7,6 +7,20 @@ import storefrontOwnerImg from '../assets/images/umkm_storefront_owner_179652585
 
 interface CapabilitiesSectionProps {
   locale: Locale;
+  content?: {
+    eyebrow?: string;
+    title?: string;
+    subtitle?: string;
+    items?: readonly {
+      readonly number: string;
+      readonly title: string;
+      readonly summary: string;
+      readonly details: string;
+      readonly metric: string;
+      readonly imageAlt: string;
+      readonly imageUrl?: string | null;
+    }[];
+  };
 }
 
 const PILLAR_IMAGES = [
@@ -47,8 +61,14 @@ const ResilientImage: React.FC<{
   );
 };
 
-export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({ locale }) => {
-  const t = TRANSLATIONS[locale].pillars;
+export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({ locale, content }) => {
+  const base = TRANSLATIONS[locale].pillars;
+  const t = {
+    eyebrow: content?.eyebrow || base.eyebrow,
+    title: content?.title || base.title,
+    subtitle: content?.subtitle || base.subtitle,
+    items: content?.items && content.items.length > 0 ? content.items : base.items,
+  };
 
   return (
     <section id="fitur" className="scroll-mt-20 border-t border-slate-200 bg-white py-16 sm:py-20">
@@ -71,7 +91,7 @@ export const CapabilitiesSection: React.FC<CapabilitiesSectionProps> = ({ locale
               >
                 <div className={`lg:col-span-6 ${reversed ? 'lg:order-2' : ''}`}>
                   <ResilientImage
-                    src={PILLAR_IMAGES[idx]}
+                    src={(item as any).imageUrl || PILLAR_IMAGES[idx % PILLAR_IMAGES.length]}
                     alt={item.imageAlt}
                     fallbackTitle={item.title}
                     aspectClass="aspect-[4/3] lg:h-full"

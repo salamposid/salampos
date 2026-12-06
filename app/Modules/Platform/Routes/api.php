@@ -7,11 +7,15 @@ use App\Modules\Platform\Http\Controllers\PlatformCommercialController;
 use App\Modules\Platform\Http\Controllers\PlatformConsoleController;
 use App\Modules\Platform\Http\Controllers\PlatformDemoAccessController;
 use App\Modules\Platform\Http\Controllers\PlatformFinanceController;
+use App\Modules\Platform\Http\Controllers\PlatformLandingPageController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/ping', function () {
     return response()->json(['module' => 'Platform', 'status' => 'active']);
 });
+
+Route::get('/landing-page/public', [PlatformLandingPageController::class, 'publicShow']);
+Route::get('/landing-page/preview-by-token', [PlatformLandingPageController::class, 'previewByToken']);
 
 Route::post('/billing/webhook/{provider}', [PlatformBillingController::class, 'gatewayWebhook']);
 
@@ -111,5 +115,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/tenants/{tenantId}/entitlements', [PlatformCommercialController::class, 'tenantEntitlements'])->whereNumber('tenantId');
         Route::post('/tenants/{tenantId}/overrides', [PlatformCommercialController::class, 'storeTenantOverride'])->whereNumber('tenantId');
         Route::post('/overrides/{overrideId}/toggle', [PlatformCommercialController::class, 'toggleTenantOverride'])->whereNumber('overrideId');
+    });
+
+    // Website Management — Platform Landing Page CMS (Phase 1)
+    Route::prefix('landing-page')->group(function () {
+        Route::get('/', [PlatformLandingPageController::class, 'show']);
+        Route::put('/draft', [PlatformLandingPageController::class, 'saveDraft']);
+        Route::post('/preview-token', [PlatformLandingPageController::class, 'createPreviewToken']);
+        Route::post('/publish', [PlatformLandingPageController::class, 'publish']);
+        Route::post('/rollback/{versionId}', [PlatformLandingPageController::class, 'rollback'])->whereNumber('versionId');
+        Route::post('/media', [PlatformLandingPageController::class, 'uploadMedia']);
+        Route::delete('/media/{mediaId}', [PlatformLandingPageController::class, 'deleteMedia'])->whereNumber('mediaId');
     });
 });

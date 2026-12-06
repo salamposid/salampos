@@ -1,11 +1,13 @@
 import React from 'react';
 import { Briefcase, Building2, Check, Sparkles } from 'lucide-react';
-import { EXPERIENCE_MODES, Locale, TRANSLATIONS } from '../content/translations';
+import { EXPERIENCE_MODES, ExperienceModeItem, Locale, TRANSLATIONS } from '../content/translations';
 
 interface ExperienceModesSectionProps {
   locale: Locale;
   selectedCode: 'simple' | 'business' | 'professional';
   onSelectCode: (code: 'simple' | 'business' | 'professional') => void;
+  content?: Partial<Record<keyof typeof TRANSLATIONS['id']['modes'], string>>;
+  modes?: ExperienceModeItem[];
 }
 
 const MODE_ICONS = {
@@ -18,9 +20,12 @@ export const ExperienceModesSection: React.FC<ExperienceModesSectionProps> = ({
   locale,
   selectedCode,
   onSelectCode,
+  content,
+  modes,
 }) => {
-  const t = TRANSLATIONS[locale].modes;
-  const activeMode = EXPERIENCE_MODES.find((m) => m.code === selectedCode) ?? EXPERIENCE_MODES[0];
+  const t = { ...TRANSLATIONS[locale].modes, ...(content || {}) };
+  const resolvedModes = modes && modes.length > 0 ? modes : EXPERIENCE_MODES;
+  const activeMode = resolvedModes.find((m) => m.code === selectedCode) ?? resolvedModes[0];
 
   return (
     <section id="mode" className="scroll-mt-20 border-t border-slate-200 bg-[#F8FAFC] py-16 sm:py-20">
@@ -35,8 +40,8 @@ export const ExperienceModesSection: React.FC<ExperienceModesSectionProps> = ({
           </div>
 
           {/* Interactive Mode Switcher */}
-          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 self-start">
-            {EXPERIENCE_MODES.map((mode) => {
+          <div className="inline-flex flex-wrap max-w-full rounded-xl border border-slate-200 bg-white p-1 self-start">
+            {resolvedModes.map((mode) => {
               const Icon = MODE_ICONS[mode.code];
               const isSelected = mode.code === selectedCode;
               return (

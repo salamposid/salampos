@@ -7,6 +7,13 @@ interface FooterProps {
   onToggleLocale: (next: Locale) => void;
   onOpenLogin: () => void;
   onBackHome: () => void;
+  content?: {
+    tagline?: string;
+    ecosystemHeading?: string;
+    contactInfo?: string;
+    copyright?: string;
+    links?: Partial<Record<keyof typeof TRANSLATIONS['id']['footer']['links'], string>>;
+  };
 }
 
 export const Footer: React.FC<FooterProps> = ({
@@ -14,8 +21,15 @@ export const Footer: React.FC<FooterProps> = ({
   onToggleLocale,
   onOpenLogin,
   onBackHome,
+  content,
 }) => {
-  const t = TRANSLATIONS[locale].footer;
+  const base = TRANSLATIONS[locale].footer;
+  const t = {
+    ...base,
+    ...(content || {}),
+    links: { ...base.links, ...(content?.links || {}) },
+  };
+  const contactInfo = content?.contactInfo || 'salampos.my.id · app.salampos.my.id · console.salampos.my.id';
   const landingUrls = getLandingUrls();
 
   return (
@@ -99,7 +113,7 @@ export const Footer: React.FC<FooterProps> = ({
             &copy; {new Date().getFullYear()} <strong>SalamPOS</strong>. {t.copyright}
           </p>
           <p className="font-mono text-[11px] text-slate-400">
-            salampos.my.id · app.salampos.my.id · console.salampos.my.id
+            {contactInfo}
           </p>
         </div>
       </div>
