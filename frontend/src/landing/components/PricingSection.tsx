@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Minus, Plus } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Minus, Plus, Sparkles } from 'lucide-react';
 import {
   ADDON_RATES,
   BILLING_TIERS,
@@ -50,10 +50,22 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
   const resolvedTiers = billingTiers && billingTiers.length > 0 ? billingTiers : BILLING_TIERS;
   const resolvedAddons = addons ?? ADDON_RATES;
 
-  const paidPlans = useMemo(
-    () => resolvedPlans.filter((p) => p.monthlyPrice > 0),
+  const FEATURE_PREVIEW_LIMIT = 6;
+
+  const trialPlan = useMemo(
+    () => resolvedPlans.find((p) => p.monthlyPrice === 0 || p.code.toLowerCase() === 'trial') ?? null,
     [resolvedPlans]
   );
+
+  const paidPlans = useMemo(
+    () => resolvedPlans.filter((p) => p.code !== trialPlan?.code && p.monthlyPrice > 0),
+    [resolvedPlans, trialPlan]
+  );
+
+  const [expandedPlans, setExpandedPlans] = useState<Record<string, boolean>>({});
+  const togglePlanFeatures = (code: string) => {
+    setExpandedPlans((prev) => ({ ...prev, [code]: !prev[code] }));
+  };
 
   const [selectedMonths, setSelectedMonths] = useState<number>(12);
   const [calcPlanCode, setCalcPlanCode] = useState<string>(paidPlans[0]?.code ?? 'starter');
@@ -139,20 +151,55 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
           </div>
         </div>
 
-        {/* Official Plans */}
+        {/* Free Trial Banner (Opsi A) */}
+        {trialPlan && (
+          <div className="mt-8 flex flex-col justify-between gap-4 rounded-2xl border border-[#0D9488]/30 bg-[#F0FDFA]/70 p-5 sm:flex-row sm:items-center sm:p-6">
+            <div className="space-y-1.5">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#CCFBF1] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#115E59]">
+                <Sparkles className="h-3 w-3" />
+                <span>{locale === 'id' ? 'Gratis 14 Hari · Tanpa Kartu Kredit' : '14-Day Free Trial · No Credit Card'}</span>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h3 className="text-lg font-extrabold text-slate-900">{trialPlan.name}</h3>
+                <span className="text-xs font-semibold text-slate-600">
+                  {trialPlan.limits.branches} · {trialPlan.limits.cashiers} · {trialPlan.limits.products}
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600 sm:text-sm">{trialPlan.tagline}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectPlan(trialPlan.code)}
+              className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-[#0D9488] px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-[#0F766E] cursor-pointer whitespace-nowrap"
+            >
+              {trialPlan.ctaLabel}
+            </button>
+          </div>
+        )}
+
+        {/* Official Paid Plans */}
         <div
-          className={`mt-10 grid grid-cols-1 gap-6 ${
-            resolvedPlans.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          className={`mt-8 grid grid-cols-1 gap-6 ${
+            paidPlans.length >= 4
+              ? 'md:grid-cols-2 lg:grid-cols-4'
+              : paidPlans.length === 3
+                ? 'lg:grid-cols-3'
+                : 'md:grid-cols-2'
           }`}
         >
-          {resolvedPlans.map((plan) => {
+          {paidPlans.map((plan) => {
             const { effectiveMonthly, totalBilled, saved } = computeTieredPricing(plan.monthlyPrice);
             const isHighlighted = Boolean(plan.highlight);
+            const isExpanded = Boolean(expandedPlans[plan.code]);
+            const hasMoreFeatures = plan.modules.length > FEATURE_PREVIEW_LIMIT;
+            const visibleModules = isExpanded
+              ? plan.modules
+              : plan.modules.slice(0, FEATURE_PREVIEW_LIMIT);
 
             return (
               <div
                 key={plan.code}
-                className={`flex flex-col justify-between rounded-2xl border p-6 sm:p-7 ${
+                className={`flex flex-col justify-between rounded-2xl border p-6 ${
                   isHighlighted
                     ? 'border-[#0D9488] bg-[#F0FDFA]/50'
                     : 'border-slate-200 bg-white'
@@ -172,29 +219,21 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
 
                   <div className="mt-5 border-y border-slate-200 py-5">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">
+                      <span className="text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums sm:text-3xl">
                         {formatIdr(effectiveMonthly)}
                       </span>
                       <span className="text-xs font-medium text-slate-500">{t.perMonth}</span>
                     </div>
 
-                    {plan.monthlyPrice > 0 ? (
-                      <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
-                        {t.billedTotal}:{' '}
-                        <strong className="text-slate-900">{formatIdr(totalBilled)}</strong>
-                        {saved > 0 && (
-                          <span className="ml-2 font-semibold text-[#0D9488]">
-                            ({t.saveLabel} {formatIdr(saved)})
-                          </span>
-                        )}
-                      </p>
-                    ) : (
-                      <p className="mt-1.5 text-xs font-medium text-[#0D9488]">
-                        {locale === 'id'
-                          ? 'Aktif langsung 14 hari · Tanpa kartu kredit'
-                          : '14 days active immediately · No credit card'}
-                      </p>
-                    )}
+                    <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
+                      {t.billedTotal}:{' '}
+                      <strong className="text-slate-900">{formatIdr(totalBilled)}</strong>
+                      {saved > 0 && (
+                        <span className="ml-2 font-semibold text-[#0D9488]">
+                          ({t.saveLabel} {formatIdr(saved)})
+                        </span>
+                      )}
+                    </p>
                   </div>
 
                   {/* Quotas Summary */}
@@ -210,15 +249,39 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                     <span>{plan.limits.products}</span>
                   </div>
 
-                  {/* Modules List */}
+                  {/* Modules List (Compact Preview + Expandable) */}
                   <ul className="mt-5 space-y-2.5">
-                    {plan.modules.map((feat) => (
+                    {visibleModules.map((feat) => (
                       <li key={feat} className="flex items-start gap-2.5 text-xs text-slate-700 sm:text-sm">
                         <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#0D9488]" />
                         <span>{feat}</span>
                       </li>
                     ))}
                   </ul>
+
+                  {hasMoreFeatures && (
+                    <button
+                      type="button"
+                      onClick={() => togglePlanFeatures(plan.code)}
+                      className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-[#0D9488] hover:text-[#0F766E] cursor-pointer"
+                    >
+                      {isExpanded ? (
+                        <>
+                          <span>{locale === 'id' ? 'Sembunyikan fitur' : 'Show less'}</span>
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            {locale === 'id'
+                              ? `Lihat semua fitur (${plan.modules.length})`
+                              : `Show all features (${plan.modules.length})`}
+                          </span>
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 <button

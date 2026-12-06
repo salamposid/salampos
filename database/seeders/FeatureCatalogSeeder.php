@@ -248,9 +248,9 @@ class FeatureCatalogSeeder extends Seeder
                 'feature_key' => 'crm.customers',
                 'name' => 'Direktori Pelanggan',
                 'description' => 'Pencatatan data pelanggan ritel dan riwayat transaksi pelanggan.',
-                'feature_type' => Feature::TYPE_CORE,
+                'feature_type' => Feature::TYPE_PLAN,
                 'unit' => 'boolean',
-                'is_core' => true,
+                'is_core' => false,
                 'is_active' => true,
                 'sort_order' => 10,
             ],
@@ -572,6 +572,72 @@ class FeatureCatalogSeeder extends Seeder
                 'is_active' => true,
                 'sort_order' => 50,
             ],
+            [
+                'module_code' => 'catalog',
+                'feature_key' => 'catalog.product_images',
+                'name' => 'Galeri & Gambar Produk',
+                'description' => 'Unggah dan kelola gambar produk pada katalog.',
+                'feature_type' => Feature::TYPE_PLAN,
+                'unit' => 'boolean',
+                'is_core' => false,
+                'is_active' => true,
+                'sort_order' => 15,
+            ],
+            [
+                'module_code' => 'crm',
+                'feature_key' => 'crm.delivery_recipients',
+                'name' => 'Daftar Penerima Pengiriman Pelanggan',
+                'description' => 'Kelola beberapa alamat dan penerima pengiriman per pelanggan.',
+                'feature_type' => Feature::TYPE_PLAN,
+                'unit' => 'boolean',
+                'is_core' => false,
+                'is_active' => true,
+                'sort_order' => 15,
+            ],
+            [
+                'module_code' => 'pos_sales',
+                'feature_key' => 'pos.receipt_basic',
+                'name' => 'Cetak Struk Standar SalamPOS',
+                'description' => 'Cetak struk transaksi thermal standar dengan branding SalamPOS.',
+                'feature_type' => Feature::TYPE_CORE,
+                'unit' => 'boolean',
+                'is_core' => true,
+                'is_active' => true,
+                'sort_order' => 35,
+            ],
+            [
+                'module_code' => 'pos_sales',
+                'feature_key' => 'pos.receipt_customization',
+                'name' => 'Kustomisasi Template Struk',
+                'description' => 'Pengaturan header, footer, dan tata letak struk toko.',
+                'feature_type' => Feature::TYPE_PLAN,
+                'unit' => 'boolean',
+                'is_core' => false,
+                'is_active' => true,
+                'sort_order' => 36,
+            ],
+            [
+                'module_code' => 'pos_sales',
+                'feature_key' => 'store.logo',
+                'name' => 'Logo Toko Kustom',
+                'description' => 'Unggah dan tampilkan logo toko sendiri pada struk dan aplikasi.',
+                'feature_type' => Feature::TYPE_PLAN,
+                'unit' => 'boolean',
+                'is_core' => false,
+                'is_active' => true,
+                'sort_order' => 37,
+            ],
+            [
+                'module_code' => 'reporting',
+                'feature_key' => 'audit.tenant_activity',
+                'name' => 'Log Aktivitas & Audit Toko',
+                'description' => 'Pemantauan riwayat aktivitas pengguna dan perubahan data operasional toko.',
+                'feature_type' => Feature::TYPE_PLAN,
+                'unit' => 'boolean',
+                'is_core' => false,
+                'is_active' => true,
+                'sort_order' => 55,
+            ],
         ];
 
         foreach ($catalog as $item) {
@@ -580,7 +646,8 @@ class FeatureCatalogSeeder extends Seeder
                 continue;
             }
 
-            Feature::updateOrCreate(
+            // Gunakan firstOrCreate agar seeder tidak menimpa konfigurasi komersial yang dikelola Platform Console
+            Feature::firstOrCreate(
                 ['feature_key' => $item['feature_key']],
                 [
                     'module_id' => $module->id,

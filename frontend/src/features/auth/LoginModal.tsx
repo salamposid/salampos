@@ -4,7 +4,7 @@ import { catalogService } from '../../services/api/catalogService';
 import { usePosStore } from '../../stores/usePosStore';
 import { usePlatformStore } from '../../stores/usePlatformStore';
 import { getTokenStorageKey, getUserStorageKey } from '../../utils/ecosystem';
-import { normalizeUserRole } from '../../utils/navigation';
+import { isPlatformRole, normalizeUserRole } from '../../utils/navigation';
 import {
   User,
   Lock,
@@ -36,6 +36,18 @@ interface LoginModalProps {
 
 const REMEMBERED_EMAIL_KEY = 'salampos_remembered_email';
 const DEVICE_ID_KEY = 'salampos_device_id';
+
+function resolveLandingPageUrl(): string {
+  if (typeof window === 'undefined') return '/';
+  const injected = (window as any).__SALAMPOS_LANDING_URLS__?.landing;
+  if (injected) return injected;
+  const { protocol, hostname, port } = window.location;
+  if (/^(app|console)\./i.test(hostname)) {
+    const rootHost = hostname.replace(/^(app|console)\./i, '');
+    return `${protocol}//${rootHost}${port ? `:${port}` : ''}/`;
+  }
+  return '/';
+}
 
 function getOrCreateDeviceId(): string {
   try {
@@ -153,9 +165,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       };
 
       const normalizedRole = normalizeUserRole(resolvedRole, user?.email);
-      if (consoleOnly && normalizedRole !== 'super_admin') {
+      if (consoleOnly && !isPlatformRole(normalizedRole)) {
         setErrorMessage(
-          'Halaman ini khusus untuk Super Administrator Platform Console. Silakan masuk melalui Aplikasi Toko.'
+          'Halaman ini khusus untuk Tim Platform Console. Silakan masuk melalui Aplikasi Toko.'
         );
         return;
       }
@@ -193,7 +205,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         setAppContext('platform');
       } else if (forceContext) {
         setAppContext(forceContext);
-      } else if (resolvedRole === 'super_admin') {
+      } else if (isPlatformRole(normalizedRole)) {
         setAppContext('platform');
       } else {
         setAppContext('tenant');
@@ -241,25 +253,31 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             : 'bg-gradient-to-br from-[#0D9488] to-[#115E59] p-6 text-white text-center relative'
         }
       >
-        <div
-          className={
-            fullPage
-              ? 'w-14 h-14 bg-[#0D9488] rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-lg shadow-teal-900/15'
-              : 'w-14 h-14 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-inner'
-          }
+        <a
+          href={resolveLandingPageUrl()}
+          title="Kembali ke Landing Page SalamPOS"
+          className="inline-block group focus:outline-none"
         >
-          <Store className="w-7 h-7 text-white" />
-        </div>
-        <h2
-          id="login-modal-title"
-          className={
-            fullPage
-              ? 'text-2xl font-extrabold tracking-tight text-slate-900'
-              : 'text-xl font-black tracking-tight text-white'
-          }
-        >
-          SalamPOS
-        </h2>
+          <div
+            className={
+              fullPage
+                ? 'w-14 h-14 bg-[#0D9488] rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-lg shadow-teal-900/15 group-hover:bg-[#0F766E] transition-colors'
+                : 'w-14 h-14 bg-white/20 backdrop-blur-md rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-inner group-hover:bg-white/30 transition-colors'
+            }
+          >
+            <Store className="w-7 h-7 text-white" />
+          </div>
+          <h2
+            id="login-modal-title"
+            className={
+              fullPage
+                ? 'text-2xl font-extrabold tracking-tight text-slate-900 group-hover:text-[#0D9488] transition-colors'
+                : 'text-xl font-black tracking-tight text-white'
+            }
+          >
+            SalamPOS
+          </h2>
+        </a>
         <p
           className={
             fullPage ? 'text-xs text-slate-500 mt-1 font-medium' : 'text-xs text-teal-100 mt-0.5 font-medium'
@@ -542,19 +560,23 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         <div className="absolute -bottom-32 -left-24 w-80 h-80 rounded-full bg-teal-300/10 blur-3xl pointer-events-none" />
 
         <div className="relative z-10">
-          <div className="inline-flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-md flex items-center justify-center shadow-inner border border-white/15">
+          <a
+            href={resolveLandingPageUrl()}
+            title="Kembali ke Landing Page SalamPOS"
+            className="inline-flex items-center gap-3 group focus:outline-none"
+          >
+            <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-md flex items-center justify-center shadow-inner border border-white/15 group-hover:bg-white/25 transition-colors">
               <Store className="w-6 h-6 text-white" />
             </div>
             <div>
-              <span className="text-2xl font-extrabold tracking-tight block leading-none">
+              <span className="text-2xl font-extrabold tracking-tight block leading-none group-hover:text-teal-100 transition-colors">
                 SalamPOS
               </span>
               <span className="text-xs font-medium text-teal-100/90">
                 Retail &amp; F&amp;B Cloud Platform
               </span>
             </div>
-          </div>
+          </a>
 
           <div className="mt-14 space-y-4">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-teal-50">

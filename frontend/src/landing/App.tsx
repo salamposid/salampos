@@ -20,6 +20,7 @@ import {
   LandingPayload,
   LandingSection,
 } from './content/landingCms';
+import { getLandingUrls } from './utils/ecosystemLinks';
 import heroUmkmImg from './assets/images/hero_umkm_cashier_1796525858196.jpg';
 
 interface LandingAppProps {
@@ -53,8 +54,18 @@ export default function App({ overridePayload, previewMode = false }: LandingApp
   }, [locale, payload, overridePayload]);
 
   useEffect(() => {
+    if (!previewMode && typeof window !== 'undefined' && window.location.hash === '#/login') {
+      window.location.replace(getLandingUrls().app);
+    }
+  }, [previewMode]);
+
+  useEffect(() => {
     const syncFromHash = () => {
       if (window.location.hash === '#/login') {
+        if (!previewMode) {
+          window.location.replace(getLandingUrls().app);
+          return;
+        }
         setView('login');
       } else if (window.location.hash === '' || window.location.hash === '#top') {
         setView('landing');
@@ -62,17 +73,21 @@ export default function App({ overridePayload, previewMode = false }: LandingApp
     };
     window.addEventListener('hashchange', syncFromHash);
     return () => window.removeEventListener('hashchange', syncFromHash);
-  }, []);
+  }, [previewMode]);
 
   const openLogin = (planCode: string | null = null) => {
+    if (!previewMode) {
+      const targetBase = getLandingUrls().app;
+      const targetUrl = planCode
+        ? `${targetBase}${targetBase.includes('?') ? '&' : '?'}plan=${encodeURIComponent(planCode)}`
+        : targetBase;
+      window.location.href = targetUrl;
+      return;
+    }
     if (planCode) {
       setSelectedPlanCode(planCode);
     }
     setView('login');
-    if (!previewMode) {
-      window.location.hash = '#/login';
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
   };
 
   const backHome = () => {

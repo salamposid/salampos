@@ -163,8 +163,9 @@ class StoreSettingsController
             ->exists();
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, ?TenantEntitlementService $entitlementService = null): JsonResponse
     {
+        $entitlementService ??= app(TenantEntitlementService::class);
         $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
         $allowedBranchIds = $user ? $user->accessibleBranchIds($tenantId) : null;
@@ -300,6 +301,15 @@ class StoreSettingsController
             ])
             ->values();
 
+        $rawLogoUrl = $tenant->logo
+            ? (str_starts_with($tenant->logo, 'http')
+                ? $tenant->logo
+                : $request->getBaseUrl() . "/api/v2/saas/store-logo/{$tenant->id}?v=" . substr(md5((string) $tenant->logo), 0, 8))
+            : null;
+        $storedReceiptFooter = (string) ($profileMeta['receipt_footer'] ?? '');
+        $hasStoreLogo = $entitlementService->hasFeature($tenantId, 'store.logo');
+        $hasReceiptCustomization = $entitlementService->hasFeature($tenantId, 'pos.receipt_customization');
+
         return ApiResponse::success([
             'profile' => [
                 'id' => $tenant->id,
@@ -311,13 +321,11 @@ class StoreSettingsController
                 'email' => $tenant->email,
                 'phone' => $tenant->phone,
                 'address' => $tenant->address,
-                'logo' => $tenant->logo
-                    ? (str_starts_with($tenant->logo, 'http')
-                        ? $tenant->logo
-                        : $request->getBaseUrl() . "/api/v2/saas/store-logo/{$tenant->id}?v=" . substr(md5((string) $tenant->logo), 0, 8))
-                    : null,
+                'logo' => $hasStoreLogo ? $rawLogoUrl : null,
                 'slogan' => $profileMeta['slogan'] ?? '',
-                'receipt_footer' => $profileMeta['receipt_footer'] ?? '',
+                'receipt_footer' => $hasReceiptCustomization ? $storedReceiptFooter : '',
+                'stored_logo_url' => $rawLogoUrl,
+                'stored_receipt_footer' => $storedReceiptFooter,
             ],
             'branches' => $branches,
             'employees' => $employees,
@@ -328,7 +336,7 @@ class StoreSettingsController
         ], 'Pengaturan toko berhasil diambil.');
     }
 
-    public function updateProfile(Request $request): JsonResponse
+    public function updateProfile(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
         if (!$this->isAdminRole($request)) {
             return $this->forbidNonAdmin();
@@ -347,11 +355,37 @@ class StoreSettingsController
             'logo' => ['nullable', 'image', 'max:2048'],
         ]);
 
-        $oldTenant = DB::table('tenants')->where('id', $tenantId)->first();
+        if ($request->hasFile('logo') && !$entitlementService->hasFeature($tenantId, 'store.logo')) {
+            return ApiResponse::error(
+                title: 'Fitur Tidak Termasuk dalam Paket',
+                message: 'Paket langganan atau add-on toko Anda belum mencakup fitur unggah Logo Toko Kustom (store.logo).',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['store.logo']]
+            );
+        }
+
         $oldMeta = $this->getJsonSetting($tenantId, 'store_operational_settings', [
             'slogan' => '',
             'receipt_footer' => '',
         ]);
+
+        if (
+            array_key_exists('receipt_footer', $validated)
+            && trim((string) ($validated['receipt_footer'] ?? '')) !== ''
+            && trim((string) ($validated['receipt_footer'] ?? '')) !== trim((string) ($oldMeta['receipt_footer'] ?? ''))
+            && !$entitlementService->hasFeature($tenantId, 'pos.receipt_customization')
+        ) {
+            return ApiResponse::error(
+                title: 'Fitur Tidak Termasuk dalam Paket',
+                message: 'Paket langganan atau add-on toko Anda belum mencakup Kustomisasi Template Struk (pos.receipt_customization).',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['pos.receipt_customization']]
+            );
+        }
+
+        $oldTenant = DB::table('tenants')->where('id', $tenantId)->first();
 
         $updateData = [
             'name' => trim($validated['name']),
@@ -1494,8 +1528,12 @@ class StoreSettingsController
         return ApiResponse::success($validated, 'Pengaturan pajak & pembulatan berhasil disimpan.');
     }
 
-    public function showLogo(int $tenantId)
+    public function showLogo(int $tenantId, TenantEntitlementService $entitlementService)
     {
+        if (!$entitlementService->hasFeature($tenantId, 'store.logo')) {
+            abort(403, 'Fitur Logo Toko Kustom tidak aktif untuk toko ini.');
+        }
+
         $tenant = DB::table('tenants')->where('id', $tenantId)->first(['logo']);
         if (!$tenant || empty($tenant->logo)) {
             abort(404, 'Logo toko tidak ditemukan.');

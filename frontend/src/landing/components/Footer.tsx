@@ -37,7 +37,12 @@ export const Footer: React.FC<FooterProps> = ({
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between">
           <div className="max-w-sm">
-            <p className="text-lg font-extrabold tracking-tight text-[#115E59]">SalamPOS</p>
+            <a
+              href="#top"
+              className="inline-block text-lg font-extrabold tracking-tight text-[#115E59] hover:text-[#0D9488] transition-colors"
+            >
+              SalamPOS
+            </a>
             <p className="mt-2 text-xs leading-relaxed text-slate-500 sm:text-sm">{t.tagline}</p>
           </div>
 

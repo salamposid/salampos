@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   Store,
   LogOut,
-  Activity,
   ChevronRight,
   TrendingUp,
   LifeBuoy,
@@ -109,6 +108,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
       items: [
         { id: 'plans' as PlatformTabType, label: 'Paket Langganan', icon: Layers },
         { id: 'features' as PlatformTabType, label: 'Katalog Fitur', icon: Sliders },
+        { id: 'core_features' as PlatformTabType, label: 'Fasilitas Dasar', icon: Sparkles },
         { id: 'plan_mapping' as PlatformTabType, label: 'Pemetaan Fitur Paket', icon: ShieldCheck },
         { id: 'functional_addons' as PlatformTabType, label: 'Add-on Fungsional', icon: PackagePlus },
         { id: 'capacity_addons' as PlatformTabType, label: 'Add-on Kapasitas', icon: Gauge },
@@ -240,12 +240,6 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
 
               {/* Right Status Actions */}
               <div className="flex items-center space-x-2 sm:space-x-3">
-                {/* Server Health Status Pill */}
-                <div className="hidden md:flex items-center space-x-2 bg-teal-950/35 border border-teal-400/20 px-3 py-1.5 rounded-full text-xs text-teal-100 font-medium">
-                  <Activity className="w-3.5 h-3.5 text-emerald-300 animate-pulse" />
-                  <span>Cluster Jakarta: 99.98% Uptime</span>
-                </div>
-
                 {/* Notification Bell Dropdown */}
                 <div ref={bellRef} className="relative">
                   <button

@@ -466,6 +466,11 @@ class TenantEntitlementService
             ? DB::table('features')->orderBy('id')->get()
             : collect();
 
+        $coreConfigRows = Schema::hasTable('core_feature_configurations')
+            ? DB::table('core_feature_configurations')->pluck('is_enabled', 'feature_id')
+            : collect();
+        $hasDynamicCoreConfig = $coreConfigRows->isNotEmpty();
+
         $planFeatureIds = ($planIsUsable && Schema::hasTable('plan_features'))
             ? DB::table('plan_features')
                 ->where('subscription_plan_id', $subscription->subscription_plan_id)
@@ -498,11 +503,14 @@ class TenantEntitlementService
             $sources = [];
 
             $isEligible = (bool) $feature->is_active && $feature->feature_type !== 'future';
+            $isCoreFeature = $hasDynamicCoreConfig
+                ? (bool) ($coreConfigRows[$feature->id] ?? false)
+                : (bool) $feature->is_core;
 
-            if ($isEligible && (bool) $feature->is_core) {
+            if ($isEligible && $isCoreFeature) {
                 $sources[] = [
                     'source' => 'core',
-                    'label' => 'Core System',
+                    'label' => $hasDynamicCoreConfig ? 'Core Feature Configuration' : 'Core System',
                 ];
             }
 
@@ -512,7 +520,7 @@ class TenantEntitlementService
                     'plan_code' => $subscription->plan_code,
                     'plan_name' => $subscription->plan_name,
                 ];
-            } elseif ($isEligible && $planIsUsable && !$hasPlanFeatureRules && !(bool) $feature->is_core) {
+            } elseif ($isEligible && $planIsUsable && !$hasPlanFeatureRules && !$isCoreFeature) {
                 $sources[] = [
                     'source' => 'legacy_plan_fallback',
                     'plan_code' => $subscription->plan_code,
@@ -577,7 +585,8 @@ class TenantEntitlementService
                 'feature_key' => $key,
                 'name' => $feature->name,
                 'feature_type' => $feature->feature_type,
-                'is_core' => (bool) $feature->is_core,
+                'is_core' => $isCoreFeature,
+                'is_legacy_core' => (bool) $feature->is_core,
                 'is_active' => (bool) $feature->is_active,
                 'enabled' => $enabled,
                 'sources' => $sources,

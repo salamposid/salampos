@@ -256,4 +256,29 @@ class PlatformCommercialConsoleTest extends TestCase
             ->where('action', 'TENANT_ENTITLEMENT_OVERRIDE_CREATED')
             ->exists());
     }
+
+    public function test_delete_plan_allows_unused_inactive_custom_plan_and_protects_active_or_core_plans(): void
+    {
+        $superAdmin = $this->createUserWithRole('super_admin');
+        Sanctum::actingAs($superAdmin);
+
+        $starter = SubscriptionPlan::where('code', 'STARTER')->firstOrFail();
+        $this->deleteJson("/api/v2/platform/commercial/plans/{$starter->id}")
+            ->assertStatus(422);
+
+        $custom = SubscriptionPlan::create([
+            'code' => 'CUSTOM_TEMP_' . strtoupper(Str::random(4)),
+            'name' => 'Temp Plan',
+            'description' => 'Unused test plan',
+            'price_monthly' => 50000,
+            'price_yearly' => 500000,
+            'is_active' => false,
+            'sort_order' => 999,
+        ]);
+
+        $this->deleteJson("/api/v2/platform/commercial/plans/{$custom->id}")
+            ->assertStatus(200);
+
+        $this->assertDatabaseMissing('subscription_plans', ['id' => $custom->id]);
+    }
 }

@@ -341,7 +341,7 @@ class LandingPageDefaults
                             'cta_en' => 'Choose Pro Business',
                         ],
                         'BUSINESS' => [
-                            'visible' => false,
+                            'visible' => true,
                             'highlight' => false,
                             'order' => 4,
                             'tagline_id' => 'Paket multi-cabang, multi-gudang, CRM lanjutan, online store, dan BI.',
@@ -350,7 +350,7 @@ class LandingPageDefaults
                             'cta_en' => 'Choose Business',
                         ],
                         'ENTERPRISE' => [
-                            'visible' => false,
+                            'visible' => true,
                             'highlight' => false,
                             'order' => 5,
                             'tagline_id' => 'Paket lengkap dengan akuntansi SAK EMKM, omnichannel marketplace, dan kapasitas besar.',

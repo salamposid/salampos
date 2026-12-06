@@ -578,7 +578,9 @@ class CustomerController
             : 'Mitra Reseller Resmi & Terpercaya';
 
         $crmSettings = $this->settingsService->getSettings($tenantId);
-        $logoUrl = !empty($tenant->logo)
+        $hasStoreLogo = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+            ->hasFeature($tenantId, 'store.logo');
+        $logoUrl = ($hasStoreLogo && !empty($tenant->logo))
             ? (str_starts_with($tenant->logo, 'http')
                 ? $tenant->logo
                 : "{$origin}/api/v2/saas/store-logo/{$tenant->id}?v=" . substr(md5((string) $tenant->logo), 0, 8))

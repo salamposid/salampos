@@ -11,6 +11,7 @@ export type PlatformTabType =
   | 'users'
   | 'plans'
   | 'features'
+  | 'core_features'
   | 'plan_mapping'
   | 'functional_addons'
   | 'capacity_addons'

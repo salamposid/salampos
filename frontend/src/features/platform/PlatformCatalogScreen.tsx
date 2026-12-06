@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../../services/api/apiClient';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { CoreFeatureManagementPanel } from './CoreFeatureManagementPanel';
 import {
   Check,
   Edit3,
@@ -11,12 +12,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Sliders,
+  Trash2,
   X,
 } from 'lucide-react';
 
 export type CatalogSectionType =
   | 'plans'
   | 'features'
+  | 'core_features'
   | 'plan_mapping'
   | 'functional_addons'
   | 'capacity_addons';
@@ -31,6 +34,7 @@ interface CommercialPlan {
   is_active: boolean;
   sort_order: number;
   subscribers_count: number;
+  can_delete?: boolean;
   quotas: {
     max_branches: number;
     max_warehouses: number;
@@ -77,6 +81,10 @@ interface CatalogAddon {
 const fmtIdr = (n: number) => `Rp ${Math.round(n || 0).toLocaleString('id-ID')}`;
 
 export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = ({ section }) => {
+  if (section === 'core_features') {
+    return <CoreFeatureManagementPanel />;
+  }
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -151,6 +159,22 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
     }
   };
 
+  const handleDeletePlan = async (plan: CommercialPlan) => {
+    if (!window.confirm(`Hapus permanen paket "${plan.name}" (${plan.code})? Tindakan ini tidak dapat dibatalkan.`)) {
+      return;
+    }
+    setSaving(true);
+    try {
+      await apiClient.delete(`/platform/commercial/plans/${plan.id}`);
+      setFeedback({ type: 'ok', text: `Paket ${plan.code} berhasil dihapus.` });
+      await loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || err?.message || 'Gagal menghapus paket.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveFeature = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingFeature) return;
@@ -214,6 +238,7 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
   const sectionMeta: Record<CatalogSectionType, { title: string; desc: string; icon: React.ReactNode }> = {
     plans: { title: 'Subscription Plans', desc: 'Kelola harga bulanan/tahunan, urutan tampilan, kuota dasar, dan status paket langganan.', icon: <Layers className="w-5 h-5 text-teal-600" /> },
     features: { title: 'Feature Catalog', desc: 'Master daftar fitur SalamPOS berdasarkan modul, jenis (core/plan/addon/future), dan status implementasi.', icon: <Sliders className="w-5 h-5 text-teal-600" /> },
+    core_features: { title: 'Fasilitas Dasar', desc: 'Pengelolaan dinamis Core Features yang aktif secara global untuk seluruh tenant.', icon: <ShieldCheck className="w-5 h-5 text-teal-600" /> },
     plan_mapping: { title: 'Plan Feature Mapping', desc: 'Atur hak fitur untuk paket Starter, Professional, Business, dan Enterprise melalui tabel plan_features.', icon: <ShieldCheck className="w-5 h-5 text-teal-600" /> },
     functional_addons: { title: 'Functional Add-ons', desc: 'Kelola harga, status jual, dependency, dan feature yang dibuka oleh 10 Functional Add-on.', icon: <PackagePlus className="w-5 h-5 text-teal-600" /> },
     capacity_addons: { title: 'Capacity Add-ons', desc: 'Kelola harga dan kesiapan metering untuk 8 Capacity Add-on (cabang, gudang, kasir, produk, dll.).', icon: <Gauge className="w-5 h-5 text-teal-600" /> },
@@ -292,24 +317,38 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingPlan(p);
-                  setPlanForm({
-                    name: p.name,
-                    description: p.description || '',
-                    price_monthly: p.price_monthly,
-                    price_yearly: p.price_yearly,
-                    is_active: p.is_active,
-                    sort_order: p.sort_order,
-                  });
-                }}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700"
-              >
-                <Edit3 className="w-4 h-4" />
-                Ubah Paket & Harga
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPlan(p);
+                    setPlanForm({
+                      name: p.name,
+                      description: p.description || '',
+                      price_monthly: p.price_monthly,
+                      price_yearly: p.price_yearly,
+                      is_active: p.is_active,
+                      sort_order: p.sort_order,
+                    });
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  Ubah Paket & Harga
+                </button>
+                {p.can_delete && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => handleDeletePlan(p)}
+                    title={`Hapus paket ${p.code}`}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Hapus
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>

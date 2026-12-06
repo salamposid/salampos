@@ -105,8 +105,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('commercial')->group(function () {
         Route::get('/plans', [PlatformCommercialController::class, 'plans']);
         Route::put('/plans/{id}', [PlatformCommercialController::class, 'updatePlan'])->whereNumber('id');
+        Route::delete('/plans/{id}', [PlatformCommercialController::class, 'deletePlan'])->whereNumber('id');
         Route::get('/features', [PlatformCommercialController::class, 'features']);
         Route::put('/features/{id}', [PlatformCommercialController::class, 'updateFeature'])->whereNumber('id');
+        Route::get('/core-features', [PlatformCommercialController::class, 'coreFeatures']);
+        Route::get('/core-features/history', [PlatformCommercialController::class, 'coreFeatureHistory']);
+        Route::post('/core-features/{featureId}/enable', [PlatformCommercialController::class, 'enableCoreFeature'])->whereNumber('featureId');
+        Route::post('/core-features/{featureId}/disable', [PlatformCommercialController::class, 'disableCoreFeature'])->whereNumber('featureId');
         Route::get('/plan-mapping', [PlatformCommercialController::class, 'planMapping']);
         Route::put('/plan-mapping/{planId}', [PlatformCommercialController::class, 'updatePlanMapping'])->whereNumber('planId');
         Route::get('/addons', [PlatformCommercialController::class, 'addons']);

@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Modules\CRM\Domain\Models\Customer;
 use App\Modules\CRM\Domain\Models\CustomerRecipient;
+use App\Modules\SaaS\Domain\Models\Feature;
+use App\Modules\SaaS\Domain\Models\TenantEntitlementOverride;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -356,6 +358,16 @@ class CustomerRecipientTest extends TestCase
 
         $checkoutRes->assertStatus(201);
         $invoiceNumber = $checkoutRes->json('data.invoice_number');
+
+        $waFeature = Feature::where('feature_key', 'pos.whatsapp_receipt')->firstOrFail();
+        TenantEntitlementOverride::create([
+            'tenant_id' => 1,
+            'override_type' => TenantEntitlementOverride::TYPE_FEATURE_GRANT,
+            'target_key' => $waFeature->feature_key,
+            'feature_id' => $waFeature->id,
+            'reason' => 'Test fixture entitlement pos.whatsapp_receipt untuk verifikasi format struk WA.',
+            'is_active' => true,
+        ]);
 
         $waRes = $this->withHeader('Authorization', "Bearer {$this->token}")
             ->postJson('/api/v2/pos/whatsapp/receipt', [

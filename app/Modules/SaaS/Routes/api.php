@@ -21,7 +21,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/experience/settings', [TenantExperienceController::class, 'update']);
     Route::put('/experience/preferences', [TenantExperienceController::class, 'updatePreferences']);
     Route::delete('/experience/preferences', [TenantExperienceController::class, 'resetPreferences']);
-    Route::get('/audit-trail', [TenantAuditController::class, 'index']);
+    Route::get('/audit-trail', [TenantAuditController::class, 'index'])->middleware('feature:audit.tenant_activity');
     Route::get('/support-tickets', [TenantSupportTicketController::class, 'index']);
     Route::post('/support-tickets', [TenantSupportTicketController::class, 'store']);
     Route::get('/subscription-plans', [StoreSettingsController::class, 'subscriptionPlans']);

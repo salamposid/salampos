@@ -5,6 +5,7 @@ namespace App\Modules\SaaS\Domain\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Feature extends Model
 {
@@ -44,6 +45,11 @@ class Feature extends Model
     public function module(): BelongsTo
     {
         return $this->belongsTo(Module::class, 'module_id');
+    }
+
+    public function coreConfiguration(): HasOne
+    {
+        return $this->hasOne(CoreFeatureConfiguration::class, 'feature_id');
     }
 
     public function addons(): BelongsToMany

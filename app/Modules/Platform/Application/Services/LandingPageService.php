@@ -432,7 +432,7 @@ class LandingPageService
                         ->whereIn('plan_features.subscription_plan_id', $planIds)
                         ->where('plan_features.is_enabled', true)
                         ->orderBy('features.sort_order')
-                        ->select('plan_features.subscription_plan_id', 'features.feature_code', 'features.name')
+                        ->select('plan_features.subscription_plan_id', 'features.feature_key', 'features.name')
                         ->get()
                         ->groupBy('subscription_plan_id')
                     : collect();

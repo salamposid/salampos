@@ -511,6 +511,7 @@ export const App: React.FC = () => {
           {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
           {activePlatformTab === 'plans' && <PlatformCatalogScreen section="plans" />}
           {activePlatformTab === 'features' && <PlatformCatalogScreen section="features" />}
+          {activePlatformTab === 'core_features' && <PlatformCatalogScreen section="core_features" />}
           {activePlatformTab === 'plan_mapping' && <PlatformCatalogScreen section="plan_mapping" />}
           {activePlatformTab === 'functional_addons' && <PlatformCatalogScreen section="functional_addons" />}
           {activePlatformTab === 'capacity_addons' && <PlatformCatalogScreen section="capacity_addons" />}

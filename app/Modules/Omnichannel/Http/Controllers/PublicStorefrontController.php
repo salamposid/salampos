@@ -152,8 +152,9 @@ class PublicStorefrontController extends Controller
 
         $categories = $products->pluck('category')->unique()->values();
 
-        $logoUrl = $store->logo_url;
-        if (!$logoUrl && !empty($tenant?->logo)) {
+        $hasStoreLogo = $this->entitlementService->hasFeature((int) $store->tenant_id, 'store.logo');
+        $logoUrl = $hasStoreLogo ? $store->logo_url : null;
+        if ($hasStoreLogo && !$logoUrl && !empty($tenant?->logo)) {
             $logoUrl = str_starts_with($tenant->logo, 'http') || str_starts_with($tenant->logo, '/')
                 ? $tenant->logo
                 : '/storage/' . ltrim($tenant->logo, '/');

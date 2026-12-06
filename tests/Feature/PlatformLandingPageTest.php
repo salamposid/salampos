@@ -140,7 +140,13 @@ class PlatformLandingPageTest extends TestCase
 
         // Official pricing context check
         $publicRes = $this->getJson('/api/v2/platform/landing-page/public')->assertStatus(200);
-        $this->assertIsArray($publicRes->json('data.pricing_context.plans'));
+        $plans = $publicRes->json('data.pricing_context.plans');
+        $this->assertIsArray($plans);
+        $this->assertGreaterThanOrEqual(5, count($plans));
+        $planCodes = array_column($plans, 'code');
+        foreach (['TRIAL', 'STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'] as $expectedCode) {
+            $this->assertContains($expectedCode, $planCodes);
+        }
         $this->assertIsArray($publicRes->json('data.pricing_context.addons'));
 
         // Reject invalid file type

@@ -42,7 +42,11 @@ class WhatsAppService
         $slogan = (string) ($opMeta['slogan'] ?? '');
         $storeAddress = (string) ($branch->address ?? $tenant->address ?? '');
         $storePhone = (string) ($branch->phone ?? $tenant->phone ?? '');
-        $receiptFooter = (string) ($opMeta['receipt_footer'] ?? 'Terima kasih telah berbelanja!');
+        $hasReceiptCustomization = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+            ->hasFeature((int) $sale->tenant_id, 'pos.receipt_customization');
+        $receiptFooter = $hasReceiptCustomization
+            ? (string) ($opMeta['receipt_footer'] ?? 'Terima kasih telah berbelanja!')
+            : 'Terima kasih telah berbelanja!';
         $taxLabel = (string) ($taxMeta['tax_name'] ?? 'PPN');
         $roundingLabel = (string) ($taxMeta['rounding_label'] ?? 'Pembulatan');
 

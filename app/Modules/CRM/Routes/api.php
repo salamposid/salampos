@@ -38,8 +38,8 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     });
 
     // Daftar Penerima Barang (Jasa Titip / Reseller)
-    Route::get('/recipients', [CustomerRecipientController::class, 'index'])->middleware('feature:crm.customers');
-    Route::get('/customers/{id}/recipients', [CustomerRecipientController::class, 'index'])->middleware('feature:crm.customers');
-    Route::post('/recipients', [CustomerRecipientController::class, 'store'])->middleware('feature:crm.customers');
-    Route::delete('/recipients/{id}', [CustomerRecipientController::class, 'destroy'])->middleware('feature:crm.customers');
+    Route::get('/recipients', [CustomerRecipientController::class, 'index'])->middleware('feature:crm.delivery_recipients');
+    Route::get('/customers/{id}/recipients', [CustomerRecipientController::class, 'index'])->middleware('feature:crm.delivery_recipients');
+    Route::post('/recipients', [CustomerRecipientController::class, 'store'])->middleware('feature:crm.delivery_recipients');
+    Route::delete('/recipients/{id}', [CustomerRecipientController::class, 'destroy'])->middleware('feature:crm.delivery_recipients');
 });

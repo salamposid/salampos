@@ -60,7 +60,7 @@ class PublicResellerRegistrationController
             'name' => $tenant->name,
             'slug' => $tenant->slug,
             'business_code' => $tenant->business_code,
-            'logo' => $tenant->logo,
+            'logo' => $this->entitlementService->hasFeature((int) $tenant->id, 'store.logo') ? $tenant->logo : null,
             'address' => $tenant->address,
             'phone' => $tenant->phone,
         ], 'Informasi toko tujuan pendaftaran.');

@@ -181,9 +181,8 @@ export function getResolvedPricingData(
       .map((plan, idx) => {
         const upperCode = plan.code.toUpperCase();
         const mk = marketingMap[upperCode] || {};
-        // Default visibility: TRIAL, STARTER, PRO visible unless explicitly configured
-        const defaultVisible = ['TRIAL', 'STARTER', 'PRO'].includes(upperCode);
-        const visible = typeof mk.visible === 'boolean' ? mk.visible : defaultVisible;
+        // Default visibility: all active plans visible unless explicitly hidden in CMS
+        const visible = typeof mk.visible === 'boolean' ? mk.visible : true;
         if (!visible) return null;
 
         const fallbackSchema = PLAN_SCHEMAS.find((s) => s.code.toUpperCase() === upperCode);
