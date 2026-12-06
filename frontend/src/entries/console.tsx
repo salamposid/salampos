@@ -21,8 +21,11 @@ import { PlatformTeamScreen } from '../features/platform/PlatformTeamScreen';
 import { PlatformUsersScreen } from '../features/platform/PlatformUsersScreen';
 import { PlatformHealthScreen } from '../features/platform/PlatformHealthScreen';
 import { PlatformNotesScreen } from '../features/platform/PlatformNotesScreen';
+import { PlatformDemoEnvironmentScreen } from '../features/platform/PlatformDemoEnvironmentScreen';
+import { PlatformBackupScreen } from '../features/platform/PlatformBackupScreen';
 import { PlatformLandingPageScreen } from '../features/platform/PlatformLandingPageScreen';
 import { PlatformStoreTemplatesScreen } from '../features/platform/PlatformStoreTemplatesScreen';
+import { apiClient } from '../services/api/apiClient';
 import { OfflineBanner } from '../components/feedback/OfflineBanner';
 import { usePlatformStore, type PlatformTabType } from '../stores/usePlatformStore';
 import {
@@ -75,7 +78,21 @@ const ConsoleApp: React.FC = () => {
     const syncHash = () => {
       const parsed = parseHashRoute();
       if (parsed.context === 'platform' && parsed.platformTab) {
-        setActivePlatformTab(parsed.platformTab);
+        let targetTab: PlatformTabType = parsed.platformTab;
+        try {
+          const rawUser = localStorage.getItem(userKey);
+          if (rawUser) {
+            const u = JSON.parse(rawUser);
+            const role = normalizeUserRole(u?.role, u?.email);
+            if (!canAccessPlatformTab(role, targetTab)) {
+              targetTab = 'dashboard';
+              setHashRoute('platform', 'dashboard');
+            }
+          }
+        } catch {
+          // ignore
+        }
+        setActivePlatformTab(targetTab);
       } else {
         setActivePlatformTab('dashboard');
         setHashRoute('platform', 'dashboard');
@@ -108,7 +125,12 @@ const ConsoleApp: React.FC = () => {
     [setActivePlatformTab, setAppContext, tokenKey, userKey]
   );
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
+    try {
+      await apiClient.post('/auth/logout');
+    } catch {
+      // ignore logout network errors
+    }
     localStorage.removeItem(tokenKey);
     localStorage.removeItem(userKey);
     setCurrentUser(null);
@@ -143,6 +165,7 @@ const ConsoleApp: React.FC = () => {
         {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
         {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
         {activePlatformTab === 'entitlements' && <PlatformEntitlementInspectorScreen />}
+        {activePlatformTab === 'demo_env' && <PlatformDemoEnvironmentScreen />}
         {activePlatformTab === 'users' && <PlatformUsersScreen />}
         {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
         {activePlatformTab === 'plans' && <PlatformCatalogScreen section="plans" />}
@@ -157,6 +180,7 @@ const ConsoleApp: React.FC = () => {
         {activePlatformTab === 'notifications' && <PlatformNotificationsScreen />}
         {activePlatformTab === 'team' && <PlatformTeamScreen />}
         {activePlatformTab === 'health' && <PlatformHealthScreen />}
+        {activePlatformTab === 'backups' && <PlatformBackupScreen />}
         {activePlatformTab === 'audit' && <PlatformAuditTrailScreen />}
         {activePlatformTab === 'notes' && <PlatformNotesScreen />}
         {activePlatformTab === 'landing_page' && <PlatformLandingPageScreen />}

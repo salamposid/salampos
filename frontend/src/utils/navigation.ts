@@ -32,10 +32,16 @@ export const PLATFORM_ROUTES: Record<string, string> = {
   dashboard: '#/platform/dashboard',
   retention: '#/platform/retention',
   tenants: '#/platform/tenants',
+  entitlements: '#/platform/entitlements',
   demo_env: '#/platform/demo-environment',
   users: '#/platform/users',
   tickets: '#/platform/tickets',
   plans: '#/platform/plans',
+  features: '#/platform/features',
+  plan_mapping: '#/platform/plan-mapping',
+  functional_addons: '#/platform/functional-addons',
+  capacity_addons: '#/platform/capacity-addons',
+  subscriptions: '#/platform/subscriptions',
   billing: '#/platform/billing',
   finance: '#/platform/finance',
   announcements: '#/platform/announcements',
@@ -197,8 +203,17 @@ export function parseHashRoute(): {
   const hash = window.location.hash || '#/pos';
 
   if (hash.startsWith('#/platform')) {
-    const parts = hash.split('/');
-    const pTab = (parts[2] || 'dashboard') as PlatformTabType;
+    const cleanHash = hash.split('?')[0];
+    const matchedEntry = Object.entries(PLATFORM_ROUTES).find(([, route]) => route === cleanHash);
+    if (matchedEntry) {
+      return {
+        context: 'platform',
+        platformTab: matchedEntry[0] as PlatformTabType,
+      };
+    }
+    const parts = cleanHash.split('/');
+    const rawSlug = parts[2] || 'dashboard';
+    const pTab = rawSlug.replace(/-/g, '_') as PlatformTabType;
     return {
       context: 'platform',
       platformTab: pTab,

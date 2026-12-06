@@ -32,8 +32,8 @@ export const PlatformSubscriptionsScreen: React.FC = () => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiClient.get('/platform/commercial/subscriptions');
-      setRows(res?.data?.data ?? []);
+      const res: any = await apiClient.get('/platform/commercial/subscriptions');
+      setRows(Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []));
     } finally {
       setLoading(false);
     }

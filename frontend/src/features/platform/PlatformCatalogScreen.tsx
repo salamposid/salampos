@@ -102,14 +102,14 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
     setLoading(true);
     try {
       if (section === 'plans') {
-        const res = await apiClient.get('/platform/commercial/plans');
-        setPlans(res?.data?.data ?? []);
+        const res: any = await apiClient.get('/platform/commercial/plans');
+        setPlans(Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []));
       } else if (section === 'features') {
-        const res = await apiClient.get('/platform/commercial/features');
-        setFeatures(res?.data?.data ?? []);
+        const res: any = await apiClient.get('/platform/commercial/features');
+        setFeatures(Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []));
       } else if (section === 'plan_mapping') {
-        const res = await apiClient.get('/platform/commercial/plan-mapping');
-        const data = res?.data?.data ?? {};
+        const res: any = await apiClient.get('/platform/commercial/plan-mapping');
+        const data = res?.data?.plans ? res.data : (res?.data?.data ?? {});
         const loadedPlans: CommercialPlan[] = data.plans ?? [];
         setPlans(loadedPlans);
         setFeatures(data.features ?? []);
@@ -118,8 +118,8 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
           setSelectedPlanId(loadedPlans[0].id);
         }
       } else {
-        const res = await apiClient.get('/platform/commercial/addons');
-        setAddons(res?.data?.data ?? []);
+        const res: any = await apiClient.get('/platform/commercial/addons');
+        setAddons(Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []));
       }
     } catch (e: any) {
       setFeedback({ type: 'err', text: e?.response?.data?.message || 'Gagal memuat data katalog komersial.' });

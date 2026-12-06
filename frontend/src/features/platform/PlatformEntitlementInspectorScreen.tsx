@@ -26,7 +26,8 @@ export const PlatformEntitlementInspectorScreen: React.FC = () => {
 
   useEffect(() => {
     apiClient.get('/platform/commercial/subscriptions').then((res: any) => {
-      const list = (res?.data?.data ?? []).map((r: any) => ({ id: r.tenant_id, name: r.tenant_name }));
+      const rawList = Array.isArray(res?.data) ? res.data : (res?.data?.data ?? []);
+      const list = rawList.map((r: any) => ({ id: r.tenant_id, name: r.tenant_name }));
       setTenants(list);
       if (list.length > 0 && !list.some((t: any) => t.id === selectedTenantId)) {
         setSelectedTenantId(list[0].id);
@@ -38,8 +39,8 @@ export const PlatformEntitlementInspectorScreen: React.FC = () => {
     if (!tid) return;
     setLoading(true);
     try {
-      const res = await apiClient.get(`/platform/commercial/tenants/${tid}/entitlements`);
-      setData(res?.data?.data ?? null);
+      const res: any = await apiClient.get(`/platform/commercial/tenants/${tid}/entitlements`);
+      setData(res?.data?.tenant ? res.data : (res?.data?.data ?? null));
     } catch (e: any) {
       setFeedback({ type: 'err', text: e?.response?.data?.message || 'Gagal memuat entitlement tenant.' });
     } finally {
