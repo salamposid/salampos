@@ -51,8 +51,11 @@ type SettingsTab =
   | 'subscription';
 
 export const StoreSettingsScreen: React.FC = () => {
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canFnbTables = hasFeature('pos.fnb_tables');
+  const canCashRounding = hasFeature('tax.cash_rounding');
+  const canMultiUnit = hasFeature('catalog.multi_unit');
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
   const [isLoading, setIsLoading] = useState(true);
@@ -524,7 +527,7 @@ export const StoreSettingsScreen: React.FC = () => {
       { id: 'shift', label: 'Pengaturan Shift', icon: Clock },
       { id: 'tax', label: 'Pajak & Pembulatan', icon: Percent },
       { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers },
-      { id: 'subscription', label: 'Langganan & Kuota', icon: CreditCard },
+      { id: 'subscription', label: 'Langganan & Add-on', icon: CreditCard },
     ];
   }, [isSimpleMode, branches.length]);
 
@@ -1363,6 +1366,7 @@ export const StoreSettingsScreen: React.FC = () => {
                 </label>
 
                 {/* Jenis Usaha & Fitur Meja */}
+                {canFnbTables && (
                 <div className="pt-2 border-t border-slate-100 space-y-2.5">
                   <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                     <UtensilsCrossed className="w-4 h-4 text-[#0D9488]" />
@@ -1398,10 +1402,12 @@ export const StoreSettingsScreen: React.FC = () => {
                     </button>
                   </div>
                 </div>
+                )}
 
                 {!isSimpleMode && (
                   <>
                     {/* Fitur Multi-Satuan */}
+                    {canMultiUnit && (
                     <div className="pt-4 border-t border-slate-100 space-y-2.5">
                       <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                         <Layers className="w-4 h-4 text-[#0D9488]" />
@@ -1437,6 +1443,7 @@ export const StoreSettingsScreen: React.FC = () => {
                         </button>
                       </div>
                     </div>
+                    )}
 
                     {/* Fitur Penerima Barang */}
                     <div className="pt-4 border-t border-slate-100 space-y-2.5">
@@ -1550,7 +1557,7 @@ export const StoreSettingsScreen: React.FC = () => {
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-black tabular-nums"
                     />
                   </div>
-                  {!isSimpleMode && (
+                  {!isSimpleMode && canCashRounding && (
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">Pembulatan Total Nota</label>
                       <select

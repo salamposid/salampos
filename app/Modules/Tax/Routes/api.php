@@ -8,5 +8,5 @@ Route::get('/ping', function () {
 });
 
 Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
-    Route::post('/calculate', [TaxCalculationController::class, 'calculate']);
+    Route::post('/calculate', [TaxCalculationController::class, 'calculate'])->middleware('feature:tax.basic_tax');
 });

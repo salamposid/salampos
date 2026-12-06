@@ -8,6 +8,7 @@ use App\Modules\Catalog\Application\Services\PricingEngineService;
 use App\Modules\Omnichannel\Application\Services\OmnichannelOrderService;
 use App\Modules\Omnichannel\Domain\Models\OnlineStore;
 use App\Modules\Omnichannel\Domain\Models\SalesChannel;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -17,8 +18,29 @@ class PublicStorefrontController extends Controller
 {
     public function __construct(
         protected OmnichannelOrderService $orderService,
-        protected PricingEngineService $pricingEngine
+        protected PricingEngineService $pricingEngine,
+        protected TenantEntitlementService $entitlementService
     ) {}
+
+    private function ensureStorefrontEntitled(OnlineStore $store): ?JsonResponse
+    {
+        $tenantId = (int) $store->tenant_id;
+        $tenantActive = DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('status', 'active')
+            ->exists();
+
+        if (!$tenantActive || !$this->entitlementService->hasFeature($tenantId, 'omnichannel.online_store')) {
+            return ApiResponse::error(
+                title: 'Storefront Tidak Tersedia',
+                message: 'Toko online saat ini tidak tersedia.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_STOREFRONT_UNAVAILABLE'
+            );
+        }
+
+        return null;
+    }
 
     /**
      * Data Publik Storefront Toko Online + Katalog Produk + Saldo Stok Gudang Online
@@ -34,8 +56,13 @@ class PublicStorefrontController extends Controller
             return ApiResponse::error(
                 title: 'Toko Tidak Ditemukan',
                 message: 'Alamat storefront toko online tidak ditemukan.',
-                statusCode: Response::HTTP_NOT_FOUND
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_STOREFRONT_UNAVAILABLE'
             );
+        }
+
+        if ($entitlementErr = $this->ensureStorefrontEntitled($store)) {
+            return $entitlementErr;
         }
 
         if (!$store->is_published) {
@@ -152,7 +179,8 @@ class PublicStorefrontController extends Controller
             ],
             'categories' => $categories,
             'products' => $products,
-        ], 'Data storefront berhasil dimuat.');
+        ], 'Data storefront berhasil dimuat.')
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     }
 
     /**
@@ -169,8 +197,13 @@ class PublicStorefrontController extends Controller
             return ApiResponse::error(
                 title: 'Storefront Tidak Tersedia',
                 message: 'Toko online tidak ditemukan atau sedang nonaktif.',
-                statusCode: Response::HTTP_NOT_FOUND
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_STOREFRONT_UNAVAILABLE'
             );
+        }
+
+        if ($entitlementErr = $this->ensureStorefrontEntitled($store)) {
+            return $entitlementErr;
         }
 
         $webChannel = SalesChannel::withoutGlobalScopes()

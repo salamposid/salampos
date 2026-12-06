@@ -3,6 +3,7 @@
 use App\Modules\Platform\Http\Controllers\AuditNotificationController;
 use App\Modules\Platform\Http\Controllers\PlatformBackupController;
 use App\Modules\Platform\Http\Controllers\PlatformBillingController;
+use App\Modules\Platform\Http\Controllers\PlatformCommercialController;
 use App\Modules\Platform\Http\Controllers\PlatformConsoleController;
 use App\Modules\Platform\Http\Controllers\PlatformDemoAccessController;
 use App\Modules\Platform\Http\Controllers\PlatformFinanceController;
@@ -50,6 +51,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/billing/overview', [PlatformBillingController::class, 'overview']);
     Route::post('/billing/invoices', [PlatformBillingController::class, 'createInvoiceForTenant']);
     Route::post('/billing/invoices/{id}/verify', [PlatformBillingController::class, 'verifyInvoice']);
+    Route::post('/billing/invoices/{id}/cancel', [PlatformBillingController::class, 'cancelInvoice']);
     Route::get('/billing/invoices/{id}/proof', [PlatformBillingController::class, 'showProof']);
     Route::put('/billing/payment-config', [PlatformBillingController::class, 'updatePaymentConfig']);
     Route::post('/billing/qris-image', [PlatformBillingController::class, 'uploadQrisImage']);
@@ -93,4 +95,21 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/demo-access', [PlatformDemoAccessController::class, 'grant']);
     Route::delete('/demo-access/tenants/{tenantId}/users/{userId}', [PlatformDemoAccessController::class, 'revoke'])
         ->whereNumber(['tenantId', 'userId']);
+
+    // Commercial & Entitlement Management (Tahap 6H)
+    Route::prefix('commercial')->group(function () {
+        Route::get('/plans', [PlatformCommercialController::class, 'plans']);
+        Route::put('/plans/{id}', [PlatformCommercialController::class, 'updatePlan'])->whereNumber('id');
+        Route::get('/features', [PlatformCommercialController::class, 'features']);
+        Route::put('/features/{id}', [PlatformCommercialController::class, 'updateFeature'])->whereNumber('id');
+        Route::get('/plan-mapping', [PlatformCommercialController::class, 'planMapping']);
+        Route::put('/plan-mapping/{planId}', [PlatformCommercialController::class, 'updatePlanMapping'])->whereNumber('planId');
+        Route::get('/addons', [PlatformCommercialController::class, 'addons']);
+        Route::put('/addons/{id}', [PlatformCommercialController::class, 'updateAddon'])->whereNumber('id');
+        Route::get('/subscriptions', [PlatformCommercialController::class, 'subscriptions']);
+        Route::get('/invoices', [PlatformCommercialController::class, 'invoices']);
+        Route::get('/tenants/{tenantId}/entitlements', [PlatformCommercialController::class, 'tenantEntitlements'])->whereNumber('tenantId');
+        Route::post('/tenants/{tenantId}/overrides', [PlatformCommercialController::class, 'storeTenantOverride'])->whereNumber('tenantId');
+        Route::post('/overrides/{overrideId}/toggle', [PlatformCommercialController::class, 'toggleTenantOverride'])->whereNumber('overrideId');
+    });
 });

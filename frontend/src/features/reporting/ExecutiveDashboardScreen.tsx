@@ -53,26 +53,30 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isSimpleMode = experienceMode === 'simple';
-  const enabledWidgets = useMemo(
-    () =>
-      new Set<string>(
-        userPreferences?.effective_dashboard_widgets ??
-          (dashboardConfig?.widgets && dashboardConfig.widgets.length > 0
-            ? dashboardConfig.widgets
-            : [
-                'today_sales',
-                'gross_profit',
-                'transaction_count',
-                'ar_ap_summary',
-                'branch_trends',
-                'top_products',
-                'low_stock',
-                'export_report',
-                'daily_summary',
-              ])
-      ),
-    [dashboardConfig, userPreferences]
-  );
+  const enabledWidgets = useMemo(() => {
+    const backendAllowed =
+      dashboardConfig?.widgets && dashboardConfig.widgets.length > 0
+        ? dashboardConfig.widgets
+        : [
+            'today_sales',
+            'gross_profit',
+            'transaction_count',
+            'ar_ap_summary',
+            'branch_trends',
+            'top_products',
+            'low_stock',
+            'export_report',
+            'daily_summary',
+          ];
+
+    const prefWidgets = userPreferences?.effective_dashboard_widgets;
+    if (prefWidgets && prefWidgets.length > 0 && dashboardConfig?.widgets?.length) {
+      const allowedSet = new Set<string>(dashboardConfig.widgets);
+      return new Set<string>(prefWidgets.filter((w) => allowedSet.has(w)));
+    }
+
+    return new Set<string>(prefWidgets ?? backendAllowed);
+  }, [dashboardConfig, userPreferences]);
 
   const showTodaySales = enabledWidgets.has('today_sales');
   const showTransactionCount = enabledWidgets.has('transaction_count');

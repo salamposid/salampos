@@ -277,6 +277,16 @@ class InventoryController
             );
         }
 
+        if (!app(TenantEntitlementService::class)->hasFeature($tenantId, 'inventory.multi_warehouse')) {
+            return ApiResponse::error(
+                title: 'Fitur Multi-Gudang Tidak Tersedia',
+                message: 'Pengelolaan gudang tambahan memerlukan fitur Multi-Warehouse yang aktif.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['inventory.multi_warehouse']]
+            );
+        }
+
         $otherWarehouses = Warehouse::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->where('id', '!=', $id)
@@ -378,6 +388,19 @@ class InventoryController
     public function createWarehouse(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+
+        $existingWarehouseCount = Warehouse::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->count();
+        if ($existingWarehouseCount >= 1 && !$entitlementService->hasFeature($tenantId, 'inventory.multi_warehouse')) {
+            return ApiResponse::error(
+                title: 'Fitur Multi-Gudang Tidak Tersedia',
+                message: 'Penambahan gudang tambahan memerlukan fitur Multi-Warehouse pada paket atau Add-On Anda.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['inventory.multi_warehouse']]
+            );
+        }
 
         if ($quotaErr = $entitlementService->checkQuota($tenantId, 'warehouses')) {
             return ApiResponse::error(
@@ -485,6 +508,16 @@ class InventoryController
             $tenantId,
             $warehouse->branch_id !== null ? (int) $warehouse->branch_id : null
         );
+
+        if (!(bool) $warehouse->is_default && !app(TenantEntitlementService::class)->hasFeature($tenantId, 'inventory.multi_warehouse')) {
+            return ApiResponse::error(
+                title: 'Fitur Multi-Gudang Tidak Tersedia',
+                message: 'Pengelolaan gudang tambahan memerlukan fitur Multi-Warehouse yang aktif.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['inventory.multi_warehouse']]
+            );
+        }
 
         $validated = $request->validate([
             'warehouse_code' => ['required', 'string', 'max:50'],

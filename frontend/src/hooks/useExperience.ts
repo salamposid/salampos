@@ -11,6 +11,7 @@ export function useExperience() {
   const updatePreferences = useExperienceStore((s) => s.updatePreferences);
   const resetPreferences = useExperienceStore((s) => s.resetPreferences);
   const reset = useExperienceStore((s) => s.reset);
+  const hasFeature = useExperienceStore((s) => s.hasFeature);
 
   const mode: ExperienceModeCode = config?.experience?.mode ?? 'business';
 
@@ -30,6 +31,7 @@ export function useExperience() {
     isUpdating,
     error,
     refresh: fetchConfiguration,
+    hasFeature,
     updateMode,
     updatePreferences,
     resetPreferences,

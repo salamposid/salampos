@@ -9,6 +9,7 @@ use App\Modules\Sales\Application\Services\PosSalesService;
 use App\Modules\Sales\Domain\Models\RestaurantTable;
 use App\Modules\Sales\Domain\Models\Sale;
 use Carbon\Carbon;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -253,6 +254,7 @@ class PosCashierController extends Controller
             'disable_rounding' => 'sometimes|boolean',
             'items' => 'required|array|min:1',
             'items.*.product_variant_id' => 'required|integer',
+            'items.*.unit_id' => 'sometimes|nullable|integer',
             'items.*.quantity' => 'required|numeric|gt:0',
             'items.*.unit_price' => 'required|numeric|min:0',
             'items.*.discount_percent' => 'sometimes|numeric|min:0',
@@ -382,6 +384,8 @@ class PosCashierController extends Controller
 
         try {
             $sale = $this->posSalesService->checkout($payload);
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (\RuntimeException $e) {
             return ApiResponse::error(
                 title: 'Transaksi Kasir Ditolak',

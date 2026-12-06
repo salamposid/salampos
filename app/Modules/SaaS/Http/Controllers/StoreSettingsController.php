@@ -440,18 +440,32 @@ class StoreSettingsController
                     $moduleIds = $allModules->keys()->map(fn ($id) => (int) $id)->all();
                 }
 
+                $mappedFeatures = DB::table('plan_features as pf')
+                    ->join('features as f', 'f.id', '=', 'pf.feature_id')
+                    ->where('pf.subscription_plan_id', $plan->id)
+                    ->where('pf.is_enabled', true)
+                    ->where('f.is_active', true)
+                    ->where('f.feature_type', '!=', 'future')
+                    ->orderBy('f.id')
+                    ->pluck('f.name')
+                    ->values()
+                    ->all();
+
                 return [
                     'id' => (int) $plan->id,
                     'code' => $plan->code,
                     'name' => $plan->name,
                     'description' => $plan->description ?: '',
                     'price_monthly' => $priceMonthly,
+                    'price_yearly' => $priceYearly,
                     'max_branches' => (int) ($ents['max_branches'] ?? 1),
+                    'max_warehouses' => (int) ($ents['max_warehouses'] ?? 1),
                     'max_cashiers' => (int) ($ents['max_cashiers'] ?? 2),
                     'max_products' => (int) ($ents['max_products'] ?? 0),
                     'grace_period_days' => (int) ($ents['grace_period_days'] ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS),
                     'billing_tiers' => $tiers,
                     'module_names' => collect($moduleIds)->map(fn ($id) => $allModules[$id]->name ?? null)->filter()->values()->all(),
+                    'mapped_features' => $mappedFeatures,
                 ];
             });
 
@@ -748,14 +762,6 @@ class StoreSettingsController
         }
 
         $tenantId = $this->resolveTenantId($request);
-        if ($quotaErr = $entitlementService->checkQuota($tenantId, 'cashiers')) {
-            return ApiResponse::error(
-                title: $quotaErr['title'],
-                message: $quotaErr['message'],
-                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
-                errorCode: $quotaErr['code']
-            );
-        }
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
@@ -767,6 +773,16 @@ class StoreSettingsController
             'warehouse_ids' => ['sometimes', 'array'],
             'warehouse_ids.*' => ['integer', \Illuminate\Validation\Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
         ]);
+
+        $quotaResource = strtolower((string) $validated['role']) === 'cashier' ? 'cashiers' : 'staff';
+        if ($quotaErr = $entitlementService->checkQuota($tenantId, $quotaResource)) {
+            return ApiResponse::error(
+                title: $quotaErr['title'],
+                message: $quotaErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $quotaErr['code']
+            );
+        }
 
         $authUser = $request->user();
         if (strtolower((string) $validated['role']) === 'owner' && !$this->isTenantOwnerUser($tenantId, $authUser)) {
@@ -1387,7 +1403,7 @@ class StoreSettingsController
         ], 'Status metode pembayaran berhasil diperbarui.');
     }
 
-    public function updateTaxSettings(Request $request): JsonResponse
+    public function updateTaxSettings(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
         if (!$this->isAdminRole($request)) {
             return $this->forbidNonAdmin();
@@ -1403,6 +1419,16 @@ class StoreSettingsController
             'rounding_label' => ['nullable', 'string', 'max:60'],
             'rounding_direction' => ['nullable', 'in:nearest,ceil'],
         ]);
+
+        if ((int) $validated['rounding_mode'] > 0 && !$entitlementService->hasFeature($tenantId, 'tax.cash_rounding')) {
+            return ApiResponse::error(
+                title: 'Fitur Pembulatan Kasir Tidak Tersedia',
+                message: 'Mengaktifkan pembulatan pembayaran memerlukan fitur Cash Rounding pada paket Anda.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['tax.cash_rounding']]
+            );
+        }
 
         $validated['rounding_label'] = !empty($validated['rounding_label'])
             ? trim($validated['rounding_label'])

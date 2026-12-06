@@ -11,6 +11,7 @@ import { CustomerSettingsPanel } from './CustomerSettingsPanel';
 import { ResellerApplicationsPanel } from './ResellerApplicationsPanel';
 import { ResellerShareModal } from './ResellerShareModal';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { useExperience } from '../../hooks/useExperience';
 import {
   Users,
   UserPlus,
@@ -40,6 +41,12 @@ import {
 } from 'lucide-react';
 
 export const CustomerCrmScreen: React.FC = () => {
+  const { hasFeature } = useExperience();
+  const canReseller = hasFeature('crm.reseller_management');
+  const canLoyalty = hasFeature('crm.loyalty');
+  const canCreditLimit = hasFeature('crm.credit_limit');
+  const canMerge = hasFeature('crm.customer_merge');
+
   const [customers, setCustomers] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'individual' | 'business' | 'trashed'>('all');
@@ -146,13 +153,23 @@ export const CustomerCrmScreen: React.FC = () => {
   }, [search, typeFilter]);
 
   useEffect(() => {
+    if (!canReseller) {
+      setPendingResellerCount(0);
+      return;
+    }
     crmService
       .getCustomers(undefined, 'pending')
       .then((list) => {
         if (Array.isArray(list)) setPendingResellerCount(list.length);
       })
       .catch(() => {});
-  }, []);
+  }, [canReseller]);
+
+  useEffect(() => {
+    if (activeSubTab === 'applications' && !canReseller) {
+      setActiveSubTab('list');
+    }
+  }, [activeSubTab, canReseller]);
 
   useEffect(() => {
     let active = true;
@@ -346,15 +363,17 @@ export const CustomerCrmScreen: React.FC = () => {
           </div>
 
           <div className="flex items-center flex-wrap gap-2 self-start sm:self-auto">
-            <button
-              type="button"
-              onClick={() => setIsShareModalOpen(true)}
-              className="px-3.5 py-2.5 bg-teal-50 border border-teal-200 hover:bg-teal-100 text-[#0F766E] rounded-xl text-xs font-bold shadow-xs flex items-center space-x-2 transition-all cursor-pointer"
-              title="Bagikan tautan pendaftaran reseller via WhatsApp, Telegram, salin tautan, atau unduh Flyer QR"
-            >
-              <Share2 className="w-4 h-4 text-[#0D9488]" />
-              <span>Bagikan Tautan Daftar Reseller</span>
-            </button>
+            {canReseller && (
+              <button
+                type="button"
+                onClick={() => setIsShareModalOpen(true)}
+                className="px-3.5 py-2.5 bg-teal-50 border border-teal-200 hover:bg-teal-100 text-[#0F766E] rounded-xl text-xs font-bold shadow-xs flex items-center space-x-2 transition-all cursor-pointer"
+                title="Bagikan tautan pendaftaran reseller via WhatsApp, Telegram, salin tautan, atau unduh Flyer QR"
+              >
+                <Share2 className="w-4 h-4 text-[#0D9488]" />
+                <span>Bagikan Tautan Daftar Reseller</span>
+              </button>
+            )}
             {activeSubTab === 'list' && (
               <>
                 <button
@@ -364,14 +383,16 @@ export const CustomerCrmScreen: React.FC = () => {
                 >
                   <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
                 </button>
-                <button
-                  onClick={() => setIsMergeModalOpen(true)}
-                  className="px-3.5 py-2.5 bg-white border border-slate-200 hover:border-teal-500 text-slate-700 hover:text-teal-700 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-2 transition-all cursor-pointer"
-                  title="Gabungkan 2 kontak pelanggan duplikat"
-                >
-                  <GitMerge className="w-4 h-4 text-teal-600" />
-                  <span>Gabung Kontak Duplikat</span>
-                </button>
+                {canMerge && (
+                  <button
+                    onClick={() => setIsMergeModalOpen(true)}
+                    className="px-3.5 py-2.5 bg-white border border-slate-200 hover:border-teal-500 text-slate-700 hover:text-teal-700 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-2 transition-all cursor-pointer"
+                    title="Gabungkan 2 kontak pelanggan duplikat"
+                  >
+                    <GitMerge className="w-4 h-4 text-teal-600" />
+                    <span>Gabung Kontak Duplikat</span>
+                  </button>
+                )}
                 <button
                   onClick={openAddModal}
                   className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 flex items-center space-x-2 transition-all cursor-pointer"
@@ -398,29 +419,31 @@ export const CustomerCrmScreen: React.FC = () => {
             <Users className="w-4 h-4" />
             <span>Daftar Pelanggan</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('applications')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer ${
-              activeSubTab === 'applications'
-                ? 'bg-[#0D9488] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <UserCheck className="w-4 h-4" />
-            <span>Pengajuan Reseller</span>
-            {pendingResellerCount > 0 && (
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
-                  activeSubTab === 'applications'
-                    ? 'bg-white text-[#0D9488]'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                {pendingResellerCount}
-              </span>
-            )}
-          </button>
+          {canReseller && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('applications')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer ${
+                activeSubTab === 'applications'
+                  ? 'bg-[#0D9488] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserCheck className="w-4 h-4" />
+              <span>Pengajuan Reseller</span>
+              {pendingResellerCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-black tabular-nums ${
+                    activeSubTab === 'applications'
+                      ? 'bg-white text-[#0D9488]'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {pendingResellerCount}
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveSubTab('settings')}
@@ -442,7 +465,7 @@ export const CustomerCrmScreen: React.FC = () => {
           </div>
         )}
 
-        {activeSubTab === 'applications' ? (
+        {activeSubTab === 'applications' && canReseller ? (
           <ResellerApplicationsPanel
             defaultCreditLimit={crmSettings.defaultCreditLimit ?? 5000000}
             defaultPaymentTerms={crmSettings.defaultPaymentTerms ?? 14}
@@ -590,8 +613,12 @@ export const CustomerCrmScreen: React.FC = () => {
                   <th className="py-3.5 px-4">Tipe Akun</th>
                   <th className="py-3.5 px-4">Kontak & WhatsApp</th>
                   <th className="py-3.5 px-4 text-center">Tier Member</th>
-                  <th className="py-3.5 px-4 text-right">Plafon Kredit (Tempo)</th>
-                  <th className="py-3.5 px-4 text-center">Poin Loyalitas</th>
+                  {canCreditLimit && (
+                    <th className="py-3.5 px-4 text-right">Plafon Kredit (Tempo)</th>
+                  )}
+                  {canLoyalty && (
+                    <th className="py-3.5 px-4 text-center">Poin Loyalitas</th>
+                  )}
                   <th className="py-3.5 px-4 text-center">Status</th>
                   <th className="py-3.5 px-4 text-center">Aksi</th>
                 </tr>
@@ -656,12 +683,16 @@ export const CustomerCrmScreen: React.FC = () => {
                             <span>{getTierName(c)}</span>
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-right font-black text-slate-900 tabular-nums">
-                          {creditVal > 0 ? `Rp ${creditVal.toLocaleString('id-ID')}` : '-'}
-                        </td>
-                        <td className="py-3.5 px-4 text-center font-bold text-teal-800 tabular-nums">
-                          {pointsVal.toLocaleString('id-ID')} Poin
-                        </td>
+                        {canCreditLimit && (
+                          <td className="py-3.5 px-4 text-right font-black text-slate-900 tabular-nums">
+                            {creditVal > 0 ? `Rp ${creditVal.toLocaleString('id-ID')}` : '-'}
+                          </td>
+                        )}
+                        {canLoyalty && (
+                          <td className="py-3.5 px-4 text-center font-bold text-teal-800 tabular-nums">
+                            {pointsVal.toLocaleString('id-ID')} Poin
+                          </td>
+                        )}
                         <td className="py-3.5 px-4 text-center">
                           {c.deleted_at ? (
                             <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-rose-50 text-rose-800 border border-rose-200">
@@ -881,7 +912,7 @@ export const CustomerCrmScreen: React.FC = () => {
                 />
               </div>
 
-              {type === 'business' && (
+              {type === 'business' && canCreditLimit && (
                 <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-200">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">Plafon Kredit (Rp)</label>

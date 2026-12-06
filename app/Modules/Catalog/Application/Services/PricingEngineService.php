@@ -2,9 +2,13 @@
 
 namespace App\Modules\Catalog\Application\Services;
 
+use App\Core\Api\ApiResponse;
 use App\Modules\Catalog\Domain\Models\PriceListItem;
 use App\Modules\Catalog\Domain\Models\ProductVariant;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
 
 class PricingEngineService
 {
@@ -38,38 +42,64 @@ class PricingEngineService
         ?int $customerGroupId = null,
         ?int $salesChannelId = null
     ): array {
+        $variant = ProductVariant::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $productVariantId)
+            ->first();
+
+        $entitlements = app(TenantEntitlementService::class);
+
+        // Enforce catalog.multi_unit when requesting a non-base unit
+        if ($unitId !== null && $variant && $variant->base_unit_id && (int) $unitId !== (int) $variant->base_unit_id) {
+            if (!$entitlements->hasFeature($tenantId, 'catalog.multi_unit')) {
+                throw new HttpResponseException(ApiResponse::error(
+                    title: 'Fitur Multi-Satuan Tidak Tersedia',
+                    message: 'Penggunaan satuan selain satuan dasar produk memerlukan fitur Multi-Unit pada paket Anda.',
+                    statusCode: Response::HTTP_FORBIDDEN,
+                    errorCode: 'FEATURE_NOT_AVAILABLE',
+                    errors: ['feature_keys' => ['catalog.multi_unit']]
+                ));
+            }
+        }
+
         // Jika unitId tidak diberikan, gunakan base_unit_id dari varian
         if (!$unitId) {
-            $variant = ProductVariant::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('id', $productVariantId)
-                ->first();
             $unitId = $variant ? $variant->base_unit_id : null;
         }
 
+        // Enforce catalog.tiered_pricing: without it, ignore min_quantity > 1, customer-specific, and customer group tiers
+        $hasTieredPricing = $entitlements->hasFeature($tenantId, 'catalog.tiered_pricing');
+        $effectiveQuantity = $hasTieredPricing ? $quantity : 1.0;
+        $effectiveCustomerId = $hasTieredPricing ? $customerId : null;
+        $effectiveCustomerGroupId = $hasTieredPricing ? $customerGroupId : null;
+
+        // Enforce catalog.branch_pricing for Tier 6 (Branch Specific)
+        $hasBranchPricing = $entitlements->hasFeature($tenantId, 'catalog.branch_pricing');
+        $effectiveBranchId = $hasBranchPricing ? $branchId : null;
+
         // Definisi 7 Tingkat Hirarki Prioritas Evaluasi
         $tierScenarios = [
-            'Tier 1 (Customer + Channel)' => function () use ($customerId, $salesChannelId) {
-                return $customerId && $salesChannelId ? [
-                    'customer_id' => $customerId,
+            'Tier 1 (Customer + Channel)' => function () use ($effectiveCustomerId, $salesChannelId) {
+                return $effectiveCustomerId && $salesChannelId ? [
+                    'customer_id' => $effectiveCustomerId,
                     'sales_channel_id' => $salesChannelId,
                 ] : null;
             },
-            'Tier 2 (Customer Specific)' => function () use ($customerId) {
-                return $customerId ? [
-                    'customer_id' => $customerId,
+            'Tier 2 (Customer Specific)' => function () use ($effectiveCustomerId) {
+                return $effectiveCustomerId ? [
+                    'customer_id' => $effectiveCustomerId,
                     'sales_channel_id' => null,
                 ] : null;
             },
-            'Tier 3 (Customer Group + Channel)' => function () use ($customerGroupId, $salesChannelId) {
-                return $customerGroupId && $salesChannelId ? [
-                    'customer_group_id' => $customerGroupId,
+            'Tier 3 (Customer Group + Channel)' => function () use ($effectiveCustomerGroupId, $salesChannelId) {
+                return $effectiveCustomerGroupId && $salesChannelId ? [
+                    'customer_group_id' => $effectiveCustomerGroupId,
                     'sales_channel_id' => $salesChannelId,
                 ] : null;
             },
-            'Tier 4 (Customer Group)' => function () use ($customerGroupId) {
-                return $customerGroupId ? [
-                    'customer_group_id' => $customerGroupId,
+            'Tier 4 (Customer Group)' => function () use ($effectiveCustomerGroupId) {
+                return $effectiveCustomerGroupId ? [
+                    'customer_group_id' => $effectiveCustomerGroupId,
                     'sales_channel_id' => null,
                 ] : null;
             },
@@ -80,9 +110,9 @@ class PricingEngineService
                     'customer_group_id' => null,
                 ] : null;
             },
-            'Tier 6 (Branch Specific)' => function () use ($branchId) {
-                return $branchId ? [
-                    'branch_id' => $branchId,
+            'Tier 6 (Branch Specific)' => function () use ($effectiveBranchId) {
+                return $effectiveBranchId ? [
+                    'branch_id' => $effectiveBranchId,
                     'customer_id' => null,
                     'customer_group_id' => null,
                     'sales_channel_id' => null,
@@ -104,7 +134,7 @@ class PricingEngineService
                 continue;
             }
 
-            $priceItem = $this->queryPriceItem($tenantId, $productVariantId, $unitId, $quantity, $filters);
+            $priceItem = $this->queryPriceItem($tenantId, $productVariantId, $unitId, $effectiveQuantity, $filters);
             if ($priceItem) {
                 return [
                     'unit_price' => (float) $priceItem->unit_price,
@@ -133,10 +163,10 @@ class PricingEngineService
                     ->orWhere('price_list_items.valid_until', '>=', $now);
             })
             ->when($unitId, fn($q) => $q->where('price_list_items.unit_id', $unitId))
-            ->where('price_list_items.min_quantity', '<=', $quantity)
-            ->where(function ($q) use ($quantity) {
+            ->where('price_list_items.min_quantity', '<=', $effectiveQuantity)
+            ->where(function ($q) use ($effectiveQuantity) {
                 $q->whereNull('price_list_items.max_quantity')
-                    ->orWhere('price_list_items.max_quantity', '>=', $quantity);
+                    ->orWhere('price_list_items.max_quantity', '>=', $effectiveQuantity);
             })
             ->select('price_list_items.*', 'price_lists.name as price_list_name')
             ->orderBy('price_list_items.min_quantity', 'desc')

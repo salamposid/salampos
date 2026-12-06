@@ -11,31 +11,42 @@ Route::get('/ping', function () {
 
 Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->group(function () {
     // Chart of Accounts & General Ledger
-    Route::get('/coa', [AccountingController::class, 'getCoa']);
-    Route::post('/coa/setup-standard', [AccountingController::class, 'setupStandardCoa']);
-    Route::post('/journals', [AccountingController::class, 'postManualJournal']);
-    Route::get('/journals', [AccountingController::class, 'getJournalEntries']);
+    Route::middleware('feature:accounting.general_ledger')->group(function () {
+        Route::get('/coa', [AccountingController::class, 'getCoa']);
+        Route::post('/coa/setup-standard', [AccountingController::class, 'setupStandardCoa']);
+        Route::post('/journals', [AccountingController::class, 'postManualJournal']);
+        Route::get('/journals', [AccountingController::class, 'getJournalEntries']);
+        Route::get('/reports/trial-balance', [AccountingController::class, 'getTrialBalance']);
+        Route::get('/reports/tax-rounding-summary', [AccountingController::class, 'getTaxAndRoundingSummary']);
+    });
 
     // Financial Reports
-    Route::get('/reports/profit-and-loss', [AccountingController::class, 'getProfitAndLoss']);
-    Route::get('/reports/balance-sheet', [AccountingController::class, 'getBalanceSheet']);
-    Route::get('/reports/trial-balance', [AccountingController::class, 'getTrialBalance']);
-    Route::get('/reports/tax-rounding-summary', [AccountingController::class, 'getTaxAndRoundingSummary']);
+    Route::get('/reports/profit-and-loss', [AccountingController::class, 'getProfitAndLoss'])->middleware('feature:accounting.profit_loss');
+    Route::get('/reports/balance-sheet', [AccountingController::class, 'getBalanceSheet'])->middleware('feature:accounting.balance_sheet');
 
     // Accounts Receivable (AR) & Accounts Payable (AP)
-    Route::get('/receivables', [ReceivablePayableController::class, 'getReceivables']);
-    Route::post('/receivables/{id}/collect', [ReceivablePayableController::class, 'collectReceivable']);
-    Route::get('/payables', [ReceivablePayableController::class, 'getPayables']);
-    Route::post('/payables/{id}/settle', [ReceivablePayableController::class, 'settlePayable']);
+    Route::middleware('feature:accounting.receivables_payables')->group(function () {
+        Route::get('/receivables', [ReceivablePayableController::class, 'getReceivables']);
+        Route::post('/receivables/{id}/collect', [ReceivablePayableController::class, 'collectReceivable']);
+        Route::get('/payables', [ReceivablePayableController::class, 'getPayables']);
+        Route::post('/payables/{id}/settle', [ReceivablePayableController::class, 'settlePayable']);
+    });
 
     // Cash/Bank Financial Accounts & Universal Ledger
-    Route::get('/accounts', [ReceivablePayableController::class, 'getFinancialAccounts']);
-    Route::get('/transactions', [ReceivablePayableController::class, 'getFinancialTransactions']);
+    Route::middleware('feature:accounting.cash_accounts')->group(function () {
+        Route::get('/accounts', [ReceivablePayableController::class, 'getFinancialAccounts']);
+        Route::get('/transactions', [ReceivablePayableController::class, 'getFinancialTransactions']);
+    });
 
     // Expense Vouchers & Bank Reconciliations
-    Route::get('/expenses', [ExpenseController::class, 'expenses']);
-    Route::post('/expenses', [ExpenseController::class, 'storeExpense']);
-    Route::get('/expense-categories', [ExpenseController::class, 'categories']);
-    Route::get('/reconciliations', [ExpenseController::class, 'reconciliations']);
-    Route::post('/reconciliations', [ExpenseController::class, 'storeReconciliation']);
+    Route::middleware('feature:accounting.expenses')->group(function () {
+        Route::get('/expenses', [ExpenseController::class, 'expenses']);
+        Route::post('/expenses', [ExpenseController::class, 'storeExpense']);
+        Route::get('/expense-categories', [ExpenseController::class, 'categories']);
+    });
+
+    Route::middleware('feature:accounting.bank_reconciliation')->group(function () {
+        Route::get('/reconciliations', [ExpenseController::class, 'reconciliations']);
+        Route::post('/reconciliations', [ExpenseController::class, 'storeReconciliation']);
+    });
 });

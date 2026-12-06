@@ -189,44 +189,48 @@ class ExperienceManagementTest extends TestCase
         [$tenantA, $ownerA] = $this->createTenantWithOwner("a-{$sfx}");
         [$tenantB, $ownerB] = $this->createTenantWithOwner("b-{$sfx}");
 
-        // Pastikan modul kanonikal sudah ter-seed
-        $this->actingAs($ownerA, 'sanctum')
-            ->withHeader('X-Tenant-ID', (string) $tenantA)
-            ->getJson('/api/v1/experience/configuration')
-            ->assertStatus(200);
+        // Pastikan modul kanonikal sudah ter-seed dan ikat Tenant A ke paket STARTER
+        // (STARTER memiliki core procurement & finance, tetapi TIDAK memiliki omnichannel maupun accounting.receivables_payables)
+        $starterPlanId = DB::table('subscription_plans')->where('code', 'STARTER')->value('id');
+        $this->assertNotNull($starterPlanId);
+        DB::table('tenant_subscriptions')->insert([
+            'tenant_id' => $tenantA,
+            'subscription_plan_id' => $starterPlanId,
+            'billing_cycle' => 'monthly',
+            'status' => 'active',
+            'start_date' => now()->subDay(),
+            'end_date' => now()->addDays(29),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
-        // Nonaktifkan modul procurement & finance_sak pada Tenant A via tenant_modules override
-        $procMod = DB::table('modules')->where('code', 'procurement')->first();
-        $finMod = DB::table('modules')->where('code', 'finance_sak')->first();
-        $this->assertNotNull($procMod);
-        $this->assertNotNull($finMod);
-
-        DB::table('tenant_modules')->updateOrInsert(
-            ['tenant_id' => $tenantA, 'module_id' => $procMod->id],
-            ['is_enabled' => false, 'created_at' => now(), 'updated_at' => now()]
-        );
-        DB::table('tenant_modules')->updateOrInsert(
-            ['tenant_id' => $tenantA, 'module_id' => $finMod->id],
-            ['is_enabled' => false, 'created_at' => now(), 'updated_at' => now()]
-        );
-
-        // Set Tenant A ke Professional -> procurement & finance tetap TIDAK muncul karena entitlement nonaktif
+        // Set Tenant A ke Professional -> menu berbayar tanpa entitlement (omnichannel) & widget ar_ap_summary TIDAK muncul,
+        // sedangkan menu dengan fitur core (procurement & finance) tetap tersedia.
         $resA = $this->actingAs($ownerA, 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $tenantA)
             ->putJson('/api/v1/experience/settings', ['experience_mode' => 'professional'])
             ->assertStatus(200);
 
         $navIdsA = collect($resA->json('data.navigation'))->pluck('id')->all();
-        $this->assertNotContains('procurement', $navIdsA);
-        $this->assertNotContains('finance', $navIdsA);
+        $this->assertContains('procurement', $navIdsA);
+        $this->assertContains('finance', $navIdsA);
+        $this->assertNotContains('omnichannel', $navIdsA);
         $this->assertNotContains('ar_ap_summary', $resA->json('data.dashboard.widgets'));
 
-        // Tenant A ubah ke Simple, Tenant B harus tetap Business (isolasi antar tenant)
+        // Tenant A tidak boleh memanipulasi tenant_id milik Tenant B di body (ditolak 403 oleh EnforceDemoAccessLevel)
         $this->actingAs($ownerA, 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $tenantA)
             ->putJson('/api/v1/experience/settings', [
                 'experience_mode' => 'simple',
-                'tenant_id' => $tenantB, // harus diabaikan, tidak boleh memengaruhi Tenant B
+                'tenant_id' => $tenantB,
+            ])
+            ->assertStatus(403);
+
+        // Tenant A ubah ke Simple secara sah, Tenant B harus tetap Business (isolasi antar tenant)
+        $this->actingAs($ownerA, 'sanctum')
+            ->withHeader('X-Tenant-ID', (string) $tenantA)
+            ->putJson('/api/v1/experience/settings', [
+                'experience_mode' => 'simple',
             ])
             ->assertStatus(200)
             ->assertJsonPath('data.experience.mode', 'simple');
@@ -279,6 +283,13 @@ class ExperienceManagementTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        DB::table('user_branch_access')->insert([
+            'tenant_id' => $tenantId,
+            'user_id' => $branchAdmin->id,
+            'branch_id' => $branchId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         // Tanpa header X-Branch-ID -> tetap TIDAK boleh mengubah mode tenant (403)
         $this->actingAs($branchAdmin, 'sanctum')
@@ -314,6 +325,7 @@ class ExperienceManagementTest extends TestCase
 
         $this->actingAs($tenantAdmin, 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $tenantId)
+            ->withHeader('X-Branch-ID', '')
             ->putJson('/api/v1/experience/settings', ['experience_mode' => 'simple'])
             ->assertStatus(200)
             ->assertJsonPath('data.experience.mode', 'simple')

@@ -14,8 +14,9 @@ import { Printer, Check, X, MessageCircle, Image as ImageIcon, FileText, Downloa
 export const ReceiptModal: React.FC = () => {
   const { lastSale, isReceiptModalOpen, setIsReceiptModalOpen, recipientMode, enableRecipients } =
     usePosStore();
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canWhatsappReceipt = hasFeature('pos.whatsapp_receipt');
   const [phoneNumber, setPhoneNumber] = useState('08');
   const [waMode, setWaMode] = useState<'image' | 'text'>('image');
   const [isWaPromptOpen, setIsWaPromptOpen] = useState(false);
@@ -478,8 +479,8 @@ export const ReceiptModal: React.FC = () => {
           </div>
         </div>
 
-        {/* WhatsApp Digital Receipt Popover / Form (Khusus Business & Professional) */}
-        {!isSimpleMode && isWaPromptOpen ? (
+        {/* WhatsApp Digital Receipt Popover / Form (memerlukan entitlement pos.whatsapp_receipt) */}
+        {!isSimpleMode && canWhatsappReceipt && isWaPromptOpen ? (
           <form onSubmit={handleSendWhatsApp} className="p-3 bg-emerald-50 border-t border-emerald-100 space-y-2">
             {/* Mode Switcher: Gambar (PNG) vs Teks */}
             <div className="flex items-center justify-between gap-2">
@@ -644,7 +645,7 @@ export const ReceiptModal: React.FC = () => {
                 <span>PNG</span>
               </button>
             </>
-          ) : (
+          ) : canWhatsappReceipt ? (
             <button
               onClick={() => setIsWaPromptOpen(!isWaPromptOpen)}
               className="min-h-[44px] py-2.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
@@ -653,7 +654,7 @@ export const ReceiptModal: React.FC = () => {
               <MessageCircle className="w-4 h-4 text-emerald-600" />
               <span>WA</span>
             </button>
-          )}
+          ) : null}
           <button
             onClick={() => setIsReceiptModalOpen(false)}
             className="min-h-[44px] py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"

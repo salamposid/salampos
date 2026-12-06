@@ -39,3 +39,8 @@ Schedule::command('salampos:backup --type=scheduled')
     ->withoutOverlapping()
     ->runInBackground();
 
+// Proses kedaluwarsa otomatis untuk invoice, add-on, dan subscription tanpa menghapus data
+Schedule::command('saas:process-expirations')
+    ->hourly()
+    ->withoutOverlapping();
+

@@ -17,6 +17,12 @@ class SaaSServiceProvider extends ServiceProvider
     {
         $this->loadMigrationsFrom(__DIR__ . '/../Database/Migrations');
 
+        if ($this->app->runningInConsole()) {
+            $this->commands([
+                \App\Modules\SaaS\Console\Commands\ProcessSubscriptionExpirationsCommand::class,
+            ]);
+        }
+
         Route::prefix('api/v1/saas')
             ->middleware('api')
             ->group(__DIR__ . '/../Routes/api.php');

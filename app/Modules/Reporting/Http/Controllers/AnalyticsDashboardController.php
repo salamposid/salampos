@@ -3,6 +3,8 @@
 namespace App\Modules\Reporting\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use App\Http\Controllers\Controller;
 use App\Modules\Reporting\Application\Services\AnalyticsAggregationService;
 use App\Modules\Reporting\Application\Services\DailyExecutiveSummaryService;
@@ -119,6 +121,26 @@ class AnalyticsDashboardController extends Controller
         $tenantId = $this->resolveTenantId($request);
         $scope = $this->resolveBranchScope($request, $tenantId, $request->query('branch_id'));
         $type = (string) $request->query('type', 'sales');
+        $normalizedType = strtolower($type);
+        $entitlements = app(TenantEntitlementService::class);
+        if (str_starts_with($normalizedType, 'inventory') && !$entitlements->hasFeature($tenantId, 'reporting.inventory_reports')) {
+            throw new HttpResponseException(ApiResponse::error(
+                title: 'Fitur Laporan Inventaris Tidak Tersedia',
+                message: 'Paket langganan atau add-on toko Anda belum mencakup ekspor laporan inventaris.',
+                statusCode: 403,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['reporting.inventory_reports']]
+            ));
+        }
+        if ($normalizedType === 'executive_summary' && !$entitlements->hasFeature($tenantId, 'reporting.executive_bi')) {
+            throw new HttpResponseException(ApiResponse::error(
+                title: 'Fitur Executive BI Tidak Tersedia',
+                message: 'Paket langganan atau add-on toko Anda belum mencakup ekspor ringkasan eksekutif.',
+                statusCode: 403,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['reporting.executive_bi']]
+            ));
+        }
 
         $allowedWarehouseIds = $user instanceof \App\Models\User
             ? $user->accessibleWarehouseIds($tenantId, $scope['branch_id'])

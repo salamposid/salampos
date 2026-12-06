@@ -1,933 +1,919 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../../services/api/apiClient';
+import { useExperienceStore } from '../../stores/useExperienceStore';
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   CheckCircle2,
   Clock,
   CreditCard,
-  Minus,
-  Plus,
+  Eye,
+  Gauge,
+  Layers,
+  PackagePlus,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Upload,
   X,
-  Zap,
 } from 'lucide-react';
 
-interface BillingTier {
-  months: number;
-  label: string;
-  normal_price: number;
-  final_price: number;
-  savings_amount: number;
-  savings_percent: number;
-}
+type PortalTab = 'overview' | 'my_plan' | 'browse_addons' | 'active_addons' | 'invoices';
 
-interface AvailablePlan {
-  id: number;
-  code: string;
-  name: string;
-  description: string;
-  price_monthly: number;
-  max_branches: number;
-  max_cashiers: number;
-  max_products: number;
-  grace_period_days: number;
-  billing_tiers: BillingTier[];
-  module_names: string[];
-}
-
-interface TenantInvoice {
-  id: number;
-  invoice_number: string;
-  plan_name: string;
-  duration_months: number;
-  total_payable: number;
-  unique_code: number;
-  payment_mode: 'manual_transfer' | 'qris' | 'payment_gateway';
-  payment_channel: string | null;
-  status: string;
-  due_date: string | null;
-  rejection_reason: string | null;
-}
-
-interface PublicPaymentConfig {
-  manual_transfer_enabled: boolean;
-  manual_banks: Array<{ bank_name: string; account_number: string; account_holder: string }>;
-  qris_enabled: boolean;
-  qris_merchant_name: string;
-  qris_nmid: string;
-  qris_notes: string;
-  has_qris_image: boolean;
-  qris_image_url: string | null;
-  gateway_enabled: boolean;
-  gateway_provider: string;
-}
-
-interface AddonPricing {
-  branch_monthly: number;
-  cashier_monthly: number;
-  product_500_monthly: number;
-  is_active: boolean;
-}
-
-interface EntitlementDetail {
-  lifecycle_state: 'trial' | 'active' | 'grace_period' | 'suspended';
-  grace_period_days: number;
-  grace_until: string | null;
-  days_remaining: number | null;
-  plan: {
-    id: number;
-    code: string;
-    name: string;
-    billing_cycle: string;
-    status: string;
-    start_date: string | null;
-    end_date: string | null;
-  } | null;
-  quotas: {
-    max_branches: number;
-    used_branches: number;
-    addon_extra_branches: number;
-    max_cashiers: number;
-    used_cashiers: number;
-    addon_extra_cashiers: number;
-    max_products: number;
-    used_products: number;
-    addon_extra_products: number;
-  };
-  modules: Record<string, boolean>;
-}
-
-const MODULE_LABELS: Record<string, string> = {
-  pos_sales: 'Kasir POS & Penjualan',
-  catalog: 'Master Katalog Produk',
-  inventory: 'Stok & Gudang FIFO',
-  crm: 'CRM & Loyalitas Pelanggan',
-  finance_sak: 'Akuntansi SAK EMKM',
-  procurement: 'Pengadaan & PO Supplier',
-  omnichannel: 'Webstore & Omnichannel',
-  tax: 'Pajak & Pembulatan',
-  reporting: 'Executive BI & Ekspor',
-};
+const fmtRp = (v: number) => `Rp ${Math.round(v || 0).toLocaleString('id-ID')}`;
+const fmtDate = (d: string | null | undefined) => (d ? String(d).slice(0, 10) : '—');
 
 export const TenantSubscriptionTab: React.FC = () => {
-  const [info, setInfo] = useState<EntitlementDetail | null>(null);
-  const [plans, setPlans] = useState<AvailablePlan[]>([]);
-  const [invoices, setInvoices] = useState<TenantInvoice[]>([]);
-  const [payConfig, setPayConfig] = useState<PublicPaymentConfig | null>(null);
-  const [addonPricing, setAddonPricing] = useState<AddonPricing>({
-    branch_monthly: 50000,
-    cashier_monthly: 25000,
-    product_500_monthly: 20000,
-    is_active: true,
-  });
+  const [activeTab, setActiveTab] = useState<PortalTab>('overview');
   const [loading, setLoading] = useState(true);
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Full-view Upgrade / Renewal Showcase Mode
-  const [showShowcase, setShowShowcase] = useState(false);
-  const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
-  const [selectedMonths, setSelectedMonths] = useState<number>(12);
-  const [addonBranches, setAddonBranches] = useState(0);
-  const [addonCashiers, setAddonCashiers] = useState(0);
-  const [addonProductPacks, setAddonProductPacks] = useState(0);
-  const [paymentMode, setPaymentMode] = useState<'manual_transfer' | 'qris' | 'payment_gateway'>('manual_transfer');
-  const [notes, setNotes] = useState('');
+  const [overview, setOverview] = useState<any>(null);
+  const [plans, setPlans] = useState<any[]>([]);
+  const [addonsData, setAddonsData] = useState<any>(null);
+  const [invoices, setInvoices] = useState<any[]>([]);
+  const [paymentConfig, setPaymentConfig] = useState<any>(null);
+
+  // Add-on Detail & Purchase modal
+  const [detailAddon, setDetailAddon] = useState<any>(null);
+  const [buyAddon, setBuyAddon] = useState<any>(null);
+  const [buyCycle, setBuyCycle] = useState<'monthly' | 'yearly'>('monthly');
+  const [buyQty, setBuyQty] = useState(1);
+  const [buyPaymentMode, setBuyPaymentMode] = useState<'manual_transfer' | 'qris' | 'payment_gateway'>('manual_transfer');
+  const [quote, setQuote] = useState<any>(null);
+  const [quoting, setQuoting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Modal Upload Bukti Transfer Manual
-  const [payModalInv, setPayModalInv] = useState<TenantInvoice | null>(null);
-  const [senderName, setSenderName] = useState('');
-  const [senderBank, setSenderBank] = useState('');
-  const [proofFile, setProofFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
+  // Plan Renew / Upgrade modal
+  const [planModal, setPlanModal] = useState<any>(null);
+  const [planMonths, setPlanMonths] = useState(1);
+  const [planPayMode, setPlanPayMode] = useState<'manual_transfer' | 'qris' | 'payment_gateway'>('manual_transfer');
+  const [renewAddonsToo, setRenewAddonsToo] = useState(true);
 
-  const loadData = async () => {
+  // Invoice detail & proof upload
+  const [selectedInvoice, setSelectedInvoice] = useState<any>(null);
+  const [proofSender, setProofSender] = useState('');
+  const [proofBank, setProofBank] = useState('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+
+  const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [entRes, planRes, invRes]: any = await Promise.all([
-        apiClient.get('/saas/entitlements'),
+      const [ovRes, plansRes, addonsRes, invRes] = await Promise.all([
+        apiClient.get('/saas/subscription-portal/overview'),
         apiClient.get('/saas/subscription-plans'),
+        apiClient.get('/saas/subscription-portal/addons'),
         apiClient.get('/saas/invoices'),
       ]);
-      const entData = entRes?.data?.lifecycle_state ? entRes.data : entRes?.data?.data;
-      const planList: AvailablePlan[] = Array.isArray(planRes?.data) ? planRes.data : (planRes?.data?.data ?? []);
-      const invPayload = invRes?.data?.invoices ? invRes.data : invRes?.data?.data;
-
-      if (entData) setInfo(entData);
-      setPlans(planList);
-      setInvoices(invPayload?.invoices ?? []);
-      setPayConfig(invPayload?.payment_config ?? null);
-      if (invPayload?.addon_pricing) setAddonPricing(invPayload.addon_pricing);
-
-      if (planList.length > 0 && selectedPlanId === null) {
-        const paidPlans = planList.filter((p) => p.price_monthly > 0);
-        const defaultPlan = paidPlans[0] ?? planList[0];
-        setSelectedPlanId(defaultPlan.id);
-        const has12 = defaultPlan.billing_tiers?.some((t) => t.months === 12);
-        setSelectedMonths(has12 ? 12 : (defaultPlan.billing_tiers?.[0]?.months ?? 1));
-      }
+      setOverview(ovRes?.data?.data ?? null);
+      setPlans(plansRes?.data?.data ?? []);
+      setAddonsData(addonsRes?.data?.data ?? null);
+      setInvoices(invRes?.data?.data?.invoices ?? []);
+      setPaymentConfig(invRes?.data?.data?.payment_config ?? null);
+      useExperienceStore.getState().fetchConfiguration().catch(() => {});
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.response?.data?.message || 'Gagal memuat portal langganan.' });
     } finally {
       setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    loadData();
   }, []);
 
-  const handleCheckout = async (e: React.FormEvent) => {
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  // Fetch backend quote whenever buyAddon, buyCycle, or buyQty changes
+  useEffect(() => {
+    if (!buyAddon) {
+      setQuote(null);
+      return;
+    }
+    setQuoting(true);
+    apiClient
+      .post('/saas/subscription-portal/addons/quote', {
+        addon_code: buyAddon.addon_code,
+        billing_cycle: buyCycle,
+        quantity: buyAddon.addon_type === 'capacity' ? buyQty : 1,
+      })
+      .then((res: any) => setQuote(res?.data?.data ?? null))
+      .catch(() => setQuote(null))
+      .finally(() => setQuoting(false));
+  }, [buyAddon, buyCycle, buyQty]);
+
+  const handleConfirmBuyAddon = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPlanId) return;
+    if (!buyAddon) return;
     setSubmitting(true);
-    setFeedback(null);
     try {
-      const res: any = await apiClient.post('/saas/invoices', {
-        subscription_plan_id: selectedPlanId,
-        duration_months: selectedMonths,
-        payment_mode: paymentMode,
-        addon_branches: addonBranches,
-        addon_cashiers: addonCashiers,
-        addon_product_packs: addonProductPacks,
-        notes: notes.trim() || undefined,
+      await apiClient.post('/saas/invoices/addons', {
+        billing_cycle: buyCycle,
+        payment_mode: buyPaymentMode,
+        items: [
+          {
+            addon_code: buyAddon.addon_code,
+            quantity: buyAddon.addon_type === 'capacity' ? buyQty : 1,
+          },
+        ],
       });
-      const createdInv = res?.data?.invoice_number ? res.data : res?.data?.data;
-      setShowShowcase(false);
-      setNotes('');
-      await loadData();
-      if (createdInv && (createdInv.payment_mode === 'manual_transfer' || createdInv.payment_mode === 'qris')) {
-        setPayModalInv(createdInv);
-      } else {
-        setFeedback('Invoice tagihan berhasil diterbitkan.');
-        setTimeout(() => setFeedback(null), 5000);
-      }
+      setBuyAddon(null);
+      setFeedback({ type: 'ok', text: `Tagihan untuk ${buyAddon.name} berhasil diterbitkan. Silakan selesaikan pembayaran.` });
+      setActiveTab('invoices');
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal membuat tagihan add-on.' });
     } finally {
       setSubmitting(false);
     }
   };
 
+  const handleConfirmPlanPurchase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!planModal) return;
+    setSubmitting(true);
+    try {
+      await apiClient.post('/saas/invoices', {
+        subscription_plan_id: planModal.id,
+        duration_months: planMonths,
+        payment_mode: planPayMode,
+        renew_active_addons: renewAddonsToo,
+      });
+      setPlanModal(null);
+      setFeedback({ type: 'ok', text: `Tagihan paket ${planModal.name} berhasil dibuat.` });
+      setActiveTab('invoices');
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal membuat tagihan paket.' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelInvoice = async (invoiceId: number) => {
+    if (!window.confirm('Batalkan tagihan ini? Langganan atau add-on yang sedang aktif tidak akan terganggu.')) return;
+    try {
+      await apiClient.post(`/saas/invoices/${invoiceId}/cancel`, { reason: 'Dibatalkan oleh toko' });
+      setSelectedInvoice(null);
+      setFeedback({ type: 'ok', text: 'Tagihan berhasil dibatalkan.' });
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal membatalkan tagihan.' });
+    }
+  };
+
   const handleUploadProof = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!payModalInv || !senderName.trim() || !senderBank.trim()) return;
-    setUploading(true);
+    if (!selectedInvoice || !proofFile) return;
+    setSubmitting(true);
     try {
-      const formData = new FormData();
-      formData.append('sender_name', senderName.trim());
-      formData.append('sender_bank', senderBank.trim());
-      if (proofFile) {
-        formData.append('proof', proofFile);
-      }
-      await apiClient.post(`/saas/invoices/${payModalInv.id}/upload-proof`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      setPayModalInv(null);
-      setSenderName('');
-      setSenderBank('');
+      const fd = new FormData();
+      fd.append('sender_name', proofSender);
+      fd.append('sender_bank', proofBank);
+      fd.append('proof', proofFile);
+      await apiClient.post(`/saas/invoices/${selectedInvoice.id}/upload-proof`, fd);
+      setSelectedInvoice(null);
+      setProofSender('');
+      setProofBank('');
       setProofFile(null);
-      setFeedback('Konfirmasi transfer berhasil dikirim. Menunggu verifikasi Tim Finance SalamPOS.');
-      await loadData();
-      setTimeout(() => setFeedback(null), 5000);
+      setFeedback({ type: 'ok', text: 'Bukti pembayaran berhasil dikirim dan menunggu verifikasi tim platform.' });
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal mengunggah bukti pembayaran.' });
     } finally {
-      setUploading(false);
+      setSubmitting(false);
     }
   };
 
-  if (loading || !info) {
-    return (
-      <div className="bg-white rounded-3xl border border-slate-200 p-10 text-center text-xs text-slate-400">
-        Memuat informasi paket langganan &amp; kuota toko...
-      </div>
-    );
-  }
+  const effective = overview?.effective;
+  const details = overview?.details;
+  const tenantAddons: any[] = overview?.tenant_addons ?? [];
+  const counts = overview?.summary_counts ?? { active_functional_addons: 0, active_capacity_addons: 0, unpaid_invoices: 0 };
+  const warnings: any[] = overview?.warnings ?? [];
+  const currentPlan = plans.find((p) => p.code === effective?.plan?.code) ?? null;
 
-  const q = info.quotas;
-  const selectablePlans = plans.filter((p) => p.price_monthly > 0 || plans.length === 1);
-  const selectedPlan = selectablePlans.find((p) => p.id === selectedPlanId) ?? selectablePlans[0] ?? null;
+  const tabs: Array<{ id: PortalTab; label: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'Ringkasan', icon: <Sparkles className="w-4 h-4" /> },
+    { id: 'my_plan', label: 'Paket Saya', icon: <Layers className="w-4 h-4" /> },
+    { id: 'browse_addons', label: 'Jelajahi Add-on', icon: <PackagePlus className="w-4 h-4" /> },
+    { id: 'active_addons', label: 'Add-on Aktif', icon: <ShieldCheck className="w-4 h-4" /> },
+    { id: 'invoices', label: `Invoice & Pembayaran${counts.unpaid_invoices > 0 ? ` (${counts.unpaid_invoices})` : ''}`, icon: <Receipt className="w-4 h-4" /> },
+  ];
 
-  // All unique active duration months across plans for the top duration pill bar
-  const availableDurations: BillingTier[] = selectedPlan?.billing_tiers?.length
-    ? selectedPlan.billing_tiers
-    : [{ months: 1, label: '1 Bulan', normal_price: 0, final_price: 0, savings_amount: 0, savings_percent: 0 }];
-
-  const activeTier =
-    availableDurations.find((t) => t.months === selectedMonths) ?? availableDurations[0];
-
-  const addonMonthly =
-    addonBranches * addonPricing.branch_monthly +
-    addonCashiers * addonPricing.cashier_monthly +
-    addonProductPacks * addonPricing.product_500_monthly;
-  const addonTotal = Math.round(addonMonthly * activeTier.months);
-  const grandTotal = Math.round((activeTier?.final_price ?? 0) + addonTotal);
-
-  // Policy 3: Downgrade Warning Check
-  const downgradeWarnings: string[] = [];
-  if (selectedPlan) {
-    const effBranches = selectedPlan.max_branches + addonBranches;
-    const effCashiers = selectedPlan.max_cashiers + addonCashiers;
-    const effProducts = selectedPlan.max_products > 0 ? selectedPlan.max_products + addonProductPacks * 500 : 0;
-
-    if (effBranches < q.used_branches) {
-      downgradeWarnings.push(
-        `Toko Anda memiliki ${q.used_branches} cabang aktif, sedangkan pilihan ini hanya memuat ${effBranches} cabang. Tambahkan Add-On +${q.used_branches - effBranches} Cabang atau pilih paket lebih tinggi.`
-      );
-    }
-    if (effCashiers < q.used_cashiers) {
-      downgradeWarnings.push(
-        `Toko Anda memiliki ${q.used_cashiers} kasir/operator aktif, sedangkan pilihan ini hanya memuat ${effCashiers} kasir. Tambahkan Add-On +${q.used_cashiers - effCashiers} Kasir atau pilih paket lebih tinggi.`
-      );
-    }
-    if (effProducts > 0 && effProducts < q.used_products) {
-      downgradeWarnings.push(
-        `Katalog Anda memiliki ${q.used_products.toLocaleString('id-ID')} produk, melebihi batas ${effProducts.toLocaleString('id-ID')} produk. Tambahkan Add-On Produk atau pilih paket lebih tinggi.`
-      );
-    }
-  }
-
-  // Policy 2 (Option A): Estimated New End Date
-  const isRenewalSamePlan =
-    selectedPlan &&
-    info.plan?.id === selectedPlan.id &&
-    info.lifecycle_state === 'active' &&
-    info.plan?.end_date &&
-    new Date(info.plan.end_date) > new Date();
-  const baseDate = isRenewalSamePlan && info.plan?.end_date ? new Date(info.plan.end_date) : new Date();
-  const estimatedEndDate = new Date(baseDate);
-  estimatedEndDate.setMonth(estimatedEndDate.getMonth() + (activeTier?.months ?? 1));
-
-  // =========================================================================
-  // VIEW B: FULL-VIEW ETALASE PERPANJANGAN & UPGRADE PAKET
-  // =========================================================================
-  if (showShowcase) {
-    return (
-      <div className="space-y-6 animate-fade-in">
-        {/* Top Bar */}
-        <div className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#0D9488] text-white rounded-3xl p-6 shadow-md space-y-3">
-          <button
-            type="button"
-            onClick={() => setShowShowcase(false)}
-            className="inline-flex items-center space-x-1.5 text-xs font-bold text-teal-100 hover:text-white cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Kembali ke Ringkasan Langganan</span>
-          </button>
-
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-black tracking-tight">
-                Kembangkan Sistem Toko Anda Bersama SalamPOS
-              </h2>
-              <p className="text-xs text-teal-100 mt-1 max-w-2xl">
-                Pilih paket yang paling sesuai dengan pertumbuhan cabang &amp; tim kasir Anda. Hemat lebih banyak dengan komitmen jangka panjang.
-              </p>
-            </div>
-            <div className="bg-white/10 border border-white/20 rounded-2xl px-4 py-2.5 text-xs tabular-nums">
-              <p className="text-[10px] uppercase tracking-wider text-teal-200 font-bold">Pemakaian Toko Saat Ini</p>
-              <p className="font-bold mt-0.5">
-                Cabang: {q.used_branches}/{q.max_branches} · Kasir: {q.used_cashiers}/{q.max_cashiers} · Produk:{' '}
-                {q.used_products.toLocaleString('id-ID')}/{q.max_products > 0 ? q.max_products.toLocaleString('id-ID') : '∞'}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Duration Anchoring Pill Bar */}
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
-          <span className="text-xs font-bold text-slate-700">Pilih Periode Berlangganan:</span>
-          <div className="flex flex-wrap gap-2">
-            {availableDurations.map((tier) => {
-              const active = tier.months === activeTier.months;
-              return (
-                <button
-                  key={tier.months}
-                  type="button"
-                  onClick={() => setSelectedMonths(tier.months)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 ${
-                    active
-                      ? 'bg-[#0D9488] text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  <span>{tier.label}</span>
-                  {tier.savings_percent > 0 && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
-                        active ? 'bg-teal-300 text-teal-950' : 'bg-emerald-100 text-emerald-800'
-                      }`}
-                    >
-                      Hemat {tier.savings_percent}%
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Pricing Cards Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {selectablePlans.map((plan, idx) => {
-            const isSelected = selectedPlan?.id === plan.id;
-            const isCurrent = info.plan?.id === plan.id;
-            const isRecommended = !isCurrent && idx === Math.min(1, selectablePlans.length - 1);
-            const tier =
-              plan.billing_tiers?.find((t) => t.months === activeTier.months) ?? plan.billing_tiers?.[0];
-            const effectiveMonthly = tier ? Math.round(tier.final_price / tier.months) : plan.price_monthly;
-
-            return (
-              <div
-                key={plan.id}
-                onClick={() => setSelectedPlanId(plan.id)}
-                className={`bg-white rounded-3xl border p-6 flex flex-col justify-between transition-all cursor-pointer relative ${
-                  isSelected
-                    ? 'border-[#0D9488] ring-2 ring-teal-500/25 shadow-lg'
-                    : 'border-slate-200 hover:border-teal-300 shadow-xs'
-                }`}
-              >
-                {isRecommended && (
-                  <span className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-1 bg-[#0D9488] text-white rounded-full text-[10px] font-black uppercase tracking-wider flex items-center space-x-1">
-                    <Sparkles className="w-3 h-3" />
-                    <span>Rekomendasi Naik Kelas</span>
-                  </span>
-                )}
-                {isCurrent && (
-                  <span className="absolute -top-3 right-4 px-2.5 py-1 bg-slate-800 text-white rounded-full text-[10px] font-bold">
-                    Paket Saat Ini
-                  </span>
-                )}
-
-                <div>
-                  <h3 className="text-lg font-black text-slate-800">{plan.name}</h3>
-                  <p className="text-xs text-slate-500 mt-1 min-h-[32px]">{plan.description}</p>
-
-                  <div className="mt-4 pt-4 border-t border-slate-100 tabular-nums">
-                    {tier && tier.savings_amount > 0 && (
-                      <p className="text-xs text-slate-400 line-through">
-                        Rp {Math.round(tier.normal_price).toLocaleString('id-ID')}
-                      </p>
-                    )}
-                    <div className="flex items-baseline space-x-1">
-                      <span className="text-2xl font-black text-slate-900">
-                        Rp {Math.round(effectiveMonthly).toLocaleString('id-ID')}
-                      </span>
-                      <span className="text-xs text-slate-400 font-semibold">/ bulan</span>
-                    </div>
-                    {tier && tier.months > 1 && (
-                      <p className="text-[11px] font-bold text-teal-800 mt-1">
-                        Total {tier.label}: Rp {Math.round(tier.final_price).toLocaleString('id-ID')}
-                        {tier.savings_amount > 0 && (
-                          <span className="ml-1.5 text-emerald-700">
-                            (Hemat Rp {Math.round(tier.savings_amount).toLocaleString('id-ID')})
-                          </span>
-                        )}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-4 p-3 bg-slate-50 rounded-2xl grid grid-cols-3 gap-2 text-center border border-slate-100 text-xs tabular-nums">
-                    <div>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Cabang</p>
-                      <p className="font-black text-slate-800">{plan.max_branches}</p>
-                    </div>
-                    <div className="border-x border-slate-200">
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Kasir</p>
-                      <p className="font-black text-slate-800">{plan.max_cashiers}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-slate-400 font-bold uppercase">Produk</p>
-                      <p className="font-black text-slate-800">
-                        {plan.max_products > 0 ? plan.max_products.toLocaleString('id-ID') : '∞'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <ul className="mt-4 space-y-2 text-xs text-slate-600">
-                    {plan.module_names.map((m, i) => (
-                      <li key={i} className="flex items-start space-x-2">
-                        <Check className="w-4 h-4 text-[#0D9488] shrink-0 mt-0.5" />
-                        <span>{m}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setSelectedPlanId(plan.id)}
-                  className={`mt-6 w-full py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#0D9488] text-white shadow-xs'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                  }`}
-                >
-                  {isSelected ? '✓ Paket Dipilih' : isCurrent ? 'Perpanjang Paket Ini' : 'Pilih Paket Ini'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Interactive Add-On Stepper Catalog */}
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-6 space-y-4">
-          <div className="flex items-center space-x-2">
-            <Zap className="w-4 h-4 text-amber-500" />
-            <h3 className="text-sm font-black text-slate-800">Tambahkan Add-On Kuota (Opsional)</h3>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            {[
-              {
-                label: '+1 Cabang Tambahan',
-                price: addonPricing.branch_monthly,
-                qty: addonBranches,
-                setQty: setAddonBranches,
-              },
-              {
-                label: '+1 Kasir / Operator',
-                price: addonPricing.cashier_monthly,
-                qty: addonCashiers,
-                setQty: setAddonCashiers,
-              },
-              {
-                label: '+500 Produk / SKU',
-                price: addonPricing.product_500_monthly,
-                qty: addonProductPacks,
-                setQty: setAddonProductPacks,
-              },
-            ].map((item) => (
-              <div
-                key={item.label}
-                className={`p-4 rounded-2xl border flex items-center justify-between transition-all ${
-                  item.qty > 0 ? 'bg-teal-50/50 border-teal-400' : 'bg-slate-50 border-slate-200'
-                }`}
-              >
-                <div>
-                  <p className="font-bold text-slate-800">{item.label}</p>
-                  <p className="text-[11px] font-bold text-teal-700 tabular-nums mt-0.5">
-                    Rp {Math.round(item.price).toLocaleString('id-ID')} / bln
-                  </p>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <button
-                    type="button"
-                    onClick={() => item.setQty(Math.max(0, item.qty - 1))}
-                    className="w-7 h-7 rounded-lg bg-white border border-slate-300 flex items-center justify-center hover:bg-slate-100 cursor-pointer"
-                  >
-                    <Minus className="w-3.5 h-3.5" />
-                  </button>
-                  <span className="w-6 text-center font-black tabular-nums">{item.qty}</span>
-                  <button
-                    type="button"
-                    onClick={() => item.setQty(item.qty + 1)}
-                    className="w-7 h-7 rounded-lg bg-[#0D9488] text-white flex items-center justify-center hover:bg-[#0F766E] cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Policy 3: Downgrade Warning Alert */}
-        {downgradeWarnings.length > 0 && (
-          <div className="p-4 bg-amber-50 border border-amber-300 rounded-2xl text-xs text-amber-900 space-y-1.5">
-            <div className="flex items-center space-x-2 font-black">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>Perhatian Penyesuaian Kuota (Downgrade):</span>
-            </div>
-            <ul className="list-disc pl-6 space-y-1">
-              {downgradeWarnings.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {/* Sticky Checkout Summary */}
-        <form
-          onSubmit={handleCheckout}
-          className="bg-white rounded-3xl border-2 border-[#0D9488] shadow-md p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center text-xs"
-        >
-          <div className="lg:col-span-5 space-y-1.5">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700">Ringkasan Pesanan Anda</p>
-            <p className="text-base font-black text-slate-900">
-              {selectedPlan?.name || '-'} · {activeTier?.label}
-            </p>
-            {(addonBranches > 0 || addonCashiers > 0 || addonProductPacks > 0) && (
-              <p className="text-[11px] text-teal-800 font-semibold">
-                Add-On: {addonBranches > 0 ? `+${addonBranches} Cabang ` : ''}
-                {addonCashiers > 0 ? `+${addonCashiers} Kasir ` : ''}
-                {addonProductPacks > 0 ? `+${addonProductPacks * 500} Produk` : ''}
-                {' '}(Rp {addonTotal.toLocaleString('id-ID')})
-              </p>
-            )}
-            <p className="text-[11px] text-slate-500 tabular-nums">
-              {isRenewalSamePlan
-                ? `Perpanjangan diakumulasi — Aktif s/d: ${estimatedEndDate.toLocaleDateString('id-ID')}`
-                : `Upgrade aktif segera setelah lunas — Berlaku s/d: ${estimatedEndDate.toLocaleDateString('id-ID')}`}
-            </p>
-          </div>
-
-          <div className="lg:col-span-4 space-y-2">
-            <div>
-              <label className="block text-[10px] font-bold text-slate-500 mb-1">Metode Pembayaran</label>
-              <select
-                value={paymentMode}
-                onChange={(e) => setPaymentMode(e.target.value as any)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl font-bold bg-slate-50"
-              >
-                {payConfig?.manual_transfer_enabled !== false && (
-                  <option value="manual_transfer">Transfer Bank Manual (Verifikasi Admin)</option>
-                )}
-                {payConfig?.qris_enabled && (
-                  <option value="qris">QRIS (Scan M-Banking &amp; Semua E-Wallet)</option>
-                )}
-                {payConfig?.gateway_enabled && (
-                  <option value="payment_gateway">Otomatis ({payConfig.gateway_provider.toUpperCase()})</option>
-                )}
-              </select>
-            </div>
-            <input
-              type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Catatan tambahan (opsional)"
-              className="w-full px-3 py-1.5 border border-slate-200 rounded-xl text-[11px]"
-            />
-          </div>
-
-          <div className="lg:col-span-3 text-right space-y-2">
-            <div className="tabular-nums">
-              <p className="text-[10px] uppercase font-bold text-slate-400">Total Pembayaran</p>
-              <p className="text-2xl font-black text-teal-900">
-                Rp {grandTotal.toLocaleString('id-ID')}
-              </p>
-            </div>
-            <button
-              type="submit"
-              disabled={submitting || !selectedPlan}
-              className="w-full py-3 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-black text-xs shadow-sm cursor-pointer disabled:opacity-50"
-            >
-              {submitting ? 'Menerbitkan Invoice...' : 'Terbitkan Invoice & Bayar'}
-            </button>
-          </div>
-        </form>
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // VIEW A: RINGKASAN LANGGANAN & KUOTA (READ-ONLY)
-  // =========================================================================
-  const stateBadge = () => {
-    switch (info.lifecycle_state) {
-      case 'active':
-        return { label: 'Aktif Berbayar', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
-      case 'trial':
-        return { label: 'Uji Coba (Trial)', cls: 'bg-teal-50 text-teal-800 border-teal-200' };
-      case 'grace_period':
-        return { label: 'Masa Tenggang (Grace Period)', cls: 'bg-amber-50 text-amber-800 border-amber-200' };
-      default:
-        return { label: 'Ditangguhkan', cls: 'bg-rose-50 text-rose-700 border-rose-200' };
-    }
-  };
-  const badge = stateBadge();
-
-  const renderQuotaBar = (label: string, used: number, max: number, extra: number) => {
-    const isUnlimited = max <= 0;
-    const pct = isUnlimited ? 25 : Math.min(100, Math.round((used / max) * 100));
-    const isFull = !isUnlimited && used >= max;
-    return (
-      <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-bold text-slate-700">{label}</span>
-          <span className={`font-black tabular-nums ${isFull ? 'text-rose-700' : 'text-slate-900'}`}>
-            {used.toLocaleString('id-ID')} / {isUnlimited ? '∞' : max.toLocaleString('id-ID')}
-          </span>
-        </div>
-        <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-          <div className={`h-full rounded-full ${isFull ? 'bg-rose-500' : 'bg-[#0D9488]'}`} style={{ width: `${pct}%` }} />
-        </div>
-        {extra > 0 && (
-          <p className="text-[10px] font-semibold text-teal-700">
-            Termasuk Add-On +{extra.toLocaleString('id-ID')} kuota tambahan
-          </p>
-        )}
-      </div>
-    );
-  };
+  const addonFeaturesFromSources = Object.values(details?.features ?? {}).filter(
+    (f: any) => f.enabled && (f.sources ?? []).some((s: any) => s.source === 'addon' || s.source === 'override')
+  ) as any[];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
+      {/* Navigation Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap gap-2">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold transition ${
+                activeTab === t.id
+                  ? 'bg-teal-600 text-white shadow-sm'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={loadAll}
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+        >
+          <RefreshCw className="w-3.5 h-3.5" /> Muat Ulang
+        </button>
+      </div>
+
       {feedback && (
-        <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-xs font-bold flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{feedback}</span>
+        <div className={`px-4 py-3 rounded-lg border text-sm font-medium flex items-center justify-between ${
+          feedback.type === 'ok' ? 'bg-teal-50 border-teal-200 text-teal-800' : 'bg-rose-50 border-rose-200 text-rose-800'
+        }`}>
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)}><X className="w-4 h-4" /></button>
         </div>
       )}
 
-      {/* Ringkasan Paket Tersimpan (Read-Only) */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-          <div>
-            <div className="flex items-center space-x-2">
-              <CreditCard className="w-5 h-5 text-[#0D9488]" />
-              <h2 className="text-base font-black text-slate-900">
-                {info.plan?.name || 'Paket Standar Toko'}
-              </h2>
-              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls}`}>
-                {badge.label}
-              </span>
+      {loading ? (
+        <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-sm text-slate-500">
+          Memuat informasi langganan toko...
+        </div>
+      ) : null}
+
+      {/* TAB 1: RINGKASAN */}
+      {!loading && activeTab === 'overview' && effective && (
+        <div className="space-y-5">
+          {warnings.length > 0 && (
+            <div className="space-y-2">
+              {warnings.map((w, idx) => (
+                <div
+                  key={idx}
+                  className={`p-3.5 rounded-xl border flex items-start gap-3 text-sm ${
+                    w.level === 'danger'
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : w.level === 'warning'
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : 'bg-sky-50 border-sky-200 text-sky-800'
+                  }`}
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{w.message}</span>
+                </div>
+              ))}
             </div>
-            <p className="text-xs text-slate-500 mt-1 flex items-center space-x-2 tabular-nums">
-              <Clock className="w-3.5 h-3.5 text-slate-400" />
-              <span>
-                {info.plan?.end_date
-                  ? `Berlaku sampai: ${new Date(info.plan.end_date).toLocaleDateString('id-ID')} (${info.days_remaining ?? 0} hari tersisa · Grace Period ${info.grace_period_days} hari)`
-                  : 'Aktif tanpa batas tanggal berakhir'}
-              </span>
-            </p>
-          </div>
+          )}
 
-          <button
-            type="button"
-            onClick={() => setShowShowcase(true)}
-            className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs cursor-pointer w-fit"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>Perpanjang / Upgrade Paket</span>
-          </button>
-        </div>
-
-        {/* Pemakaian Kuota */}
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-            Pemakaian Kuota Paket Saat Ini
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            {renderQuotaBar('Cabang / Outlet', q.used_branches, q.max_branches, q.addon_extra_branches)}
-            {renderQuotaBar('Kasir & Operator', q.used_cashiers, q.max_cashiers, q.addon_extra_cashiers)}
-            {renderQuotaBar('Produk / SKU', q.used_products, q.max_products, q.addon_extra_products)}
-          </div>
-        </div>
-
-        {/* Modul Aktif */}
-        <div>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-            Modul Fitur yang Aktif di Toko Anda
-          </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-            {Object.entries(info.modules).map(([code, enabled]) => (
-              <div
-                key={code}
-                className={`px-3 py-2 rounded-xl border flex items-center justify-between ${
-                  enabled
-                    ? 'bg-teal-50/50 border-teal-200 text-teal-900'
-                    : 'bg-slate-50 border-slate-200 text-slate-400'
-                }`}
-              >
-                <span className="font-semibold">{MODULE_LABELS[code] || code}</span>
-                <span className={`text-[10px] font-bold ${enabled ? 'text-emerald-700' : 'text-slate-400'}`}>
-                  {enabled ? 'Aktif' : 'Terkunci'}
-                </span>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+              <div className="text-xs text-slate-500">Paket Aktif</div>
+              <div className="text-xl font-bold text-slate-900 mt-1">{effective.plan?.name ?? 'Belum Berlangganan'}</div>
+              <div className="mt-2 inline-block px-2 py-0.5 rounded-full text-xs font-semibold uppercase bg-teal-100 text-teal-800">
+                {effective.lifecycle_state}
               </div>
-            ))}
+            </div>
+
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm tabular-nums">
+              <div className="text-xs text-slate-500">Masa Berlaku</div>
+              <div className="text-sm font-semibold text-slate-800 mt-1">
+                {fmtDate(effective.plan?.start_date)} s/d {fmtDate(effective.plan?.end_date)}
+              </div>
+              <div className="text-xs text-slate-500 mt-2">
+                Sisa waktu: <span className="font-bold text-slate-900">{effective.days_remaining ?? '—'} hari</span> · Masa tenggang: {effective.grace_period_days} hari
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm tabular-nums">
+              <div className="text-xs text-slate-500">Add-on Aktif</div>
+              <div className="text-xl font-bold text-teal-700 mt-1">
+                {counts.active_functional_addons + counts.active_capacity_addons} Add-on
+              </div>
+              <div className="text-xs text-slate-500 mt-2">
+                {counts.active_functional_addons} Fitur Tambahan · {counts.active_capacity_addons} Kapasitas
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm tabular-nums">
+              <div className="text-xs text-slate-500">Pembayaran Terakhir</div>
+              {overview?.last_invoice ? (
+                <>
+                  <div className="text-base font-bold text-slate-900 mt-1">{fmtRp(overview.last_invoice.total_payable)}</div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    {overview.last_invoice.invoice_number} · <span className="uppercase font-semibold">{overview.last_invoice.status}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="text-sm text-slate-400 mt-2">Belum ada transaksi</div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {currentPlan && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanModal(currentPlan);
+                  setPlanMonths(1);
+                }}
+                className="px-4 py-2.5 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
+              >
+                Perpanjang Paket Sekarang
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setActiveTab('browse_addons')}
+              className="px-4 py-2.5 rounded-lg border border-teal-600 text-teal-700 text-sm font-semibold hover:bg-teal-50"
+            >
+              Jelajahi Add-on Tanpa Upgrade Paket
+            </button>
           </div>
         </div>
-      </div>
+      )}
 
-      {/* Daftar Invoice Tagihan Toko */}
-      <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-100">
-          <h3 className="text-sm font-black text-slate-900">Tagihan &amp; Riwayat Pembayaran Langganan</h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Daftar invoice perpanjangan atau upgrade paket toko Anda.
-          </p>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
-                <th className="py-3 px-4">No. Invoice</th>
-                <th className="py-3 px-4">Paket</th>
-                <th className="py-3 px-4 text-right">Total Bayar</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {invoices.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-6 text-center text-slate-400">
-                    Belum ada invoice tagihan.
-                  </td>
-                </tr>
-              ) : (
-                invoices.map((inv) => (
-                  <tr key={inv.id}>
-                    <td className="py-3 px-4 font-mono font-bold text-teal-800">{inv.invoice_number}</td>
-                    <td className="py-3 px-4">
-                      <p className="font-bold text-slate-800">{inv.plan_name}</p>
-                      <p className="text-[10px] text-slate-400">{inv.duration_months} Bulan</p>
-                    </td>
-                    <td className="py-3 px-4 text-right font-black tabular-nums">
-                      Rp {Math.round(inv.total_payable).toLocaleString('id-ID')}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                          inv.status === 'paid'
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : inv.status === 'pending_verification'
-                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                            : inv.status === 'rejected'
-                            ? 'bg-rose-50 text-rose-700 border-rose-200'
-                            : 'bg-amber-50 text-amber-800 border-amber-200'
-                        }`}
-                      >
-                        {inv.status === 'paid'
-                          ? 'Lunas'
-                          : inv.status === 'pending_verification'
-                          ? 'Menunggu Verifikasi'
-                          : inv.status === 'rejected'
-                          ? 'Ditolak'
-                          : 'Belum Bayar'}
+      {/* TAB 2: PAKET SAYA */}
+      {!loading && activeTab === 'my_plan' && (
+        <div className="space-y-6">
+          {currentPlan && (
+            <div className="bg-white rounded-xl border border-teal-200 p-6 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div>
+                  <span className="text-xs font-bold uppercase px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-800">Paket Saat Ini</span>
+                  <h2 className="text-2xl font-bold text-slate-900 mt-2">{currentPlan.name}</h2>
+                  <p className="text-sm text-slate-500">{currentPlan.description}</p>
+                </div>
+                <div className="text-left sm:text-right tabular-nums">
+                  <div className="text-xl font-bold text-teal-700">{fmtRp(currentPlan.price_monthly)} / bulan</div>
+                  {currentPlan.price_yearly > 0 && (
+                    <div className="text-xs text-slate-500">atau {fmtRp(currentPlan.price_yearly)} / tahun</div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlanModal(currentPlan);
+                      setPlanMonths(1);
+                    }}
+                    className="mt-3 px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
+                  >
+                    Perpanjang Paket
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 border-t border-slate-100 text-sm tabular-nums">
+                <div><span className="text-xs text-slate-500 block">Cabang Dasar</span><span className="font-bold">{currentPlan.max_branches}</span></div>
+                <div><span className="text-xs text-slate-500 block">Gudang Dasar</span><span className="font-bold">{currentPlan.max_warehouses}</span></div>
+                <div><span className="text-xs text-slate-500 block">Kasir Dasar</span><span className="font-bold">{currentPlan.max_cashiers}</span></div>
+                <div><span className="text-xs text-slate-500 block">Produk Dasar</span><span className="font-bold">{currentPlan.max_products || 'Unlimited'}</span></div>
+              </div>
+
+              {addonFeaturesFromSources.length > 0 && (
+                <div className="pt-4 border-t border-slate-100">
+                  <div className="text-xs font-bold text-slate-700 uppercase mb-2">Fitur Tambahan dari Add-on / Kebijakan Khusus</div>
+                  <div className="flex flex-wrap gap-2">
+                    {addonFeaturesFromSources.map((f: any) => (
+                      <span key={f.feature_key} className="px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs font-semibold">
+                        + {f.name}
                       </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      {(inv.status === 'unpaid' || inv.status === 'rejected') && (
-                        <button
-                          type="button"
-                          onClick={() => setPayModalInv(inv)}
-                          className="px-3 py-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-[11px] font-bold cursor-pointer"
-                        >
-                          Bayar / Upload Bukti
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                    ))}
+                  </div>
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Modal Upload Bukti Transfer Manual */}
-      {payModalInv && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-slate-800">Pembayaran {payModalInv.invoice_number}</h3>
-              <button type="button" onClick={() => setPayModalInv(null)} className="p-1 text-slate-400 cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
             </div>
-            <form onSubmit={handleUploadProof} className="p-5 space-y-4 text-xs">
-              {payModalInv.payment_mode === 'qris' ? (
-                <div className="p-3.5 bg-teal-50 border border-teal-200 rounded-xl space-y-2.5 text-center">
-                  <p className="text-[11px] text-teal-900 font-semibold">
-                    Scan Kode QRIS &amp; Bayar Tepat Hingga 3 Digit Terakhir:
-                  </p>
-                  <p className="text-xl font-black text-teal-950 tabular-nums">
-                    Rp {Math.round(payModalInv.total_payable).toLocaleString('id-ID')}
-                  </p>
-                  <div className="bg-white p-3 rounded-xl border border-teal-100 inline-block mx-auto">
-                    <p className="font-bold text-slate-800">{payConfig?.qris_merchant_name || 'SalamPOS Official'}</p>
-                    {payConfig?.qris_nmid && (
-                      <p className="text-[10px] font-mono text-slate-500 mb-2">NMID: {payConfig.qris_nmid}</p>
+          )}
+
+          <div>
+            <h3 className="text-base font-bold text-slate-900 mb-3">Perbandingan & Pilihan Paket</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              {plans.map((p) => {
+                const isCurrent = p.code === effective?.plan?.code;
+                return (
+                  <div key={p.id} className={`bg-white rounded-xl border p-5 flex flex-col justify-between space-y-4 ${isCurrent ? 'border-teal-500 ring-1 ring-teal-500' : 'border-slate-200'}`}>
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold uppercase text-slate-500">{p.code}</span>
+                        {isCurrent && <span className="text-xs font-semibold px-2 py-0.5 rounded bg-teal-100 text-teal-800">Aktif</span>}
+                      </div>
+                      <h4 className="text-lg font-bold text-slate-900 mt-1">{p.name}</h4>
+                      <div className="text-lg font-bold text-teal-700 tabular-nums mt-2">{fmtRp(p.price_monthly)}<span className="text-xs font-normal text-slate-500">/bln</span></div>
+                      <ul className="mt-4 space-y-1.5 text-xs text-slate-600">
+                        {(p.mapped_features ?? p.module_names ?? []).slice(0, 8).map((fname: string, idx: number) => (
+                          <li key={idx} className="flex items-start gap-1.5">
+                            <Check className="w-3.5 h-3.5 text-teal-600 shrink-0 mt-0.5" />
+                            <span>{fname}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlanModal(p);
+                        setPlanMonths(1);
+                      }}
+                      className={`w-full py-2 rounded-lg text-sm font-semibold ${
+                        isCurrent ? 'bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100' : 'bg-teal-600 text-white hover:bg-teal-700'
+                      }`}
+                    >
+                      {isCurrent ? 'Perpanjang Paket Ini' : 'Pilih / Upgrade Paket'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: JELAJAHI ADD-ON */}
+      {!loading && activeTab === 'browse_addons' && addonsData && (
+        <div className="space-y-8">
+          {addonsData.proration?.is_prorated && (
+            <div className="p-4 rounded-xl bg-teal-50 border border-teal-200 text-sm text-teal-900">
+              Pembelian add-on di tengah periode berjalan akan dihitung <strong>secara prorata</strong> menyesuaikan sisa masa aktif paket Anda hingga <strong>{fmtDate(addonsData.proration.period_end)}</strong>.
+            </div>
+          )}
+
+          {/* Functional Add-ons */}
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <PackagePlus className="w-5 h-5 text-teal-600" />
+                Add-on Fitur Bisnis (Functional Add-ons)
+              </h3>
+              <p className="text-xs text-slate-500">Aktifkan kemampuan bisnis tambahan tanpa perlu mengganti paket langganan Anda.</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {(addonsData.functional_addons ?? []).map((a: any) => (
+                <div key={a.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-teal-700">{a.addon_code}</span>
+                      {a.already_active ? (
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">Sudah Aktif</span>
+                      ) : a.can_purchase ? (
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800">Tersedia</span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-600">Belum Tersedia</span>
+                      )}
+                    </div>
+                    <h4 className="text-base font-bold text-slate-900 mt-1">{a.name}</h4>
+                    <p className="text-xs text-slate-500 mt-1">{a.description}</p>
+                    <div className="mt-3 text-sm font-bold text-slate-900 tabular-nums">
+                      {a.is_sellable ? `${fmtRp(a.price_monthly)} / bln` : 'Belum tersedia untuk dibeli'}
+                    </div>
+                    {a.required_addons?.length > 0 && (
+                      <div className="mt-2 text-xs text-amber-700 font-medium">
+                        Memerlukan: {a.required_addons.map((r: any) => r.addon_name || r.addon_code).join(', ')}
+                      </div>
                     )}
-                    {payConfig?.has_qris_image && payConfig?.qris_image_url ? (
-                      <img
-                        src={payConfig.qris_image_url}
-                        alt="Kode QRIS SalamPOS"
-                        className="w-44 h-44 object-contain mx-auto rounded-lg"
-                      />
-                    ) : (
-                      <p className="text-[11px] text-amber-700 py-4 px-2">
-                        Gambar QRIS belum diunggah oleh admin platform. Silakan gunakan transfer bank manual jika tersedia.
-                      </p>
+                    {a.unavailable_reason && !a.already_active && (
+                      <div className="mt-1 text-xs text-rose-600">{a.unavailable_reason}</div>
                     )}
                   </div>
-                  {payConfig?.qris_notes && (
-                    <p className="text-[10px] text-teal-800">{payConfig.qris_notes}</p>
-                  )}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailAddon(a)}
+                      className="flex-1 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Detail
+                    </button>
+                    {a.can_purchase && !a.already_active && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBuyAddon(a);
+                          setBuyCycle(addonsData.proration?.default_cycle || 'monthly');
+                          setBuyQty(1);
+                        }}
+                        className="flex-1 py-2 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700"
+                      >
+                        Beli
+                      </button>
+                    )}
+                  </div>
                 </div>
-              ) : (
-                <div className="p-3.5 bg-teal-50 border border-teal-200 rounded-xl space-y-2">
-                  <p className="text-[11px] text-teal-900 font-semibold">Transfer Tepat Hingga 3 Digit Terakhir:</p>
-                  <p className="text-xl font-black text-teal-950 tabular-nums">
-                    Rp {Math.round(payModalInv.total_payable).toLocaleString('id-ID')}
-                  </p>
-                  {payConfig?.manual_banks?.map((b, i) => (
-                    <div key={i} className="text-[11px] text-slate-700 bg-white p-2 rounded-lg border border-teal-100">
-                      <strong>{b.bank_name}</strong>: <span className="font-mono font-bold">{b.account_number}</span> (a.n. {b.account_holder})
+              ))}
+            </div>
+          </div>
+
+          {/* Capacity Add-ons */}
+          <div className="space-y-3">
+            <div>
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Gauge className="w-5 h-5 text-teal-600" />
+                Add-on Tambahan Kapasitas (Capacity Add-ons)
+              </h3>
+              <p className="text-xs text-slate-500">Tambah batas cabang, gudang, kasir, atau produk. Pembelian kapasitas tidak membuka fitur tambahan berbayar.</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+              {(addonsData.capacity_addons ?? []).map((a: any) => (
+                <div key={a.id} className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between space-y-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-500">{a.addon_code}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                        a.can_purchase ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'
+                      }`}>
+                        {a.can_purchase ? 'Tersedia' : 'Belum Tersedia'}
+                      </span>
                     </div>
+                    <h4 className="text-base font-bold text-slate-900 mt-1">{a.name}</h4>
+                    <div className="text-xs text-slate-600 mt-1">
+                      +{a.capacity_increment ?? 1} {a.unit} per unit pembelian
+                    </div>
+                    <div className="mt-3 text-sm font-bold text-slate-900 tabular-nums">
+                      {a.can_purchase ? `${fmtRp(a.price_monthly)} / bln` : 'Belum tersedia'}
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setDetailAddon(a)}
+                      className="flex-1 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Detail
+                    </button>
+                    {a.can_purchase && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBuyAddon(a);
+                          setBuyCycle(addonsData.proration?.default_cycle || 'monthly');
+                          setBuyQty(1);
+                        }}
+                        className="flex-1 py-2 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700"
+                      >
+                        Beli
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: ADD-ON AKTIF & SUMBER KAPASITAS */}
+      {!loading && activeTab === 'active_addons' && effective && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {[
+              { label: 'Cabang', max: effective.quotas.max_branches, used: effective.quotas.used_branches, extra: effective.quotas.addon_extra_branches, qkey: 'max_branches' },
+              { label: 'Gudang', max: effective.quotas.max_warehouses, used: effective.quotas.used_warehouses, extra: effective.quotas.addon_extra_warehouses, qkey: 'max_warehouses' },
+              { label: 'Kasir', max: effective.quotas.max_cashiers, used: effective.quotas.used_cashiers, extra: effective.quotas.addon_extra_cashiers, qkey: 'max_cashiers' },
+              { label: 'Produk', max: effective.quotas.max_products, used: effective.quotas.used_products, extra: effective.quotas.addon_extra_products, qkey: 'max_products' },
+            ].map((item) => {
+              const qDetail = details?.quotas?.[item.qkey];
+              const baseVal = qDetail?.base_plan ?? item.max;
+              const addonVal = (qDetail?.capacity_addons ?? 0) + (qDetail?.legacy_settings_extra ?? 0);
+              const available = item.max > 0 ? Math.max(0, item.max - item.used) : 'Unlimited';
+              return (
+                <div key={item.label} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-2 tabular-nums">
+                  <div className="font-bold text-slate-900">{item.label}</div>
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <div className="flex justify-between"><span>Kuota Paket</span><span>{baseVal}</span></div>
+                    <div className="flex justify-between"><span>Tambahan Add-on</span><span className="text-teal-700 font-semibold">+{addonVal}</span></div>
+                    <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-900"><span>Total Kuota</span><span>{item.max || 'Unlimited'}</span></div>
+                    <div className="flex justify-between"><span>Terpakai</span><span>{item.used}</span></div>
+                    <div className="flex justify-between"><span>Tersedia</span><span className="font-semibold text-emerald-700">{available}</span></div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 font-bold text-slate-900">Daftar Add-on Toko Anda</div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-50 text-xs uppercase text-slate-600 border-b border-slate-200">
+                  <tr>
+                    <th className="px-4 py-3">Nama Add-on</th>
+                    <th className="px-4 py-3">Jenis</th>
+                    <th className="px-4 py-3 text-center">Jumlah</th>
+                    <th className="px-4 py-3">Masa Berlaku</th>
+                    <th className="px-4 py-3">Invoice Asal</th>
+                    <th className="px-4 py-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {tenantAddons.length === 0 ? (
+                    <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">Belum ada add-on yang aktif pada toko Anda.</td></tr>
+                  ) : tenantAddons.map((ta) => (
+                    <tr key={ta.id}>
+                      <td className="px-4 py-3 font-semibold text-slate-900">{ta.addon_name}</td>
+                      <td className="px-4 py-3 text-xs">{ta.addon_type === 'capacity' ? 'Kapasitas' : 'Fitur Tambahan'}</td>
+                      <td className="px-4 py-3 text-center tabular-nums font-semibold">{ta.quantity} {ta.unit || ''}</td>
+                      <td className="px-4 py-3 text-xs tabular-nums">{fmtDate(ta.starts_at)} s/d {fmtDate(ta.expires_at)}</td>
+                      <td className="px-4 py-3 font-mono text-xs text-slate-600">{ta.invoice_number || '—'}</td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                          ta.group === 'active' ? 'bg-emerald-100 text-emerald-800'
+                            : ta.group === 'expiring_soon' ? 'bg-amber-100 text-amber-800'
+                            : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {ta.group === 'expiring_soon' ? 'Akan Berakhir' : ta.group === 'active' ? 'Aktif' : ta.status}
+                        </span>
+                      </td>
+                    </tr>
                   ))}
-                </div>
-              )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">Nama Pengirim</label>
-                  <input
-                    type="text"
-                    required
-                    value={senderName}
-                    onChange={(e) => setSenderName(e.target.value)}
-                    placeholder="Nama di rekening / akun"
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold text-slate-700 mb-1">
-                    {payModalInv.payment_mode === 'qris' ? 'E-Wallet / Bank Pembayar' : 'Bank Pengirim'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={senderBank}
-                    onChange={(e) => setSenderBank(e.target.value)}
-                    placeholder={payModalInv.payment_mode === 'qris' ? 'GoPay / OVO / BCA Mobile' : 'BCA / Mandiri / BRI'}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
-                  />
-                </div>
-              </div>
+      {/* TAB 5: INVOICE & PEMBAYARAN */}
+      {!loading && activeTab === 'invoices' && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-600 border-b border-slate-200">
+                <tr>
+                  <th className="px-4 py-3">No. Invoice</th>
+                  <th className="px-4 py-3">Pembelian</th>
+                  <th className="px-4 py-3">Total</th>
+                  <th className="px-4 py-3">Jatuh Tempo</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {invoices.length === 0 ? (
+                  <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-400">Belum ada tagihan.</td></tr>
+                ) : invoices.map((inv) => (
+                  <tr key={inv.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-3">
+                      <div className="font-mono text-xs font-bold text-slate-900">{inv.invoice_number}</div>
+                      <div className="text-xs text-slate-500">{fmtDate(inv.created_at)}</div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="font-semibold text-slate-800">{inv.plan_name || (inv.purchase_type === 'addon' ? 'Pembelian Add-on' : 'Langganan')}</div>
+                      <div className="text-slate-500">{(inv.items ?? []).map((i: any) => `${i.product_name} (x${i.quantity})`).join(', ') || `${inv.duration_months} bulan`}</div>
+                    </td>
+                    <td className="px-4 py-3 font-bold tabular-nums text-slate-900">{fmtRp(inv.total_payable)}</td>
+                    <td className="px-4 py-3 text-xs tabular-nums text-slate-600">{fmtDate(inv.due_date)}</td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-0.5 rounded-full text-xs font-semibold uppercase ${
+                        inv.status === 'paid' ? 'bg-emerald-100 text-emerald-800'
+                          : inv.status === 'pending_verification' ? 'bg-amber-100 text-amber-800'
+                          : inv.status === 'unpaid' ? 'bg-sky-100 text-sky-800'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}>
+                        {inv.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvoice(inv)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Eye className="w-3.5 h-3.5" /> Detail
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
+      {/* MODAL: DETAIL ADDON */}
+      {detailAddon && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900">{detailAddon.name}</h3>
+              <button type="button" onClick={() => setDetailAddon(null)}><X className="w-5 h-5 text-slate-400" /></button>
+            </div>
+            <p className="text-sm text-slate-600">{detailAddon.description}</p>
+            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
+              <div><strong>Jenis:</strong> {detailAddon.addon_type === 'capacity' ? 'Add-on Kapasitas (hanya menambah batas jumlah, tidak membuka fitur baru)' : 'Add-on Fitur (membuka kemampuan bisnis baru)'}</div>
+              <div><strong>Harga Bulanan:</strong> {fmtRp(detailAddon.price_monthly)}</div>
+              <div><strong>Harga Tahunan:</strong> {fmtRp(detailAddon.price_yearly)}</div>
+              <div><strong>Masa Berlaku:</strong> Diselaraskan dengan tanggal berakhir paket utama Anda (dihitung prorata bila dibeli di tengah periode).</div>
+            </div>
+            {detailAddon.features?.length > 0 && (
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Unggah Bukti Transfer (JPG/PNG/PDF)</label>
-                <label className="flex items-center justify-center space-x-2 p-3 border-2 border-dashed border-slate-300 rounded-xl cursor-pointer hover:border-teal-500">
-                  <Upload className="w-4 h-4 text-slate-400" />
-                  <span className="text-slate-600 font-semibold">
-                    {proofFile ? proofFile.name : 'Pilih file bukti transfer (opsional)'}
-                  </span>
-                  <input
-                    type="file"
-                    accept=".jpg,.jpeg,.png,.pdf"
-                    onChange={(e) => setProofFile(e.target.files?.[0] || null)}
-                    className="hidden"
-                  />
-                </label>
+                <div className="text-xs font-bold text-slate-700 mb-1">Fitur yang Dibuka:</div>
+                <ul className="space-y-1 text-xs text-slate-600">
+                  {detailAddon.features.map((f: any, idx: number) => (
+                    <li key={idx} className="flex items-center gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 text-teal-600" /> {f.name}</li>
+                  ))}
+                </ul>
               </div>
-
-              <div className="flex justify-end space-x-2 pt-2">
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setDetailAddon(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold">Tutup</button>
+              {detailAddon.can_purchase && !detailAddon.already_active && (
                 <button
                   type="button"
-                  onClick={() => setPayModalInv(null)}
-                  className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  onClick={() => {
+                    const target = detailAddon;
+                    setDetailAddon(null);
+                    setBuyAddon(target);
+                    setBuyCycle(addonsData?.proration?.default_cycle || 'monthly');
+                    setBuyQty(1);
+                  }}
+                  className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
                 >
-                  Tutup
+                  Lanjut Beli
                 </button>
-                <button
-                  type="submit"
-                  disabled={uploading}
-                  className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {uploading ? 'Mengirim...' : 'Kirim Konfirmasi Transfer'}
-                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: BUY ADDON */}
+      {buyAddon && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmBuyAddon} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900">Beli {buyAddon.name}</h3>
+              <button type="button" onClick={() => setBuyAddon(null)}><X className="w-5 h-5 text-slate-400" /></button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Periode Tagihan</label>
+                <select value={buyCycle} onChange={(e) => setBuyCycle(e.target.value as any)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+                  <option value="monthly">Bulanan</option>
+                  <option value="yearly">Tahunan</option>
+                </select>
               </div>
-            </form>
+              {buyAddon.addon_type === 'capacity' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Jumlah Unit ({buyAddon.unit})</label>
+                  <input type="number" min={1} max={100} value={buyQty} onChange={(e) => setBuyQty(Math.max(1, Number(e.target.value)))} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Metode Pembayaran</label>
+                <select value={buyPaymentMode} onChange={(e) => setBuyPaymentMode(e.target.value as any)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+                  <option value="manual_transfer">Transfer Bank Manual</option>
+                  <option value="qris">QRIS</option>
+                  <option value="payment_gateway">Payment Gateway Otomatis</option>
+                </select>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1.5 tabular-nums">
+                {quoting || !quote ? (
+                  <div className="text-slate-500">Menghitung rincian harga dari server...</div>
+                ) : (
+                  <>
+                    <div className="flex justify-between"><span>Harga Satuan</span><span>{fmtRp(quote.unit_price)}</span></div>
+                    <div className="flex justify-between"><span>Kuantitas</span><span>x{quote.quantity}</span></div>
+                    {quote.is_prorated && (
+                      <div className="flex justify-between text-teal-700"><span>Penyesuaian Prorata</span><span>{(quote.proration_factor * 100).toFixed(1)}%</span></div>
+                    )}
+                    <div className="flex justify-between"><span>Berlaku s/d</span><span>{fmtDate(quote.period_end)}</span></div>
+                    <div className="flex justify-between border-t border-slate-200 pt-1.5 font-bold text-sm text-slate-900">
+                      <span>Estimasi Tagihan</span>
+                      <span>{fmtRp(quote.estimated_total)}</span>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setBuyAddon(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold">Batal</button>
+              <button type="submit" disabled={submitting || quoting} className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 disabled:opacity-50">
+                Terbitkan Invoice
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: RENEW / UPGRADE PLAN */}
+      {planModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form onSubmit={handleConfirmPlanPurchase} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900">Langganan Paket {planModal.name}</h3>
+              <button type="button" onClick={() => setPlanModal(null)}><X className="w-5 h-5 text-slate-400" /></button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Durasi Langganan</label>
+                <select value={planMonths} onChange={(e) => setPlanMonths(Number(e.target.value))} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+                  {(planModal.billing_tiers ?? [{ months: 1, label: '1 Bulan', final_price: planModal.price_monthly }]).map((t: any) => (
+                    <option key={t.months} value={t.months}>{t.label} — {fmtRp(t.final_price)}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Metode Pembayaran</label>
+                <select value={planPayMode} onChange={(e) => setPlanPayMode(e.target.value as any)} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
+                  <option value="manual_transfer">Transfer Bank Manual</option>
+                  <option value="qris">QRIS</option>
+                  <option value="payment_gateway">Payment Gateway Otomatis</option>
+                </select>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input type="checkbox" checked={renewAddonsToo} onChange={(e) => setRenewAddonsToo(e.target.checked)} className="w-4 h-4 accent-teal-600" />
+                Sertakan perpanjangan Add-on aktif agar masa berlaku selaras
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPlanModal(null)} className="px-4 py-2 rounded-lg border border-slate-200 text-sm font-semibold">Batal</button>
+              <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700">
+                Buat Invoice
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL: INVOICE DETAIL & PAYMENT */}
+      {selectedInvoice && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-bold text-slate-900">Detail Invoice {selectedInvoice.invoice_number}</h3>
+              <button type="button" onClick={() => setSelectedInvoice(null)}><X className="w-5 h-5 text-slate-400" /></button>
+            </div>
+
+            <div className="text-xs space-y-1 text-slate-600 tabular-nums">
+              <div><strong>Status:</strong> <span className="uppercase font-bold">{selectedInvoice.status}</span></div>
+              <div><strong>Total Tagihan:</strong> <span className="font-bold text-slate-900">{fmtRp(selectedInvoice.total_payable)}</span></div>
+              <div><strong>Jatuh Tempo:</strong> {fmtDate(selectedInvoice.due_date)}</div>
+            </div>
+
+            {selectedInvoice.items?.length > 0 && (
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-slate-50 border-b border-slate-200">
+                    <tr><th className="px-3 py-2">Item</th><th className="px-3 py-2 text-center">Qty</th><th className="px-3 py-2 text-right">Total</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 tabular-nums">
+                    {selectedInvoice.items.map((it: any) => (
+                      <tr key={it.id}>
+                        <td className="px-3 py-2 font-medium">{it.product_name}</td>
+                        <td className="px-3 py-2 text-center">{it.quantity}</td>
+                        <td className="px-3 py-2 text-right font-semibold">{fmtRp(it.total)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {selectedInvoice.status === 'unpaid' && paymentConfig?.manual_banks?.length > 0 && (
+              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="font-bold text-slate-800">Instruksi Transfer Manual:</div>
+                {paymentConfig.manual_banks.map((b: any, idx: number) => (
+                  <div key={idx}>{b.bank_name} · {b.account_number} (a.n. {b.account_holder})</div>
+                ))}
+              </div>
+            )}
+
+            {selectedInvoice.status === 'unpaid' && (
+              <form onSubmit={handleUploadProof} className="space-y-3 border-t border-slate-200 pt-3">
+                <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-teal-600" /> Unggah Bukti Pembayaran
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="text" required placeholder="Nama Pengirim" value={proofSender} onChange={(e) => setProofSender(e.target.value)} className="px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+                  <input type="text" required placeholder="Bank / Kanal" value={proofBank} onChange={(e) => setProofBank(e.target.value)} className="px-3 py-2 border border-slate-300 rounded-lg text-xs" />
+                </div>
+                <input type="file" required accept=".jpg,.jpeg,.png,.pdf" onChange={(e) => setProofFile(e.target.files?.[0] ?? null)} className="text-xs w-full" />
+                <div className="flex justify-between gap-2">
+                  <button type="button" onClick={() => handleCancelInvoice(selectedInvoice.id)} className="px-3 py-2 rounded-lg border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50">
+                    Batalkan Tagihan
+                  </button>
+                  <button type="submit" disabled={submitting} className="px-4 py-2 rounded-lg bg-teal-600 text-white text-xs font-semibold hover:bg-teal-700">
+                    Kirim Bukti
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {selectedInvoice.status === 'pending_verification' && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                <Clock className="w-4 h-4" /> Bukti pembayaran telah diterima dan sedang menunggu verifikasi administrator platform.
+              </div>
+            )}
+
+            {selectedInvoice.status === 'paid' && (
+              <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+                <CreditCard className="w-4 h-4" /> Pembayaran lunas pada {fmtDate(selectedInvoice.paid_at)} dan layanan telah aktif.
+              </div>
+            )}
           </div>
         </div>
       )}

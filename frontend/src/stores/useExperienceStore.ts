@@ -47,13 +47,19 @@ interface ExperienceState {
   isUpdating: boolean;
   error: string | null;
   fetchConfiguration: () => Promise<ExperienceConfiguration | null>;
+  resyncOnFeatureDenied: () => Promise<ExperienceConfiguration | null>;
   updateMode: (mode: ExperienceModeCode) => Promise<ExperienceConfiguration>;
   updatePreferences: (payload: UpdateUserPreferencesPayload) => Promise<ExperienceConfiguration>;
   resetPreferences: () => Promise<ExperienceConfiguration>;
+  hasFeature: (featureKey: string) => boolean;
   reset: () => void;
 }
 
-export const useExperienceStore = create<ExperienceState>((set) => ({
+let inFlightResync: Promise<ExperienceConfiguration | null> | null = null;
+let lastResyncTimestamp = 0;
+const RESYNC_THROTTLE_MS = 3000;
+
+export const useExperienceStore = create<ExperienceState>((set, get) => ({
   config: null,
   isLoading: false,
   isUpdating: false,
@@ -73,6 +79,23 @@ export const useExperienceStore = create<ExperienceState>((set) => ({
       });
       return null;
     }
+  },
+
+  resyncOnFeatureDenied: async () => {
+    const now = Date.now();
+    if (inFlightResync) {
+      return inFlightResync;
+    }
+    if (now - lastResyncTimestamp < RESYNC_THROTTLE_MS) {
+      return get().config;
+    }
+    lastResyncTimestamp = now;
+    inFlightResync = get()
+      .fetchConfiguration()
+      .finally(() => {
+        inFlightResync = null;
+      });
+    return inFlightResync;
   },
 
   updateMode: async (mode: ExperienceModeCode) => {
@@ -127,6 +150,13 @@ export const useExperienceStore = create<ExperienceState>((set) => ({
       set({ isUpdating: false, error: msg });
       throw err;
     }
+  },
+
+  hasFeature: (featureKey: string) => {
+    const cfg = get().config;
+    if (!cfg) return false;
+    const features = cfg.entitlements?.effective_features ?? [];
+    return features.includes(featureKey);
   },
 
   reset: () => {

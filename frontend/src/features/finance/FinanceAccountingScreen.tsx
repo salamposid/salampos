@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { financeService } from '../../services/api/financeService';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { useExperience } from '../../hooks/useExperience';
 import {
   Landmark,
   FileSpreadsheet,
@@ -52,6 +53,14 @@ const EMPTY_BALANCE_SHEET = {
 };
 
 export const FinanceAccountingScreen: React.FC = () => {
+  const { hasFeature } = useExperience();
+  const canExpenses = hasFeature('accounting.expenses');
+  const canArAp = hasFeature('accounting.receivables_payables');
+  const canGl = hasFeature('accounting.general_ledger');
+  const canPnl = hasFeature('accounting.profit_loss');
+  const canBalanceSheet = hasFeature('accounting.balance_sheet');
+  const canReconciliations = hasFeature('accounting.bank_reconciliation');
+
   const [tab, setTab] = useState<'cashbook' | 'expenses' | 'reconciliations' | 'journals' | 'pnl' | 'balance_sheet' | 'ar_ap'>('cashbook');
   const [cashTx, setCashTx] = useState<any[]>([]);
   const [journals, setJournals] = useState<any[]>([]);
@@ -101,10 +110,10 @@ export const FinanceAccountingScreen: React.FC = () => {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      // Load accounts & categories (non-blocking for active tab)
+      // Load accounts & categories (hanya muat kategori beban jika accounting.expenses aktif)
       const [accs, cats] = await Promise.all([
         financeService.getFinancialAccounts().catch(() => []),
-        financeService.getExpenseCategories().catch(() => []),
+        canExpenses ? financeService.getExpenseCategories().catch(() => []) : Promise.resolve([]),
       ]);
       if (accs && accs.length > 0) {
         setFinancialAccounts(accs);
@@ -118,26 +127,26 @@ export const FinanceAccountingScreen: React.FC = () => {
       if (tab === 'cashbook') {
         const data = await financeService.getCashTransactions(30);
         setCashTx(Array.isArray(data) ? data : []);
-      } else if (tab === 'expenses') {
+      } else if (tab === 'expenses' && canExpenses) {
         const data = await financeService.getExpenses();
         setExpenses(Array.isArray(data) ? data : []);
-      } else if (tab === 'reconciliations') {
+      } else if (tab === 'reconciliations' && canReconciliations) {
         const data = await financeService.getReconciliations();
         setReconciliations(Array.isArray(data) ? data : []);
-      } else if (tab === 'journals') {
+      } else if (tab === 'journals' && canGl) {
         const data = await financeService.getJournals(30);
         setJournals(Array.isArray(data) ? data : []);
-      } else if (tab === 'pnl') {
+      } else if (tab === 'pnl' && canPnl) {
         const [data, trSummary] = await Promise.all([
           financeService.getProfitAndLoss(),
           financeService.getTaxAndRoundingSummary().catch(() => null),
         ]);
         if (data) setPnl(data);
         if (trSummary) setTaxRoundingSummary(trSummary);
-      } else if (tab === 'balance_sheet') {
+      } else if (tab === 'balance_sheet' && canBalanceSheet) {
         const data = await financeService.getBalanceSheet();
         if (data) setBalanceSheet(data);
-      } else if (tab === 'ar_ap') {
+      } else if (tab === 'ar_ap' && canArAp) {
         const ar = await financeService.getReceivables();
         const ap = await financeService.getPayables();
         setReceivables(Array.isArray(ar) ? ar : []);
@@ -151,8 +160,24 @@ export const FinanceAccountingScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    const allowed: Array<'cashbook' | 'expenses' | 'reconciliations' | 'journals' | 'pnl' | 'balance_sheet' | 'ar_ap'> = [
+      'cashbook',
+    ];
+    if (canExpenses) allowed.push('expenses');
+    if (canReconciliations) allowed.push('reconciliations');
+    if (canGl) allowed.push('journals');
+    if (canPnl) allowed.push('pnl');
+    if (canBalanceSheet) allowed.push('balance_sheet');
+    if (canArAp) allowed.push('ar_ap');
+
+    if (!allowed.includes(tab)) {
+      setTab('cashbook');
+    }
+  }, [tab, canExpenses, canReconciliations, canGl, canPnl, canBalanceSheet, canArAp]);
+
+  useEffect(() => {
     loadData();
-  }, [tab]);
+  }, [tab, canExpenses, canReconciliations, canGl, canPnl, canBalanceSheet, canArAp]);
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -285,21 +310,25 @@ export const FinanceAccountingScreen: React.FC = () => {
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
             </button>
 
-            <button
-              onClick={() => setIsExpenseModalOpen(true)}
-              className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
-            >
-              <Receipt className="w-4 h-4 text-teal-700 shrink-0" />
-              <span>Voucher Beban</span>
-            </button>
+            {canExpenses && (
+              <button
+                onClick={() => setIsExpenseModalOpen(true)}
+                className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
+              >
+                <Receipt className="w-4 h-4 text-teal-700 shrink-0" />
+                <span>Voucher Beban</span>
+              </button>
+            )}
 
-            <button
-              onClick={() => setIsRecModalOpen(true)}
-              className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
-            >
-              <Scale className="w-4 h-4 text-teal-700 shrink-0" />
-              <span>Rekonsiliasi Bank</span>
-            </button>
+            {canReconciliations && (
+              <button
+                onClick={() => setIsRecModalOpen(true)}
+                className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
+              >
+                <Scale className="w-4 h-4 text-teal-700 shrink-0" />
+                <span>Rekonsiliasi Bank</span>
+              </button>
+            )}
 
             <button
               onClick={() => setIsCashModalOpen(true)}
@@ -314,14 +343,16 @@ export const FinanceAccountingScreen: React.FC = () => {
         {/* Navigation Sub-Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
           {[
-            { id: 'cashbook', label: 'Buku Kas & Bank', icon: BookOpen },
-            { id: 'expenses', label: 'Voucher Beban & Biaya', icon: Receipt },
-            { id: 'reconciliations', label: 'Rekonsiliasi Bank', icon: CheckCircle2 },
-            { id: 'journals', label: 'Jurnal Double-Entry', icon: FileSpreadsheet },
-            { id: 'pnl', label: 'Laba Rugi SAK', icon: TrendingUp },
-            { id: 'balance_sheet', label: 'Neraca SAK EMKM', icon: Scale },
-            { id: 'ar_ap', label: 'Piutang & Utang', icon: CreditCard },
-          ].map((t) => {
+            { id: 'cashbook', label: 'Buku Kas & Bank', icon: BookOpen, enabled: true },
+            { id: 'expenses', label: 'Voucher Beban & Biaya', icon: Receipt, enabled: canExpenses },
+            { id: 'reconciliations', label: 'Rekonsiliasi Bank', icon: CheckCircle2, enabled: canReconciliations },
+            { id: 'journals', label: 'Jurnal Double-Entry', icon: FileSpreadsheet, enabled: canGl },
+            { id: 'pnl', label: 'Laba Rugi SAK', icon: TrendingUp, enabled: canPnl },
+            { id: 'balance_sheet', label: 'Neraca SAK EMKM', icon: Scale, enabled: canBalanceSheet },
+            { id: 'ar_ap', label: 'Piutang & Utang', icon: CreditCard, enabled: canArAp },
+          ]
+            .filter((t) => t.enabled)
+            .map((t) => {
             const Icon = t.icon;
             const isActive = tab === t.id;
             return (

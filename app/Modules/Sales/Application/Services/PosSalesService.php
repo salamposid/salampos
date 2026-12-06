@@ -19,7 +19,11 @@ use App\Modules\Sales\Domain\Models\PaymentAllocation;
 use App\Modules\Sales\Domain\Models\PaymentMethod;
 use App\Modules\Sales\Domain\Models\Sale;
 use App\Modules\Sales\Domain\Models\SaleItem;
+use App\Core\Api\ApiResponse;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use App\Modules\Tax\Application\Services\TransactionCalculationPipeline;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
@@ -171,12 +175,29 @@ class PosSalesService
 
         $totalTransactionDiscountAmount = (float) ($payload['transaction_discount_amount'] ?? 0.0) + $pointDiscountAmount;
 
-        // 1b. Enforce authoritative catalog unit_price from price_list_items (prevent client-side price tampering)
+        // 1b. Enforce catalog.multi_unit & authoritative catalog unit_price before stock reservation/deduction
+        $entitlementService = app(TenantEntitlementService::class);
         foreach ($itemsInput as &$itemRow) {
             $variantId = (int) ($itemRow['product_variant_id'] ?? 0);
             $qty = (float) ($itemRow['quantity'] ?? 1.0);
             $unitId = !empty($itemRow['unit_id']) ? (int) $itemRow['unit_id'] : null;
             if ($variantId > 0) {
+                if ($unitId !== null) {
+                    $baseUnitId = DB::table('product_variants')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $variantId)
+                        ->value('base_unit_id');
+                    if ($baseUnitId && (int) $unitId !== (int) $baseUnitId && !$entitlementService->hasFeature($tenantId, 'catalog.multi_unit')) {
+                        throw new HttpResponseException(ApiResponse::error(
+                            title: 'Fitur Multi-Satuan Tidak Tersedia',
+                            message: 'Transaksi menggunakan satuan selain satuan dasar memerlukan fitur Multi-Unit.',
+                            statusCode: HttpResponse::HTTP_FORBIDDEN,
+                            errorCode: 'FEATURE_NOT_AVAILABLE',
+                            errors: ['feature_keys' => ['catalog.multi_unit']]
+                        ));
+                    }
+                }
+
                 $catalogPrice = $this->resolveAuthoritativeUnitPrice($tenantId, $branchId, $variantId, $qty, $unitId);
                 if ($catalogPrice !== null) {
                     $itemRow['unit_price'] = $catalogPrice;

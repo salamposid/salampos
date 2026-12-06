@@ -4,6 +4,7 @@ use App\Modules\Platform\Http\Controllers\PlatformBillingController;
 use App\Modules\SaaS\Http\Controllers\StoreSettingsController;
 use App\Modules\SaaS\Http\Controllers\TenantAuditController;
 use App\Modules\SaaS\Http\Controllers\TenantExperienceController;
+use App\Modules\SaaS\Http\Controllers\TenantSubscriptionPortalController;
 use App\Modules\SaaS\Http\Controllers\TenantSupportTicketController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,9 +25,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/support-tickets', [TenantSupportTicketController::class, 'index']);
     Route::post('/support-tickets', [TenantSupportTicketController::class, 'store']);
     Route::get('/subscription-plans', [StoreSettingsController::class, 'subscriptionPlans']);
+    Route::get('/subscription-portal/overview', [TenantSubscriptionPortalController::class, 'overview']);
+    Route::get('/subscription-portal/addons', [TenantSubscriptionPortalController::class, 'addons']);
+    Route::post('/subscription-portal/addons/quote', [TenantSubscriptionPortalController::class, 'quoteAddonPurchase']);
     Route::post('/subscription-requests', [StoreSettingsController::class, 'requestSubscriptionChange']);
     Route::get('/invoices', [PlatformBillingController::class, 'tenantInvoices']);
     Route::post('/invoices', [PlatformBillingController::class, 'tenantCreateInvoice']);
+    Route::post('/invoices/addons', [PlatformBillingController::class, 'tenantCreateAddonInvoice']);
+    Route::post('/invoices/{id}/cancel', [PlatformBillingController::class, 'tenantCancelInvoice']);
     Route::post('/invoices/{id}/upload-proof', [PlatformBillingController::class, 'tenantUploadProof']);
     Route::get('/store-settings', [StoreSettingsController::class, 'index']);
     Route::post('/store-settings/profile', [StoreSettingsController::class, 'updateProfile']);

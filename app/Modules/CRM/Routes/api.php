@@ -14,32 +14,32 @@ Route::get('/public/reseller-register/{slug}', [PublicResellerRegistrationContro
 Route::post('/public/reseller-register/{slug}', [PublicResellerRegistrationController::class, 'submit']);
 
 Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
-    Route::get('/settings', [CustomerController::class, 'getSettings']);
-    Route::put('/settings', [CustomerController::class, 'updateSettings']);
-    Route::get('/reseller-registration-link', [CustomerController::class, 'resellerRegistrationLink']);
+    Route::get('/settings', [CustomerController::class, 'getSettings'])->middleware('feature:crm.customers');
+    Route::put('/settings', [CustomerController::class, 'updateSettings'])->middleware('feature:crm.customers');
+    Route::get('/reseller-registration-link', [CustomerController::class, 'resellerRegistrationLink'])->middleware('feature:crm.reseller_management');
 
-    Route::get('/customers/search', [CustomerController::class, 'search']);
-    Route::post('/customers/credit/check', [CustomerController::class, 'checkCredit']);
-    Route::get('/customers', [CustomerController::class, 'index']);
-    Route::post('/customers', [CustomerController::class, 'store']);
-    Route::put('/customers/{id}', [CustomerController::class, 'update']);
-    Route::delete('/customers/{id}', [CustomerController::class, 'destroy']);
-    Route::post('/customers/{id}/restore', [CustomerController::class, 'restore']);
-    Route::post('/customers/{id}/approve-reseller', [CustomerController::class, 'approveReseller']);
-    Route::post('/customers/{id}/reject-reseller', [CustomerController::class, 'rejectReseller']);
-    Route::get('/customers/{id}/kyc-photo/{type}', [CustomerController::class, 'kycPhoto']);
-    Route::get('/customers/{id}/loyalty', [CustomerController::class, 'loyaltyInfo']);
-    
+    Route::get('/customers/search', [CustomerController::class, 'search'])->middleware('feature:crm.customers');
+    Route::post('/customers/credit/check', [CustomerController::class, 'checkCredit'])->middleware('feature:crm.credit_limit');
+    Route::get('/customers', [CustomerController::class, 'index'])->middleware('feature:crm.customers');
+    Route::post('/customers', [CustomerController::class, 'store'])->middleware('feature:crm.customers');
+    Route::put('/customers/{id}', [CustomerController::class, 'update'])->middleware('feature:crm.customers');
+    Route::delete('/customers/{id}', [CustomerController::class, 'destroy'])->middleware('feature:crm.customers');
+    Route::post('/customers/{id}/restore', [CustomerController::class, 'restore'])->middleware('feature:crm.customers');
+    Route::post('/customers/{id}/approve-reseller', [CustomerController::class, 'approveReseller'])->middleware('feature:crm.reseller_management');
+    Route::post('/customers/{id}/reject-reseller', [CustomerController::class, 'rejectReseller'])->middleware('feature:crm.reseller_management');
+    Route::get('/customers/{id}/kyc-photo/{type}', [CustomerController::class, 'kycPhoto'])->middleware('feature:crm.reseller_management');
+    Route::get('/customers/{id}/loyalty', [CustomerController::class, 'loyaltyInfo'])->middleware('feature:crm.loyalty');
+
     // Penggabungan Pelanggan Ganda (Customer Merge)
-    Route::post('/customers/merge', [CustomerController::class, 'merge']);
-    Route::get('/customers/merge-history', [CustomerController::class, 'mergeHistory']);
-    Route::get('/customers/{id}/merge-history', [CustomerController::class, 'mergeHistory']);
+    Route::middleware('feature:crm.customer_merge')->group(function () {
+        Route::post('/customers/merge', [CustomerController::class, 'merge']);
+        Route::get('/customers/merge-history', [CustomerController::class, 'mergeHistory']);
+        Route::get('/customers/{id}/merge-history', [CustomerController::class, 'mergeHistory']);
+    });
 
     // Daftar Penerima Barang (Jasa Titip / Reseller)
-    // Daftar Penerima Barang (Jasa Titip / Reseller)
-    Route::get('/recipients', [CustomerRecipientController::class, 'index']);
-    // Daftar penerima per pelanggan
-    Route::get('/customers/{id}/recipients', [CustomerRecipientController::class, 'index']);
-    Route::post('/recipients', [CustomerRecipientController::class, 'store']);
-    Route::delete('/recipients/{id}', [CustomerRecipientController::class, 'destroy']);
+    Route::get('/recipients', [CustomerRecipientController::class, 'index'])->middleware('feature:crm.customers');
+    Route::get('/customers/{id}/recipients', [CustomerRecipientController::class, 'index'])->middleware('feature:crm.customers');
+    Route::post('/recipients', [CustomerRecipientController::class, 'store'])->middleware('feature:crm.customers');
+    Route::delete('/recipients/{id}', [CustomerRecipientController::class, 'destroy'])->middleware('feature:crm.customers');
 });

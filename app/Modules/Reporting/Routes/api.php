@@ -9,15 +9,15 @@ Route::get('/ping', function () {
 });
 
 Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
-    Route::get('/dashboard', [AnalyticsDashboardController::class, 'getDashboard']);
-    Route::get('/center', [TenantReportsController::class, 'center']);
-    Route::get('/sales/daily', [AnalyticsDashboardController::class, 'getDailySales']);
-    Route::get('/products/daily', [AnalyticsDashboardController::class, 'getDailyProducts']);
-    Route::post('/refresh', [AnalyticsDashboardController::class, 'triggerAggregation']);
-    Route::get('/export/stream', [AnalyticsDashboardController::class, 'streamExport']);
-    Route::get('/export/history', [AnalyticsDashboardController::class, 'exportHistory']);
+    Route::get('/dashboard', [AnalyticsDashboardController::class, 'getDashboard'])->middleware('feature:reporting.sales_summary');
+    Route::get('/center', [TenantReportsController::class, 'center'])->middleware('feature:reporting.sales_summary');
+    Route::get('/sales/daily', [AnalyticsDashboardController::class, 'getDailySales'])->middleware('feature:reporting.sales_summary');
+    Route::get('/products/daily', [AnalyticsDashboardController::class, 'getDailyProducts'])->middleware('feature:reporting.sales_summary');
+    Route::post('/refresh', [AnalyticsDashboardController::class, 'triggerAggregation'])->middleware('feature:reporting.executive_bi');
+    Route::get('/export/stream', [AnalyticsDashboardController::class, 'streamExport'])->middleware('feature:reporting.csv_export');
+    Route::get('/export/history', [AnalyticsDashboardController::class, 'exportHistory'])->middleware('feature:reporting.csv_export');
 
-    Route::get('/daily-summary/preview', [AnalyticsDashboardController::class, 'getDailySummaryPreview']);
-    Route::post('/daily-summary/send', [AnalyticsDashboardController::class, 'sendDailySummary']);
-    Route::get('/schedules', [AnalyticsDashboardController::class, 'getSchedules']);
+    Route::get('/daily-summary/preview', [AnalyticsDashboardController::class, 'getDailySummaryPreview'])->middleware('feature:reporting.scheduled_summary');
+    Route::post('/daily-summary/send', [AnalyticsDashboardController::class, 'sendDailySummary'])->middleware('feature:reporting.scheduled_summary');
+    Route::get('/schedules', [AnalyticsDashboardController::class, 'getSchedules'])->middleware('feature:reporting.scheduled_summary');
 });

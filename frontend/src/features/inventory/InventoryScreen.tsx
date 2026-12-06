@@ -41,8 +41,12 @@ import {
 
 export const InventoryScreen: React.FC = () => {
   const { activeBranchId } = usePosStore();
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canMultiWh = hasFeature('inventory.multi_warehouse');
+  const canTransfer = hasFeature('inventory.stock_transfer');
+  const canOpname = hasFeature('inventory.stock_opname');
+  const canRop = hasFeature('inventory.reorder_point');
 
   const [tab, setTab] = useState<'balances' | 'transfers' | 'alerts' | 'mutations' | 'stockCounts' | 'warehouses' | 'quickPurchases'>('balances');
   const [quickPurchaseRefreshKey, setQuickPurchaseRefreshKey] = useState(0);
@@ -169,10 +173,12 @@ export const InventoryScreen: React.FC = () => {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      // 1. Warehouses & Branch-Warehouse Mappings
+      // 1. Warehouses & Branch-Warehouse Mappings (branch-warehouses hanya jika multi_warehouse aktif)
       const [whs, bwRes, settingsRes] = await Promise.all([
         inventoryService.getWarehouses(),
-        inventoryService.getBranchWarehouses().catch(() => ({ mappings: [], unmapped_warehouses: [] })),
+        canMultiWh
+          ? inventoryService.getBranchWarehouses().catch(() => ({ mappings: [], unmapped_warehouses: [] }))
+          : Promise.resolve({ mappings: [], unmapped_warehouses: [] }),
         storeSettingsService.getAll().catch(() => null),
       ]);
       const whList = Array.isArray(whs) ? whs : [];
@@ -195,21 +201,33 @@ export const InventoryScreen: React.FC = () => {
       const balanceRows = Array.isArray(b) ? b : [];
       setBalances(formatBalanceRows(balanceRows));
 
-      // 3. Transfers
-      const trfs = await inventoryService.getTransfers();
-      setTransfers(Array.isArray(trfs) ? trfs : []);
+      // 3. Transfers (hanya jika stock_transfer aktif)
+      if (canTransfer) {
+        const trfs = await inventoryService.getTransfers();
+        setTransfers(Array.isArray(trfs) ? trfs : []);
+      } else {
+        setTransfers([]);
+      }
 
-      // 4. Alerts
-      const alt = await inventoryService.getLowStockAlerts(whFilter);
-      setAlerts(Array.isArray(alt) ? alt : []);
+      // 4. Alerts / Reorder Point (hanya jika reorder_point aktif)
+      if (canRop) {
+        const alt = await inventoryService.getLowStockAlerts(whFilter);
+        setAlerts(Array.isArray(alt) ? alt : []);
+      } else {
+        setAlerts([]);
+      }
 
       // 5. Transactions
       const m = await inventoryService.getTransactions(25);
       setMutations(Array.isArray(m) ? m : []);
 
-      // 6. Stock Count Sessions (Stok Opname)
-      const sc = await inventoryService.getStockCounts(whFilter ? { warehouse_id: whFilter } : undefined);
-      setStockCounts(Array.isArray(sc) ? sc : []);
+      // 6. Stock Count Sessions (hanya jika stock_opname aktif)
+      if (canOpname) {
+        const sc = await inventoryService.getStockCounts(whFilter ? { warehouse_id: whFilter } : undefined);
+        setStockCounts(Array.isArray(sc) ? sc : []);
+      } else {
+        setStockCounts([]);
+      }
 
       // 7. Produk Varian Katalog untuk dropdown Adjust & Transfer
       const catItems = await catalogService.syncPosProducts(activeBranchId > 0 ? activeBranchId : undefined).catch(() => []);
@@ -237,10 +255,15 @@ export const InventoryScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isSimpleMode && (tab === 'transfers' || tab === 'stockCounts')) {
+    if (
+      (isSimpleMode && (tab === 'transfers' || tab === 'stockCounts')) ||
+      (tab === 'transfers' && !canTransfer) ||
+      (tab === 'stockCounts' && !canOpname) ||
+      (tab === 'alerts' && !canRop)
+    ) {
       setTab('balances');
     }
-  }, [isSimpleMode, tab]);
+  }, [isSimpleMode, tab, canTransfer, canOpname, canRop]);
 
   useEffect(() => {
     loadData();
@@ -722,12 +745,20 @@ export const InventoryScreen: React.FC = () => {
           <div>
             <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center space-x-2">
               <Boxes className="w-6 h-6 text-[#0D9488]" />
-              <span>{isSimpleMode ? 'Stok Barang' : 'Inventori, Multi-Gudang & Auto-Reorder'}</span>
+              <span>
+                {isSimpleMode
+                  ? 'Stok Barang'
+                  : canMultiWh || canTransfer || canRop
+                  ? 'Inventori, Multi-Gudang & Auto-Reorder'
+                  : 'Inventori & Kartu Stok'}
+              </span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
               {isSimpleMode
                 ? 'Pantau sisa stok barang dan tambah stok langsung ketika kulakan.'
-                : 'Multi-Warehouse management, transfer stok antar gudang, kartu stok FIFO, dan peringatan batas reorder otomatis.'}
+                : canMultiWh || canTransfer || canRop
+                ? 'Multi-Warehouse management, transfer stok antar gudang, kartu stok FIFO, dan peringatan batas reorder otomatis.'
+                : 'Pantau saldo stok gudang, penyesuaian stok, dan riwayat mutasi kartu stok Moving Average.'}
             </p>
           </div>
 
@@ -740,23 +771,27 @@ export const InventoryScreen: React.FC = () => {
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
             </button>
 
-            {!isSimpleMode && (
+            {!isSimpleMode && (canTransfer || canOpname) && (
               <>
-                <button
-                  onClick={() => setIsTransferModalOpen(true)}
-                  className="px-3.5 py-2.5 bg-white border border-teal-600/30 hover:border-[#0D9488] text-[#0D9488] hover:bg-teal-50 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
-                >
-                  <Truck className="w-4 h-4" />
-                  <span>Transfer Gudang</span>
-                </button>
+                {canTransfer && (
+                  <button
+                    onClick={() => setIsTransferModalOpen(true)}
+                    className="px-3.5 py-2.5 bg-white border border-teal-600/30 hover:border-[#0D9488] text-[#0D9488] hover:bg-teal-50 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
+                  >
+                    <Truck className="w-4 h-4" />
+                    <span>Transfer Gudang</span>
+                  </button>
+                )}
 
-                <button
-                  onClick={() => setIsCreateCountModalOpen(true)}
-                  className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
-                >
-                  <ClipboardList className="w-4 h-4 text-teal-600" />
-                  <span>+ Buka Sesi Opname</span>
-                </button>
+                {canOpname && (
+                  <button
+                    onClick={() => setIsCreateCountModalOpen(true)}
+                    className="px-3.5 py-2.5 bg-teal-50 border border-teal-300 hover:bg-teal-100 text-teal-800 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all"
+                  >
+                    <ClipboardList className="w-4 h-4 text-teal-600" />
+                    <span>+ Buka Sesi Opname</span>
+                  </button>
+                )}
               </>
             )}
 
@@ -894,7 +929,7 @@ export const InventoryScreen: React.FC = () => {
               <Boxes className="w-3.5 h-3.5 text-teal-600" />
               <span>{isSimpleMode ? 'Daftar Stok' : 'Saldo per Gudang'}</span>
             </button>
-            {!isSimpleMode && (
+            {!isSimpleMode && canTransfer && (
               <button
                 type="button"
                 onClick={() => setTab('transfers')}
@@ -908,23 +943,25 @@ export const InventoryScreen: React.FC = () => {
                 <span>Transfer Gudang</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setTab('alerts')}
-              className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
-                tab === 'alerts'
-                  ? 'bg-white text-teal-900 shadow-xs font-extrabold'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <BellRing className="w-3.5 h-3.5 text-amber-600" />
-              <span>{isSimpleMode ? 'Stok Hampir Habis' : 'Auto-Reorder'}</span>
-              {criticalCount > 0 && (
-                <span className="ml-1 px-1.5 py-0.5 bg-rose-500 text-white text-[10px] font-bold rounded-full tabular-nums">
-                  {criticalCount}
-                </span>
-              )}
-            </button>
+            {canRop && (
+              <button
+                type="button"
+                onClick={() => setTab('alerts')}
+                className={`px-3.5 py-2 text-xs font-bold rounded-lg transition-all flex items-center space-x-1.5 whitespace-nowrap ${
+                  tab === 'alerts'
+                    ? 'bg-white text-teal-900 shadow-xs font-extrabold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BellRing className="w-3.5 h-3.5 text-amber-600" />
+                <span>{isSimpleMode ? 'Stok Hampir Habis' : 'Auto-Reorder'}</span>
+                {criticalCount > 0 && (
+                  <span className="ml-1 px-1.5 py-0.5 bg-rose-500 text-white text-[10px] font-bold rounded-full tabular-nums">
+                    {criticalCount}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setTab('mutations')}
@@ -937,7 +974,7 @@ export const InventoryScreen: React.FC = () => {
               <Package className="w-3.5 h-3.5 text-slate-500" />
               <span>{isSimpleMode ? 'Riwayat Stok' : 'Buku Besar Mutasi'}</span>
             </button>
-            {!isSimpleMode && (
+            {!isSimpleMode && canOpname && (
               <>
                 <button
                   type="button"
@@ -1131,7 +1168,7 @@ export const InventoryScreen: React.FC = () => {
                           >
                             + Stok
                           </button>
-                          {!isSimpleMode && (
+                          {!isSimpleMode && canRop && (
                             <button
                               type="button"
                               onClick={() => openReorderModal(b)}

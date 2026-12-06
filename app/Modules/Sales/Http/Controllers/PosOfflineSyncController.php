@@ -4,6 +4,7 @@ namespace App\Modules\Sales\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Core\Tenancy\TenantContext;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use App\Modules\Sales\Application\Services\PosSalesService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,7 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
 class PosOfflineSyncController
 {
     public function __construct(
-        protected PosSalesService $posSalesService
+        protected PosSalesService $posSalesService,
+        protected TenantEntitlementService $entitlementService
     ) {}
 
     /**
@@ -71,6 +73,16 @@ class PosOfflineSyncController
                 message: 'Akun Anda tidak memiliki keanggotaan aktif pada tenant yang diminta.',
                 statusCode: Response::HTTP_FORBIDDEN,
                 errorCode: 'ERR_FORBIDDEN_TENANT_ACCESS'
+            );
+        }
+
+        if (!$this->entitlementService->hasFeature($tenantId, 'pos.offline_sync')) {
+            return ApiResponse::error(
+                title: 'Fitur Sinkronisasi Offline Tidak Tersedia',
+                message: 'Paket langganan atau add-on toko Anda tidak mencakup fitur Mode Kasir Offline & Sinkronisasi.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => ['pos.offline_sync']]
             );
         }
 

@@ -86,8 +86,9 @@ const toLocalDateStr = (d: Date): string => {
 };
 
 export const SalesHistoryScreen: React.FC = () => {
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canWhatsappReceipt = hasFeature('pos.whatsapp_receipt');
   const activeBranchId = usePosStore((s) => s.activeBranchId);
 
   const [activeTab, setActiveTab] = useState<'sales' | 'returns'>('sales');
@@ -1046,16 +1047,18 @@ export const SalesHistoryScreen: React.FC = () => {
                               <FileText className="w-4 h-4" />
                             </button>
                           )}
-                          <button
-                            onClick={() =>
-                              isSimpleMode ? handleShareReceiptGeneric(sale) : handleShareWhatsApp(sale)
-                            }
-                            className="p-1.5 hover:bg-emerald-50 rounded-lg text-slate-500 hover:text-emerald-700 transition-colors cursor-pointer"
-                            title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk ke WhatsApp'}
-                            aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk ke WhatsApp'}
-                          >
-                            <Share2 className="w-4 h-4" />
-                          </button>
+                          {(isSimpleMode || canWhatsappReceipt) && (
+                            <button
+                              onClick={() =>
+                                isSimpleMode ? handleShareReceiptGeneric(sale) : handleShareWhatsApp(sale)
+                              }
+                              className="p-1.5 hover:bg-emerald-50 rounded-lg text-slate-500 hover:text-emerald-700 transition-colors cursor-pointer"
+                              title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk ke WhatsApp'}
+                              aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk ke WhatsApp'}
+                            >
+                              <Share2 className="w-4 h-4" />
+                            </button>
+                          )}
                           {!isSimpleMode && (
                             <button
                               onClick={() => handleOpenReturnModal(sale)}
@@ -1317,19 +1320,21 @@ export const SalesHistoryScreen: React.FC = () => {
                     <FileText className="w-4 h-4" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    isSimpleMode
-                      ? handleShareReceiptGeneric(selectedSale)
-                      : handleShareWhatsApp(selectedSale)
-                  }
-                  title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
-                  aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
-                  className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
+                {(isSimpleMode || canWhatsappReceipt) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isSimpleMode
+                        ? handleShareReceiptGeneric(selectedSale)
+                        : handleShareWhatsApp(selectedSale)
+                    }
+                    title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
+                    aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
+                    className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => handlePrintReceipt(selectedSale)}

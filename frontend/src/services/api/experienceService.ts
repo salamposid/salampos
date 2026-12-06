@@ -89,6 +89,16 @@ export interface ExperienceConfiguration {
   entitlements: {
     lifecycle_state: string;
     modules: Record<string, boolean>;
+    effective_features?: string[];
+    features?: Record<
+      string,
+      {
+        feature_key: string;
+        is_enabled: boolean;
+        feature_type: string;
+        source: string[];
+      }
+    >;
     plan?: {
       code?: string;
       name?: string;

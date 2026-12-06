@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useExperience } from '../../hooks/useExperience';
 import { posService } from '../../services/api/posService';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { Percent, DollarSign, X, Check, ShieldAlert, KeyRound, CheckCircle2 } from 'lucide-react';
@@ -11,6 +12,8 @@ interface DiscountModalProps {
 
 export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose }) => {
   const { getSubtotal, applyOrderDiscount } = usePosStore();
+  const { hasFeature } = useExperience();
+  const canDiscountApproval = hasFeature('pos.discount_approval');
   const subtotal = getSubtotal();
 
   const [mode, setMode] = useState<'nominal' | 'percent'>('nominal');
@@ -44,10 +47,10 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose })
       calculatedDiscount = Math.round((subtotal * Math.min(100, num)) / 100);
     }
 
-    // Cek apakah melebihi ambang batas wewenang kasir (> 15% atau > Rp 50.000)
+    // Cek apakah melebihi ambang batas wewenang kasir (> 15% atau > Rp 50.000) hanya jika fitur pos.discount_approval aktif
     const requiresApproval =
-      (mode === 'percent' && num > 15) ||
-      (mode === 'nominal' && num > 50000);
+      canDiscountApproval &&
+      ((mode === 'percent' && num > 15) || (mode === 'nominal' && num > 50000));
 
     if (requiresApproval && !isPinRequired) {
       setIsPinRequired(true);
@@ -59,8 +62,8 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose })
       return;
     }
 
-    // Jika membutuhkan PIN supervisor, verifikasi PIN
-    if (isPinRequired) {
+    // Jika membutuhkan PIN supervisor, verifikasi PIN (hanya bila pos.discount_approval aktif)
+    if (canDiscountApproval && isPinRequired) {
       setIsLoading(true);
       setErrorMessage(null);
       try {

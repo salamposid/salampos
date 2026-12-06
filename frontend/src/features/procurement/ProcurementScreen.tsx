@@ -39,9 +39,18 @@ import { inventoryService } from '../../services/api/inventoryService';
 import { catalogService } from '../../services/api/catalogService';
 import { QuickPurchaseModal } from './QuickPurchaseModal';
 import { QuickPurchaseHistorySection } from './QuickPurchaseHistorySection';
+import { useExperience } from '../../hooks/useExperience';
 
 export const ProcurementScreen: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'orders' | 'receipts' | 'quickPurchases' | 'suppliers' | 'invoices'>('orders');
+  const { hasFeature } = useExperience();
+  const canPo = hasFeature('procurement.purchase_order');
+  const canGrn = hasFeature('procurement.goods_receipt');
+  const canSuppliers = hasFeature('procurement.suppliers');
+  const canInvoices = hasFeature('procurement.supplier_invoice');
+
+  const [activeTab, setActiveTab] = useState<'orders' | 'receipts' | 'quickPurchases' | 'suppliers' | 'invoices'>(() =>
+    hasFeature('procurement.purchase_order') ? 'orders' : 'quickPurchases'
+  );
   const [quickPurchaseRefreshKey, setQuickPurchaseRefreshKey] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState<string | null>(null);
@@ -153,32 +162,49 @@ export const ProcurementScreen: React.FC = () => {
   const loadData = async () => {
     setIsLoading(true);
     try {
-      // 1. Load Suppliers (include inactive so management tab can re-activate)
-      const suppData = await procurementService.getSuppliers(undefined, true);
-      setSuppliers(suppData);
-
-      // 2. Load POs
-      const poData = await procurementService.getPurchaseOrders();
-      setOrders(poData);
-
-      // 3. Load Receipts
-      const receiptData = await procurementService.getGoodsReceipts();
-      setReceipts(receiptData);
-
-      // 4. Load Warehouses
-      const whData = await inventoryService.getWarehouses();
-      if (whData && whData.length > 0) {
-        setWarehouses(whData);
-        setGrWarehouseId(whData[0].id);
+      // 1. Load Suppliers (hanya jika memiliki fitur supplier/PO)
+      if (canSuppliers || canPo) {
+        const suppData = await procurementService.getSuppliers(undefined, true);
+        setSuppliers(suppData);
+      } else {
+        setSuppliers([]);
       }
 
-      // 5. Load Catalog products for PO item picker
-      const prods = await catalogService.getPosProducts();
-      setCatalogVariants(prods);
+      // 2. Load POs
+      if (canPo || canGrn || canInvoices) {
+        const poData = await procurementService.getPurchaseOrders();
+        setOrders(poData);
+      } else {
+        setOrders([]);
+      }
 
-      // 6. Load Invoices
-      const invData = await procurementService.getSupplierInvoices();
-      setInvoices(invData);
+      // 3. Load Receipts
+      if (canGrn) {
+        const receiptData = await procurementService.getGoodsReceipts();
+        setReceipts(receiptData);
+      } else {
+        setReceipts([]);
+      }
+
+      // 4. Load Warehouses & Catalog (hanya jika fitur PO atau GRN aktif)
+      if (canPo || canGrn) {
+        const whData = await inventoryService.getWarehouses();
+        if (whData && whData.length > 0) {
+          setWarehouses(whData);
+          setGrWarehouseId(whData[0].id);
+        }
+
+        const prods = await catalogService.getPosProducts();
+        setCatalogVariants(prods);
+      }
+
+      // 5. Load Invoices
+      if (canInvoices) {
+        const invData = await procurementService.getSupplierInvoices();
+        setInvoices(invData);
+      } else {
+        setInvoices([]);
+      }
     } catch (err: any) {
       console.warn('Gagal memuat data procurement:', err);
     } finally {
@@ -187,8 +213,21 @@ export const ProcurementScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    const allowed: Array<'orders' | 'receipts' | 'quickPurchases' | 'suppliers' | 'invoices'> = [];
+    if (canPo) allowed.push('orders');
+    if (canGrn) allowed.push('receipts');
+    if (canInvoices) allowed.push('invoices');
+    if (canSuppliers) allowed.push('suppliers');
+    allowed.push('quickPurchases');
+
+    if (!allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [activeTab, canPo, canGrn, canInvoices, canSuppliers]);
+
+  useEffect(() => {
     loadData();
-  }, []);
+  }, [canPo, canGrn, canInvoices, canSuppliers]);
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -656,57 +695,65 @@ export const ProcurementScreen: React.FC = () => {
         {/* Tab Switcher & Search Bar */}
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="inline-flex flex-wrap bg-white p-1 rounded-2xl border border-slate-200 shadow-2xs gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('orders')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'orders'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <FileText className="w-4 h-4" />
-              <span className="tabular-nums">Purchase Orders ({orders.length})</span>
-            </button>
+            {canPo && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('orders')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'orders'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-4 h-4" />
+                <span className="tabular-nums">Purchase Orders ({orders.length})</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('receipts')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'receipts'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Boxes className="w-4 h-4" />
-              <span className="tabular-nums">Penerimaan Barang / GRN ({receipts.length})</span>
-            </button>
+            {canGrn && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('receipts')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'receipts'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Boxes className="w-4 h-4" />
+                <span className="tabular-nums">Penerimaan Barang / GRN ({receipts.length})</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('invoices')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'invoices'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Receipt className="w-4 h-4" />
-              <span className="tabular-nums">Tagihan Supplier / Bills ({invoices.length})</span>
-            </button>
+            {canInvoices && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('invoices')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'invoices'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Receipt className="w-4 h-4" />
+                <span className="tabular-nums">Tagihan Supplier / Bills ({invoices.length})</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('suppliers')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'suppliers'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="w-4 h-4" />
-              <span className="tabular-nums">Daftar Supplier ({suppliers.length})</span>
-            </button>
+            {canSuppliers && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('suppliers')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'suppliers'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span className="tabular-nums">Daftar Supplier ({suppliers.length})</span>
+              </button>
+            )}
 
             <button
               type="button"

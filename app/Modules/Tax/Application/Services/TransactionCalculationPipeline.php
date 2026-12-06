@@ -2,6 +2,7 @@
 
 namespace App\Modules\Tax\Application\Services;
 
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use App\Modules\Tax\Domain\Models\CalculationRoundingRule;
 use App\Modules\Tax\Domain\Models\TaxRule;
 use Illuminate\Support\Facades\DB;
@@ -34,14 +35,18 @@ class TransactionCalculationPipeline
         // 0. Pastikan seluruh produk varian yang dihitung memang milik tenant ini
         $this->assertVariantsBelongToTenant($tenantId, $items);
 
-        // 1. Ambil Tax Rules aktif tenant/branch
+        $entitlementService = app(TenantEntitlementService::class);
+        $hasMultiTaxRules = $entitlementService->hasFeature($tenantId, 'tax.multi_tax_rules');
+        $hasCashRounding = !$disableRounding && $entitlementService->hasFeature($tenantId, 'tax.cash_rounding');
+
+        // 1. Ambil Tax Rules aktif tenant/branch (branch-specific / multi-rule hanya jika memiliki tax.multi_tax_rules)
         $taxRule = TaxRule::withoutGlobalScopes()
             ->with('taxRate')
             ->where('tenant_id', $tenantId)
             ->where('is_active', true)
-            ->where(function ($q) use ($branchId) {
+            ->where(function ($q) use ($branchId, $hasMultiTaxRules) {
                 $q->whereNull('branch_id');
-                if ($branchId) {
+                if ($branchId && $hasMultiTaxRules) {
                     $q->orWhere('branch_id', $branchId);
                 }
             })
@@ -237,7 +242,7 @@ class TransactionCalculationPipeline
         $roundingAmount = 0.0;
         $finalGrandTotal = $unroundedGrandTotal;
 
-        if (!$disableRounding) {
+        if ($hasCashRounding) {
             if (is_array($storeTax) && isset($storeTax['rounding_mode']) && (int) $storeTax['rounding_mode'] > 0) {
                 $unit = (float) $storeTax['rounding_mode'];
                 $direction = $storeTax['rounding_direction'] ?? 'nearest';

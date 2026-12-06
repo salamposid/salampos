@@ -60,11 +60,39 @@ class TenantReportsController extends Controller
             }
         }
 
-        $entitlements = $this->entitlementService->getEffectiveEntitlements($tenantId);
-        $modulesMap = (array) ($entitlements['modules'] ?? []);
-        $reqEntitlement = $reportMeta['required_entitlement'] ?? null;
-        if ($reqEntitlement && empty($modulesMap[$reqEntitlement])) {
-            abort(403, "Paket langganan Anda belum mencakup modul untuk laporan ini ({$reqEntitlement}).");
+        $reportFeatureMap = [
+            'sales_summary' => 'reporting.sales_summary',
+            'sales_by_payment' => 'reporting.sales_summary',
+            'sales_by_cashier' => 'reporting.sales_summary',
+            'sales_by_product' => 'reporting.sales_summary',
+            'sales_by_customer' => 'crm.customers',
+            'sales_discounts_returns' => 'pos.sales_return',
+            'sales_returns' => 'pos.sales_return',
+            'inventory_valuation' => 'reporting.inventory_reports',
+            'inventory_stock_card' => 'reporting.inventory_reports',
+            'inventory_turnover' => 'reporting.inventory_reports',
+            'inventory_critical' => 'reporting.inventory_reports',
+            'inventory_opname' => 'inventory.stock_opname',
+            'inventory_consolidation' => 'inventory.multi_warehouse',
+            'inventory_by_branch' => 'inventory.multi_warehouse',
+            'inventory_transfers' => 'inventory.stock_transfer',
+            'procurement_orders' => 'procurement.purchase_order',
+            'procurement_by_supplier' => 'procurement.purchase_order',
+            'finance_pnl' => 'accounting.profit_loss',
+            'finance_cashflow' => 'accounting.cash_accounts',
+            'finance_ar_ap' => 'accounting.receivables_payables',
+            'finance_tax' => 'tax.basic_tax',
+        ];
+
+        $requiredFeature = $reportFeatureMap[$report] ?? 'reporting.sales_summary';
+        if (!$this->entitlementService->hasFeature($tenantId, $requiredFeature)) {
+            return ApiResponse::error(
+                title: 'Fitur Laporan Tidak Tersedia',
+                message: 'Paket langganan atau add-on toko Anda belum mencakup laporan ini.',
+                statusCode: 403,
+                errorCode: 'FEATURE_NOT_AVAILABLE',
+                errors: ['feature_keys' => [$requiredFeature]]
+            );
         }
 
         // 3. Resolusi & validasi gudang terhadap tenant + akses cabang pengguna

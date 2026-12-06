@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
 import { usePlatformStore } from '../../stores/usePlatformStore';
+import { useExperience } from '../../hooks/useExperience';
 import { getConsoleUrl, getEcosystemInfo } from '../../utils/ecosystem';
 import { setHashRoute } from '../../utils/navigation';
 import { syncService } from '../../services/api/syncService';
@@ -66,6 +67,13 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     setActiveBranch,
   } = usePosStore();
   const { setAppContext } = usePlatformStore();
+  const { navigation: experienceNavigation, hasFeature } = useExperience();
+  const isNavTabAllowed = (tabId: string, fallbackFeature?: string): boolean => {
+    if (experienceNavigation.length > 0) {
+      return experienceNavigation.some((n) => n.id === tabId && n.visible);
+    }
+    return fallbackFeature ? hasFeature(fallbackFeature) : true;
+  };
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [pendingSync, setPendingSync] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -472,7 +480,9 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     </div>
   );
 
-  const dashboardButton = onSelectTab && canAccessBusinessTab(userRole, 'dashboard') && (
+  const dashboardButton = onSelectTab &&
+    canAccessBusinessTab(userRole, 'dashboard') &&
+    isNavTabAllowed('dashboard', 'reporting.sales_summary') && (
     <button
       type="button"
       onClick={() => onSelectTab('dashboard')}
@@ -484,7 +494,9 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     </button>
   );
 
-  const historyButton = onSelectTab && canAccessBusinessTab(userRole, 'sales_history') && (
+  const historyButton = onSelectTab &&
+    canAccessBusinessTab(userRole, 'sales_history') &&
+    isNavTabAllowed('sales_history', 'pos.sales_history') && (
     <button
       type="button"
       onClick={() => onSelectTab('sales_history')}
@@ -496,7 +508,8 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     </button>
   );
 
-  const onlineOrdersButton = onlineQueue?.is_handler &&
+  const onlineOrdersButton = hasFeature('omnichannel.order_queue') &&
+    onlineQueue?.is_handler &&
     onlineQueue?.notify_cashier_on_order &&
     (onlineQueue.pending_count > 0 || isPosScreen) && (
       <button

@@ -54,8 +54,9 @@ export const PosCashierScreen: React.FC = () => {
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
   const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
   const [, setSettingsTick] = useState(0);
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canFnbTables = hasFeature('pos.fnb_tables');
 
   useEffect(() => {
     const handleSettingsUpdated = () => setSettingsTick((t) => t + 1);
@@ -439,7 +440,7 @@ export const PosCashierScreen: React.FC = () => {
         onClose={() => setIsDiscountModalOpen(false)}
       />
       <HeldOrdersModal />
-      <TableSelectModal />
+      {canFnbTables && <TableSelectModal />}
     </div>
   );
 };

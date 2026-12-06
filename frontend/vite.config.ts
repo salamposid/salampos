@@ -21,6 +21,7 @@ export default defineConfig(({ mode }) => {
           main: path.resolve(__dirname, 'index.html'),
           console: path.resolve(__dirname, 'console.html'),
           storefront: path.resolve(__dirname, 'storefront.html'),
+          landing: path.resolve(__dirname, 'landing.html'),
         },
       },
     },

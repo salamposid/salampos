@@ -245,7 +245,32 @@ class ExperienceConfigurationService
         $profile = $modesConfig[$modeCode] ?? $modesConfig['business'];
 
         $entitlements = $this->entitlementService->getEffectiveEntitlements($tenantId);
+        $entitlementDetails = $this->entitlementService->getEntitlementDetails($tenantId);
         $modulesMap = (array) ($entitlements['modules'] ?? []);
+        $featuresMap = (array) ($entitlementDetails['features'] ?? []);
+        $effectiveFeatures = (array) ($entitlementDetails['effective_features'] ?? []);
+
+        $hasAnyFeature = static function (array $keys) use ($featuresMap): bool {
+            foreach ($keys as $k) {
+                if (!empty($featuresMap[$k]['enabled'])) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        $navFeatureRequirements = [
+            'pos' => ['pos.cashier_checkout'],
+            'sales_history' => ['pos.sales_history'],
+            'dashboard' => ['reporting.sales_summary'],
+            'reports' => ['reporting.sales_summary'],
+            'catalog' => ['catalog.products'],
+            'inventory' => ['inventory.stock_balance'],
+            'crm' => ['crm.customers'],
+            'procurement' => ['procurement.quick_purchase', 'procurement.purchase_order', 'procurement.suppliers'],
+            'finance' => ['accounting.cash_accounts', 'accounting.expenses', 'accounting.receivables_payables', 'accounting.general_ledger'],
+            'omnichannel' => ['omnichannel.online_store', 'omnichannel.order_queue', 'omnichannel.marketplace_sync'],
+        ];
 
         $effectiveRole = $this->resolveEffectiveRole($user, $tenantId, $branchId);
         $roleTabsMap = (array) config('experience.role_tabs', []);
@@ -269,11 +294,16 @@ class ExperienceConfigurationService
                 continue;
             }
 
-            // 2. Cek entitlement modul dari TenantEntitlementService
+            // 2. Cek entitlement fitur efektif dari TenantEntitlementService (fallback ke modulesMap untuk tab non-katalog)
             $requiredEntitlement = $item['required_entitlement'] ?? null;
-            $entitlementAllowed = $requiredEntitlement === null
-                ? true
-                : (bool) ($modulesMap[$requiredEntitlement] ?? false);
+            $requiredFeatureKeys = $navFeatureRequirements[$tabId] ?? null;
+            if ($requiredFeatureKeys !== null) {
+                $entitlementAllowed = $hasAnyFeature($requiredFeatureKeys);
+            } else {
+                $entitlementAllowed = $requiredEntitlement === null
+                    ? true
+                    : (bool) ($modulesMap[$requiredEntitlement] ?? false);
+            }
 
             if (!$entitlementAllowed) {
                 continue;
@@ -328,26 +358,50 @@ class ExperienceConfigurationService
             }
         }
 
-        // Filter widget dashboard sesuai entitlement modul & role terkait
+        // Filter widget dashboard sesuai effective features & role terkait
         $dashboardConfig = (array) ($profile['dashboard'] ?? []);
         $rawWidgets = (array) ($dashboardConfig['widgets'] ?? []);
-        $filteredWidgets = array_values(array_filter($rawWidgets, static function (string $widget) use ($modulesMap, $effectiveRole): bool {
+        $filteredWidgets = array_values(array_filter($rawWidgets, static function (string $widget) use ($hasAnyFeature, $effectiveRole): bool {
             if ($effectiveRole === 'cashier' && in_array($widget, ['gross_profit', 'estimated_profit', 'ar_ap_summary', 'recorded_expenses', 'export_report', 'daily_summary'], true)) {
                 return false;
             }
-            if ($widget === 'ar_ap_summary') {
-                return (bool) ($modulesMap['finance_sak'] ?? false);
-            }
-            if ($widget === 'export_report' || $widget === 'daily_summary') {
-                return (bool) ($modulesMap['reporting'] ?? true);
-            }
-            return true;
+            return match ($widget) {
+                'ar_ap_summary' => $hasAnyFeature(['accounting.receivables_payables']),
+                'recorded_expenses' => $hasAnyFeature(['accounting.expenses']),
+                'export_report' => $hasAnyFeature(['reporting.csv_export']),
+                'daily_summary' => $hasAnyFeature(['reporting.scheduled_summary']),
+                default => $hasAnyFeature(['reporting.sales_summary']),
+            };
         }));
 
-        // Filter daftar laporan sesuai mode, entitlement modul, dan peran efektif pengguna
+        // Filter daftar laporan sesuai mode, effective feature_key, dan peran efektif pengguna
+        $reportFeatureMap = [
+            'sales_summary' => ['reporting.sales_summary'],
+            'sales_by_payment' => ['reporting.sales_summary'],
+            'sales_by_cashier' => ['reporting.sales_summary'],
+            'sales_by_product' => ['reporting.sales_summary'],
+            'sales_by_customer' => ['crm.customers'],
+            'sales_discounts_returns' => ['pos.sales_return'],
+            'sales_returns' => ['pos.sales_return'],
+            'inventory_valuation' => ['reporting.inventory_reports'],
+            'inventory_stock_card' => ['reporting.inventory_reports'],
+            'inventory_turnover' => ['reporting.inventory_reports'],
+            'inventory_critical' => ['reporting.inventory_reports'],
+            'inventory_opname' => ['inventory.stock_opname'],
+            'inventory_consolidation' => ['inventory.multi_warehouse'],
+            'inventory_by_branch' => ['inventory.multi_warehouse'],
+            'inventory_transfers' => ['inventory.stock_transfer'],
+            'procurement_orders' => ['procurement.purchase_order'],
+            'procurement_by_supplier' => ['procurement.purchase_order'],
+            'finance_pnl' => ['accounting.profit_loss'],
+            'finance_cashflow' => ['accounting.cash_accounts'],
+            'finance_ar_ap' => ['accounting.receivables_payables'],
+            'finance_tax' => ['tax.basic_tax'],
+        ];
+
         $reportCatalog = (array) config('experience.report_catalog', []);
         $rawReports = (array) ($profile['reports'] ?? array_keys($reportCatalog));
-        $visibleReports = array_values(array_filter($rawReports, static function (string $reportId) use ($reportCatalog, $modulesMap, $effectiveRole): bool {
+        $visibleReports = array_values(array_filter($rawReports, static function (string $reportId) use ($reportCatalog, $reportFeatureMap, $hasAnyFeature, $modulesMap, $effectiveRole): bool {
             $meta = $reportCatalog[$reportId] ?? null;
             if (!is_array($meta)) {
                 return false;
@@ -356,6 +410,10 @@ class ExperienceConfigurationService
             $allowedRoles = (array) ($meta['allowed_roles'] ?? []);
             if (!empty($allowedRoles) && !in_array($effectiveRole, $allowedRoles, true)) {
                 return false;
+            }
+
+            if (isset($reportFeatureMap[$reportId])) {
+                return $hasAnyFeature($reportFeatureMap[$reportId]);
             }
 
             $reqEntitlement = $meta['required_entitlement'] ?? null;
@@ -413,6 +471,16 @@ class ExperienceConfigurationService
             'entitlements' => [
                 'lifecycle_state' => $entitlements['lifecycle_state'] ?? 'active',
                 'modules' => $modulesMap,
+                'effective_features' => $effectiveFeatures,
+                'features' => collect($featuresMap)->map(static fn (array $f) => [
+                    'feature_key' => $f['feature_key'],
+                    'is_enabled' => (bool) ($f['enabled'] ?? false),
+                    'feature_type' => $f['feature_type'] ?? 'plan',
+                    'source' => array_values(array_unique(array_map(
+                        static fn (array $s) => (string) ($s['source'] ?? 'unknown'),
+                        (array) ($f['sources'] ?? [])
+                    ))),
+                ])->all(),
                 'plan' => $entitlements['plan'] ?? null,
             ],
             'permissions' => [

@@ -94,8 +94,9 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     enableMultiUnit,
   } = usePosStore();
 
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canMultiUnit = hasFeature('catalog.multi_unit');
 
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [showSimpleOptions, setShowSimpleOptions] = useState(false);
@@ -1046,8 +1047,9 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
             {/* Multi-Satuan Selector Pills & Quantity Controls */}
             <div className="pt-2 border-t border-slate-200/50 flex items-center justify-between gap-2">
               <div className="flex items-center space-x-1 flex-wrap gap-y-1">
-                {(!isSimpleMode && enableMultiUnit && item.available_units && item.available_units.length > 0) ||
-                (isSimpleMode && enableMultiUnit && item.available_units && item.available_units.length > 1) ? (
+                {canMultiUnit &&
+                ((!isSimpleMode && enableMultiUnit && item.available_units && item.available_units.length > 0) ||
+                  (isSimpleMode && enableMultiUnit && item.available_units && item.available_units.length > 1)) ? (
                   item.available_units.map((u) => {
                     const isUnitActive = (item.unit_name || 'Pcs') === u.unit_name;
                     return (

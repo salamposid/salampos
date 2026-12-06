@@ -24,6 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'tenant' => \App\Core\Tenancy\IdentifyTenant::class,
             'branch' => \App\Core\Tenancy\EnforceBranchScope::class,
             'role' => \App\Core\Authorization\EnsureTenantRole::class,
+            'feature' => \App\Core\Authorization\EnsureTenantFeature::class,
         ]);
 
         // Tolak header X-Tenant-ID yang menunjuk tenant di luar keanggotaan user

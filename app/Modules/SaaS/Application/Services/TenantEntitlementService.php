@@ -3,7 +3,9 @@
 namespace App\Modules\SaaS\Application\Services;
 
 use Carbon\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class TenantEntitlementService
 {
@@ -87,20 +89,66 @@ class TenantEntitlementService
             : 10;
         $baseCashiers = $subscription ? (int) ($entitlements['max_cashiers'] ?? 2) : 20;
         $baseProducts = $subscription ? (int) ($entitlements['max_products'] ?? 0) : 0; // 0 = unlimited
+        $baseStaff = $subscription ? (int) ($entitlements['max_staff'] ?? 0) : 0; // 0 = unlimited unless configured
         $graceDays = $subscription
             ? max(0, (int) ($entitlements['grace_period_days'] ?? self::DEFAULT_GRACE_PERIOD_DAYS))
             : self::DEFAULT_GRACE_PERIOD_DAYS;
 
-        $maxBranches = $baseBranches + $extraBranches;
-        $maxWarehouses = $baseWarehouses > 0 ? ($baseWarehouses + $extraWarehouses) : 0;
-        $maxCashiers = $baseCashiers + $extraCashiers;
-        $maxProducts = $baseProducts > 0 ? ($baseProducts + $extraProducts) : 0;
+        $capacityResolution = $this->resolveCapacityAddonDeltas($tenantId);
+        $capacityDeltas = $capacityResolution['deltas'];
+        $replacesLegacyKeys = $capacityResolution['replaces_legacy_keys'];
+        $quotaOverrideDeltas = $this->getQuotaOverrideDeltas($tenantId);
+
+        if (!empty($replacesLegacyKeys['max_branches'])) {
+            $extraBranches = 0;
+        }
+        if (!empty($replacesLegacyKeys['max_warehouses'])) {
+            $extraWarehouses = 0;
+        }
+        if (!empty($replacesLegacyKeys['max_cashiers'])) {
+            $extraCashiers = 0;
+        }
+        if (!empty($replacesLegacyKeys['max_products'])) {
+            $extraProducts = 0;
+        }
+
+        $addonBranches = (int) round($capacityDeltas['max_branches'] ?? 0);
+        $addonWarehouses = (int) round($capacityDeltas['max_warehouses'] ?? 0);
+        $addonCashiers = (int) round($capacityDeltas['max_cashiers'] ?? 0);
+        $addonProducts = (int) round($capacityDeltas['max_products'] ?? 0);
+        $addonStaff = (int) round($capacityDeltas['max_staff'] ?? 0);
+
+        $overrideBranches = (int) round($quotaOverrideDeltas['max_branches'] ?? 0);
+        $overrideWarehouses = (int) round($quotaOverrideDeltas['max_warehouses'] ?? 0);
+        $overrideCashiers = (int) round($quotaOverrideDeltas['max_cashiers'] ?? 0);
+        $overrideProducts = (int) round($quotaOverrideDeltas['max_products'] ?? 0);
+        $overrideStaff = (int) round($quotaOverrideDeltas['max_staff'] ?? 0);
+
+        $maxBranches = max(0, $baseBranches + $extraBranches + $addonBranches + $overrideBranches);
+        $maxWarehouses = $baseWarehouses > 0
+            ? max(0, $baseWarehouses + $extraWarehouses + $addonWarehouses + $overrideWarehouses)
+            : 0;
+        $maxCashiers = max(0, $baseCashiers + $extraCashiers + $addonCashiers + $overrideCashiers);
+        $maxProducts = $baseProducts > 0
+            ? max(0, $baseProducts + $extraProducts + $addonProducts + $overrideProducts)
+            : 0;
+        $maxStaff = ($baseStaff > 0 || $addonStaff > 0 || $overrideStaff !== 0)
+            ? max(0, $baseStaff + $addonStaff + $overrideStaff)
+            : 0;
 
         $usedBranches = DB::table('branches')->where('tenant_id', $tenantId)->count();
         $usedWarehouses = DB::table('warehouses')->where('tenant_id', $tenantId)->count();
-        $usedCashiers = DB::table('tenant_users')
-            ->where('tenant_id', $tenantId)
-            ->where('membership_status', 'active')
+        $usedCashiers = DB::table('tenant_users as tu')
+            ->join('users as u', 'u.id', '=', 'tu.user_id')
+            ->where('tu.tenant_id', $tenantId)
+            ->where('tu.membership_status', 'active')
+            ->whereRaw("LOWER(COALESCE(u.role, '')) = 'cashier'")
+            ->count();
+        $usedStaff = DB::table('tenant_users as tu')
+            ->join('users as u', 'u.id', '=', 'tu.user_id')
+            ->where('tu.tenant_id', $tenantId)
+            ->where('tu.membership_status', 'active')
+            ->whereRaw("LOWER(COALESCE(u.role, '')) != 'cashier'")
             ->count();
         $usedProducts = DB::table('products')->where('tenant_id', $tenantId)->count();
 
@@ -112,8 +160,9 @@ class TenantEntitlementService
         if ($tenant && $tenant->status === 'suspended') {
             $lifecycleState = 'suspended';
         } elseif ($subscription) {
-            if ($subscription->status === 'suspended') {
+            if (in_array((string) $subscription->status, ['suspended', 'expired', 'cancelled'], true)) {
                 $lifecycleState = 'suspended';
+                $daysRemaining = 0;
             } elseif (!empty($subscription->end_date)) {
                 $end = Carbon::parse($subscription->end_date);
                 $graceEnd = $end->copy()->addDays($graceDays);
@@ -186,6 +235,9 @@ class TenantEntitlementService
                 'max_products' => $maxProducts,
                 'used_products' => $usedProducts,
                 'addon_extra_products' => $extraProducts,
+                'max_staff' => $maxStaff,
+                'used_staff' => $usedStaff,
+                'addon_extra_staff' => 0,
             ],
             'modules' => $modulesMap,
         ];
@@ -240,6 +292,599 @@ class TenantEntitlementService
             ];
         }
 
+        if ($resource === 'staff' && $q['max_staff'] > 0 && $q['used_staff'] >= $q['max_staff']) {
+            return [
+                'code' => 'ERR_QUOTA_STAFF_EXCEEDED',
+                'title' => 'Kuota Staf Tercapai',
+                'message' => "Batas maksimal staf non-kasir untuk paket Anda adalah {$q['max_staff']} akun (terpakai {$q['used_staff']}). Silakan upgrade paket atau tambah Add-On staf.",
+            ];
+        }
+
         return null;
+    }
+
+    /**
+     * Cek apakah tenant memiliki akses efektif terhadap sebuah feature_key.
+     */
+    public function hasFeature(int $tenantId, string $featureKey): bool
+    {
+        $details = $this->getEntitlementDetails($tenantId);
+
+        return (bool) ($details['features'][$featureKey]['enabled'] ?? false);
+    }
+
+    /**
+     * Daftar feature_key yang efektif aktif untuk tenant (sudah terdeduplikasi).
+     *
+     * @return array<int, string>
+     */
+    public function getFeatures(int $tenantId): array
+    {
+        $details = $this->getEntitlementDetails($tenantId);
+
+        return $details['effective_features'];
+    }
+
+    /**
+     * Kembalikan detail sumber entitlement untuk satu feature_key pada tenant.
+     */
+    public function getFeatureSources(int $tenantId, string $featureKey): array
+    {
+        $details = $this->getEntitlementDetails($tenantId);
+
+        return $details['features'][$featureKey] ?? [
+            'feature_key' => $featureKey,
+            'enabled' => false,
+            'feature_type' => null,
+            'is_core' => false,
+            'is_active' => false,
+            'sources' => [],
+            'revoked_by_override' => false,
+            'blocked_reason' => 'unknown_feature',
+        ];
+    }
+
+    /**
+     * Kembalikan nilai kuota efektif untuk quota_key tertentu.
+     */
+    public function getQuota(int $tenantId, string $quotaKey): int|float
+    {
+        $summary = $this->getQuotasSummary($tenantId);
+
+        return $summary[$quotaKey]['effective'] ?? 0;
+    }
+
+    /**
+     * Ringkasan seluruh kuota efektif tenant beserta rincian sumbernya
+     * (base_plan, capacity_addons, legacy_settings_extra, override_adjustment, effective).
+     */
+    public function getQuotasSummary(int $tenantId): array
+    {
+        $subscription = $this->getLatestSubscription($tenantId);
+        $planEntitlements = $subscription
+            ? DB::table('plan_entitlements')
+                ->where('subscription_plan_id', $subscription->subscription_plan_id)
+                ->pluck('entitlement_value', 'entitlement_key')
+            : collect();
+
+        $legacyMap = [
+            'max_branches' => 'addon_extra_branches',
+            'max_warehouses' => 'addon_extra_warehouses',
+            'max_cashiers' => 'addon_extra_cashiers',
+            'max_products' => 'addon_extra_products',
+        ];
+
+        $legacySettings = DB::table('tenant_settings')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('setting_key', array_values($legacyMap))
+            ->pluck('setting_value', 'setting_key');
+
+        $capacityResolution = $this->resolveCapacityAddonDeltas($tenantId);
+        $capacityDeltas = $capacityResolution['deltas'];
+        $replacesLegacyKeys = $capacityResolution['replaces_legacy_keys'];
+        $overrideDeltas = $this->getQuotaOverrideDeltas($tenantId);
+
+        $defaultBases = [
+            'max_branches' => $subscription ? 1 : 10,
+            'max_warehouses' => $subscription ? max(1, (int) ($planEntitlements['max_branches'] ?? 1)) : 10,
+            'max_cashiers' => $subscription ? 2 : 20,
+            'max_products' => 0,
+            'max_staff' => 0,
+            'max_storage_gb' => 0,
+            'max_api_requests' => 0,
+            'max_transactions' => 0,
+        ];
+
+        $meteringReadyKeys = [
+            'max_branches' => true,
+            'max_warehouses' => true,
+            'max_cashiers' => true,
+            'max_products' => true,
+            'max_staff' => true,
+            'max_storage_gb' => false,
+            'max_api_requests' => false,
+            'max_transactions' => false,
+        ];
+
+        $allKeys = collect(array_keys($defaultBases))
+            ->merge($planEntitlements->keys()->filter(fn ($k) => str_starts_with((string) $k, 'max_')))
+            ->merge(array_keys($capacityDeltas))
+            ->merge(array_keys($overrideDeltas))
+            ->unique()
+            ->values();
+
+        $summary = [];
+        foreach ($allKeys as $key) {
+            $base = $subscription && isset($planEntitlements[$key])
+                ? $this->toNumeric($planEntitlements[$key])
+                : ($defaultBases[$key] ?? 0);
+
+            $legacyKey = $legacyMap[$key] ?? null;
+            $legacyExtra = ($legacyKey && empty($replacesLegacyKeys[$key]))
+                ? max(0, (int) ($legacySettings[$legacyKey] ?? 0))
+                : 0;
+            $addonExtra = $capacityDeltas[$key] ?? 0;
+            $overrideAdj = $overrideDeltas[$key] ?? 0;
+
+            $isUnlimited = in_array($key, ['max_warehouses', 'max_products', 'max_staff'], true)
+                && $base == 0
+                && $addonExtra == 0
+                && $overrideAdj == 0;
+
+            $rawEffective = $isUnlimited
+                ? 0
+                : max(0, $base + $legacyExtra + $addonExtra + $overrideAdj);
+
+            $summary[$key] = [
+                'quota_key' => $key,
+                'base_plan' => $this->normalizeNumber($base),
+                'capacity_addons' => $this->normalizeNumber($addonExtra),
+                'legacy_settings_extra' => $legacyExtra,
+                'override_adjustment' => $this->normalizeNumber($overrideAdj),
+                'is_unlimited' => $isUnlimited,
+                'metering_ready' => $meteringReadyKeys[$key] ?? false,
+                'effective' => $this->normalizeNumber($rawEffective),
+            ];
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Hitung seluruh Effective Entitlements (Core + Plan + Add-on + Dependencies + Overrides + Quotas + Legacy fallback).
+     */
+    public function getEntitlementDetails(int $tenantId): array
+    {
+        $legacy = $this->getEffectiveEntitlements($tenantId);
+        $subscription = $this->getLatestSubscription($tenantId);
+        $lifecycleState = $legacy['lifecycle_state'];
+        $planIsUsable = $subscription !== null
+            && in_array($lifecycleState, ['active', 'trial', 'grace_period'], true)
+            && !in_array((string) $subscription->status, ['cancelled', 'expired', 'suspended'], true);
+
+        $allFeatures = Schema::hasTable('features')
+            ? DB::table('features')->orderBy('id')->get()
+            : collect();
+
+        $planFeatureIds = ($planIsUsable && Schema::hasTable('plan_features'))
+            ? DB::table('plan_features')
+                ->where('subscription_plan_id', $subscription->subscription_plan_id)
+                ->where('is_enabled', true)
+                ->pluck('feature_id')
+                ->all()
+            : [];
+        $hasPlanFeatureRules = $planIsUsable && Schema::hasTable('plan_features')
+            && DB::table('plan_features')
+                ->where('subscription_plan_id', $subscription->subscription_plan_id)
+                ->exists();
+        $planFeatureSet = array_flip($planFeatureIds);
+
+        $addonResolution = $this->resolveTenantAddons($tenantId);
+        $addonFeatureSources = $addonResolution['feature_sources'];
+
+        $activeOverrides = $this->getActiveOverrides($tenantId);
+        $grantOverrides = $activeOverrides
+            ->where('override_type', 'feature_grant')
+            ->groupBy('target_key');
+        $revokeOverrides = $activeOverrides
+            ->where('override_type', 'feature_revoke')
+            ->groupBy('target_key');
+
+        $featuresMap = [];
+        $effectiveFeatures = [];
+
+        foreach ($allFeatures as $feature) {
+            $key = $feature->feature_key;
+            $sources = [];
+
+            $isEligible = (bool) $feature->is_active && $feature->feature_type !== 'future';
+
+            if ($isEligible && (bool) $feature->is_core) {
+                $sources[] = [
+                    'source' => 'core',
+                    'label' => 'Core System',
+                ];
+            }
+
+            if ($isEligible && isset($planFeatureSet[$feature->id])) {
+                $sources[] = [
+                    'source' => 'plan',
+                    'plan_code' => $subscription->plan_code,
+                    'plan_name' => $subscription->plan_name,
+                ];
+            } elseif ($isEligible && $planIsUsable && !$hasPlanFeatureRules && !(bool) $feature->is_core) {
+                $sources[] = [
+                    'source' => 'legacy_plan_fallback',
+                    'plan_code' => $subscription->plan_code,
+                    'plan_name' => $subscription->plan_name,
+                ];
+            }
+
+            if ($isEligible && isset($addonFeatureSources[$feature->id])) {
+                foreach ($addonFeatureSources[$feature->id] as $addonSrc) {
+                    $sources[] = $addonSrc;
+                }
+            }
+
+            if ($isEligible && $grantOverrides->has($key)) {
+                foreach ($grantOverrides->get($key) as $ov) {
+                    $sources[] = [
+                        'source' => 'override',
+                        'override_id' => (int) $ov->id,
+                        'override_type' => 'feature_grant',
+                        'reason' => $ov->reason,
+                        'starts_at' => $ov->starts_at,
+                        'expires_at' => $ov->expires_at,
+                    ];
+                }
+            }
+
+            $revokedByOverride = false;
+            if ($revokeOverrides->has($key)) {
+                $revokedByOverride = true;
+                foreach ($revokeOverrides->get($key) as $ov) {
+                    $sources[] = [
+                        'source' => 'override',
+                        'override_id' => (int) $ov->id,
+                        'override_type' => 'feature_revoke',
+                        'reason' => $ov->reason,
+                        'starts_at' => $ov->starts_at,
+                        'expires_at' => $ov->expires_at,
+                    ];
+                }
+            }
+
+            $blockedReason = null;
+            if ($feature->feature_type === 'future') {
+                $blockedReason = 'future_feature';
+            } elseif (!(bool) $feature->is_active) {
+                $blockedReason = 'inactive_feature';
+            } elseif ($revokedByOverride) {
+                $blockedReason = 'revoked_by_override';
+            }
+
+            $hasGrantSource = collect($sources)->contains(function ($s) {
+                return ($s['source'] ?? '') !== 'override' || ($s['override_type'] ?? '') === 'feature_grant';
+            });
+
+            $enabled = $isEligible && !$revokedByOverride && $hasGrantSource;
+
+            if ($enabled) {
+                $effectiveFeatures[] = $key;
+            }
+
+            $featuresMap[$key] = [
+                'feature_key' => $key,
+                'name' => $feature->name,
+                'feature_type' => $feature->feature_type,
+                'is_core' => (bool) $feature->is_core,
+                'is_active' => (bool) $feature->is_active,
+                'enabled' => $enabled,
+                'sources' => $sources,
+                'revoked_by_override' => $revokedByOverride,
+                'blocked_reason' => $blockedReason,
+            ];
+        }
+
+        sort($effectiveFeatures);
+
+        $hasPlanModuleRules = $subscription
+            ? DB::table('plan_modules')->where('subscription_plan_id', $subscription->subscription_plan_id)->exists()
+            : false;
+
+        return [
+            'tenant_id' => $tenantId,
+            'lifecycle_state' => $lifecycleState,
+            'plan' => $legacy['plan'],
+            'effective_features' => $effectiveFeatures,
+            'features' => $featuresMap,
+            'addons' => $addonResolution['addons'],
+            'quotas' => $this->getQuotasSummary($tenantId),
+            'overrides' => $activeOverrides->map(fn ($ov) => [
+                'id' => (int) $ov->id,
+                'override_type' => $ov->override_type,
+                'target_key' => $ov->target_key,
+                'value' => $ov->value !== null ? $this->normalizeNumber((float) $ov->value) : null,
+                'reason' => $ov->reason,
+                'starts_at' => $ov->starts_at,
+                'expires_at' => $ov->expires_at,
+            ])->values()->all(),
+            'legacy_fallback' => [
+                'used_plan_modules_fallback' => !$hasPlanModuleRules,
+                'modules' => $legacy['modules'],
+            ],
+        ];
+    }
+
+    private function getLatestSubscription(int $tenantId): ?object
+    {
+        return DB::table('tenant_subscriptions as ts')
+            ->leftJoin('subscription_plans as sp', 'sp.id', '=', 'ts.subscription_plan_id')
+            ->where('ts.tenant_id', $tenantId)
+            ->orderByDesc('ts.id')
+            ->select(
+                'ts.*',
+                'sp.code as plan_code',
+                'sp.name as plan_name',
+                'sp.price_monthly',
+                'sp.price_yearly'
+            )
+            ->first();
+    }
+
+    private function getActiveTenantAddonsRaw(int $tenantId): Collection
+    {
+        if (!Schema::hasTable('tenant_addons') || !Schema::hasTable('addon_products')) {
+            return collect();
+        }
+
+        $now = now();
+
+        return DB::table('tenant_addons as ta')
+            ->join('addon_products as ap', 'ap.id', '=', 'ta.addon_product_id')
+            ->where('ta.tenant_id', $tenantId)
+            ->where('ta.status', 'active')
+            ->where('ap.is_active', true)
+            ->where(function ($q) use ($now) {
+                $q->whereNull('ta.starts_at')->orWhere('ta.starts_at', '<=', $now);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('ta.expires_at')->orWhere('ta.expires_at', '>=', $now);
+            })
+            ->select(
+                'ta.id as tenant_addon_id',
+                'ta.addon_product_id',
+                'ta.quantity',
+                'ta.metadata as tenant_addon_metadata',
+                'ta.starts_at',
+                'ta.expires_at',
+                'ap.addon_code',
+                'ap.name as addon_name',
+                'ap.addon_type'
+            )
+            ->get();
+    }
+
+    /**
+     * Resolusi add-on aktif tenant beserta validasi dependency (`requires` vs `recommended`).
+     */
+    private function resolveTenantAddons(int $tenantId): array
+    {
+        $rawAddons = $this->getActiveTenantAddonsRaw($tenantId);
+        if ($rawAddons->isEmpty()) {
+            return [
+                'addons' => [],
+                'valid_addon_ids' => [],
+                'feature_sources' => [],
+            ];
+        }
+
+        $assignedIds = $rawAddons->pluck('addon_product_id')->unique()->values()->all();
+
+        $dependencies = Schema::hasTable('addon_dependencies')
+            ? DB::table('addon_dependencies as ad')
+                ->join('addon_products as req', 'req.id', '=', 'ad.required_addon_product_id')
+                ->whereIn('ad.addon_product_id', $assignedIds)
+                ->select(
+                    'ad.addon_product_id',
+                    'ad.required_addon_product_id',
+                    'ad.dependency_type',
+                    'req.addon_code as required_addon_code',
+                    'req.name as required_addon_name',
+                    'req.is_active as required_is_active'
+                )
+                ->get()
+                ->groupBy('addon_product_id')
+            : collect();
+
+        // Iteratively resolve valid add-ons so chained `requires` dependencies work deterministically
+        $validSet = array_flip($assignedIds);
+        $changed = true;
+        while ($changed) {
+            $changed = false;
+            foreach (array_keys($validSet) as $addonId) {
+                $reqs = ($dependencies->get($addonId) ?? collect())
+                    ->where('dependency_type', 'requires');
+
+                foreach ($reqs as $req) {
+                    if (!isset($validSet[$req->required_addon_product_id]) || !(bool) $req->required_is_active) {
+                        unset($validSet[$addonId]);
+                        $changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        $validAddonIds = array_keys($validSet);
+        $featureSources = [];
+
+        if (!empty($validAddonIds) && Schema::hasTable('addon_entitlements')) {
+            $entitlementRows = DB::table('addon_entitlements as ae')
+                ->join('addon_products as ap', 'ap.id', '=', 'ae.addon_product_id')
+                ->whereIn('ae.addon_product_id', $validAddonIds)
+                ->where('ae.entitlement_type', 'feature')
+                ->whereNotNull('ae.feature_id')
+                ->select('ae.feature_id', 'ap.id as addon_product_id', 'ap.addon_code', 'ap.name as addon_name')
+                ->get();
+
+            foreach ($entitlementRows as $row) {
+                $featureSources[$row->feature_id][] = [
+                    'source' => 'addon',
+                    'addon_product_id' => (int) $row->addon_product_id,
+                    'addon_code' => $row->addon_code,
+                    'addon_name' => $row->addon_name,
+                ];
+            }
+        }
+
+        $addonsSummary = $rawAddons->map(function ($row) use ($dependencies, $validSet) {
+            $deps = $dependencies->get($row->addon_product_id) ?? collect();
+            $missingReqs = $deps->where('dependency_type', 'requires')
+                ->filter(fn ($d) => !isset($validSet[$d->required_addon_product_id]) || !(bool) $d->required_is_active)
+                ->map(fn ($d) => [
+                    'addon_code' => $d->required_addon_code,
+                    'addon_name' => $d->required_addon_name,
+                ])
+                ->values()
+                ->all();
+
+            $recommended = $deps->where('dependency_type', 'recommended')
+                ->map(fn ($d) => [
+                    'addon_code' => $d->required_addon_code,
+                    'addon_name' => $d->required_addon_name,
+                    'is_active_on_tenant' => isset($validSet[$d->required_addon_product_id]),
+                ])
+                ->values()
+                ->all();
+
+            return [
+                'tenant_addon_id' => (int) $row->tenant_addon_id,
+                'addon_product_id' => (int) $row->addon_product_id,
+                'addon_code' => $row->addon_code,
+                'addon_name' => $row->addon_name,
+                'addon_type' => $row->addon_type,
+                'quantity' => (int) $row->quantity,
+                'dependency_status' => empty($missingReqs) ? 'satisfied' : 'blocked',
+                'missing_requirements' => $missingReqs,
+                'recommended_addons' => $recommended,
+                'starts_at' => $row->starts_at,
+                'expires_at' => $row->expires_at,
+            ];
+        })->values()->all();
+
+        return [
+            'addons' => $addonsSummary,
+            'valid_addon_ids' => $validAddonIds,
+            'feature_sources' => $featureSources,
+        ];
+    }
+
+    /**
+     * @return array{deltas: array<string, float>, replaces_legacy_keys: array<string, bool>}
+     */
+    private function resolveCapacityAddonDeltas(int $tenantId): array
+    {
+        $rawAddons = $this->getActiveTenantAddonsRaw($tenantId)
+            ->where('addon_type', 'capacity');
+
+        if ($rawAddons->isEmpty() || !Schema::hasTable('addon_entitlements')) {
+            return [
+                'deltas' => [],
+                'replaces_legacy_keys' => [],
+            ];
+        }
+
+        $addonIds = $rawAddons->pluck('addon_product_id')->unique()->values()->all();
+        $qtyByAddonId = $rawAddons->groupBy('addon_product_id')
+            ->map(fn ($rows) => (int) $rows->sum('quantity'));
+
+        $replacesLegacyByAddonId = $rawAddons->groupBy('addon_product_id')
+            ->map(function ($rows) {
+                return $rows->contains(function ($r) {
+                    $meta = is_string($r->tenant_addon_metadata ?? null)
+                        ? json_decode($r->tenant_addon_metadata, true)
+                        : ($r->tenant_addon_metadata ?? []);
+
+                    return !empty($meta['replaces_legacy_setting']);
+                });
+            });
+
+        $entitlements = DB::table('addon_entitlements')
+            ->whereIn('addon_product_id', $addonIds)
+            ->where('entitlement_type', 'quota')
+            ->get();
+
+        $deltas = [];
+        $replacesLegacyKeys = [];
+        foreach ($entitlements as $ent) {
+            $qty = $qtyByAddonId[$ent->addon_product_id] ?? 1;
+            $val = (float) ($ent->entitlement_value ?? 0) * $qty;
+            $deltas[$ent->entitlement_key] = ($deltas[$ent->entitlement_key] ?? 0.0) + $val;
+
+            if (!empty($replacesLegacyByAddonId[$ent->addon_product_id])) {
+                $replacesLegacyKeys[$ent->entitlement_key] = true;
+            }
+        }
+
+        return [
+            'deltas' => $deltas,
+            'replaces_legacy_keys' => $replacesLegacyKeys,
+        ];
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private function getCapacityAddonDeltas(int $tenantId): array
+    {
+        return $this->resolveCapacityAddonDeltas($tenantId)['deltas'];
+    }
+
+    private function getActiveOverrides(int $tenantId): Collection
+    {
+        if (!Schema::hasTable('tenant_entitlement_overrides')) {
+            return collect();
+        }
+
+        $now = now();
+
+        return DB::table('tenant_entitlement_overrides')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->where(function ($q) use ($now) {
+                $q->whereNull('starts_at')->orWhere('starts_at', '<=', $now);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>=', $now);
+            })
+            ->orderBy('id')
+            ->get();
+    }
+
+    /**
+     * @return array<string, float>
+     */
+    private function getQuotaOverrideDeltas(int $tenantId): array
+    {
+        $overrides = $this->getActiveOverrides($tenantId)
+            ->where('override_type', 'quota_adjustment');
+
+        $deltas = [];
+        foreach ($overrides as $ov) {
+            $deltas[$ov->target_key] = ($deltas[$ov->target_key] ?? 0.0) + (float) ($ov->value ?? 0);
+        }
+
+        return $deltas;
+    }
+
+    private function toNumeric(mixed $value): float
+    {
+        return is_numeric($value) ? (float) $value : 0.0;
+    }
+
+    private function normalizeNumber(float $value): int|float
+    {
+        return fmod($value, 1.0) === 0.0 ? (int) $value : round($value, 4);
     }
 }

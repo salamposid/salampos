@@ -2,11 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class MultiWarehouseAndReorderPointTest extends TestCase
 {
+    use DatabaseTransactions;
+
     protected string $token;
     protected int $tenantId = 1;
 
@@ -14,14 +18,11 @@ class MultiWarehouseAndReorderPointTest extends TestCase
     {
         parent::setUp();
 
-        // Autentikasi owner
-        $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'owner@salampos.id',
-            'password' => 'password123',
-        ]);
+        $user = User::where('email', 'owner@salampos.id')->first()
+            ?? User::where('tenant_id', $this->tenantId)->whereIn('role', ['owner', 'admin'])->firstOrFail();
 
-        $response->assertStatus(200);
-        $this->token = $response->json('data.token');
+        $this->tenantId = (int) ($user->tenant_id ?? 1);
+        $this->token = $user->createToken('test-multi-wh')->plainTextToken;
     }
 
     /**

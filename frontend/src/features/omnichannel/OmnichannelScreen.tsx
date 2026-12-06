@@ -45,6 +45,7 @@ import { getCachedStoreSettings, storeSettingsService, type StoreBranch } from '
 import { usePosStore } from '../../stores/usePosStore';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { MarketplacePriceSimulatorModal } from './MarketplacePriceSimulatorModal';
+import { useExperience } from '../../hooks/useExperience';
 import {
   getBaseDomain,
   getStorefrontDisplayHost,
@@ -53,7 +54,17 @@ import {
 
 export const OmnichannelScreen: React.FC = () => {
   const { activeBranchId } = usePosStore();
-  const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'omni_settings'>('orders');
+  const { hasFeature } = useExperience();
+  const canOrderQueue = hasFeature('omnichannel.order_queue');
+  const canOnlineStore = hasFeature('omnichannel.online_store');
+  const canMarketplace = hasFeature('omnichannel.marketplace_sync');
+
+  const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'omni_settings'>(() => {
+    if (hasFeature('omnichannel.order_queue')) return 'orders';
+    if (hasFeature('omnichannel.online_store')) return 'store_settings';
+    if (hasFeature('omnichannel.marketplace_sync')) return 'channels';
+    return 'omni_settings';
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -167,15 +178,15 @@ export const OmnichannelScreen: React.FC = () => {
       const effectiveQuery = queryOverride !== undefined ? queryOverride : searchQuery;
       const [orderData, channelData, accountData, logData, storeData, whData, settingsRes, pmList, wsCatalog] =
         await Promise.all([
-          omnichannelService.getOrders(statusFilter, effectiveQuery),
-          omnichannelService.getChannels(),
-          omnichannelService.getAccounts().catch(() => []),
-          omnichannelService.getSyncLogs().catch(() => []),
-          omnichannelService.getStore(),
+          canOrderQueue ? omnichannelService.getOrders(statusFilter, effectiveQuery) : Promise.resolve([]),
+          canMarketplace ? omnichannelService.getChannels() : Promise.resolve([]),
+          canMarketplace ? omnichannelService.getAccounts().catch(() => []) : Promise.resolve([]),
+          canMarketplace ? omnichannelService.getSyncLogs().catch(() => []) : Promise.resolve([]),
+          canOnlineStore ? omnichannelService.getStore() : Promise.resolve(null),
           inventoryService.getWarehouses(),
           omnichannelService.getSettings().catch(() => null),
           posService.getPaymentMethods(),
-          omnichannelService.getWebstoreCatalog().catch(() => null),
+          canOnlineStore ? omnichannelService.getWebstoreCatalog().catch(() => null) : Promise.resolve(null),
         ]);
 
       setOrders(orderData);
@@ -228,11 +239,23 @@ export const OmnichannelScreen: React.FC = () => {
   };
 
   useEffect(() => {
+    const allowed: Array<'orders' | 'channels' | 'store_settings' | 'omni_settings'> = [];
+    if (canOrderQueue) allowed.push('orders');
+    if (canMarketplace) allowed.push('channels');
+    if (canOnlineStore) allowed.push('store_settings');
+    allowed.push('omni_settings');
+
+    if (!allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [activeTab, canOrderQueue, canMarketplace, canOnlineStore]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       loadData();
     }, 250);
     return () => clearTimeout(timer);
-  }, [statusFilter, searchQuery]);
+  }, [statusFilter, searchQuery, canOrderQueue, canMarketplace, canOnlineStore]);
 
   const showNotification = (msg: string) => {
     setNotification(msg);
@@ -602,7 +625,9 @@ export const OmnichannelScreen: React.FC = () => {
               <span>Omnichannel &amp; Toko Online</span>
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Sinkronisasi pesanan Shopee, Tokopedia, TikTok Shop, Toko Online Mandiri, dan alokasi stok fisik gudang.
+              {canMarketplace
+                ? 'Kelola pesanan online, etalase Toko Online Mandiri, pemetaan SKU kanal, dan log sinkronisasi stok gudang.'
+                : 'Kelola etalase Toko Online Mandiri, antrean pesanan online, dan alokasi stok fisik gudang.'}
             </p>
           </div>
 
@@ -616,68 +641,78 @@ export const OmnichannelScreen: React.FC = () => {
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
             </button>
 
-            <a
-              href={getStorefrontUrl(storeSlug)}
-              target="_blank"
-              rel="noreferrer"
-              className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all"
-            >
-              <ExternalLink className="w-4 h-4 text-slate-500 shrink-0" />
-              <span>Kunjungi Storefront</span>
-            </a>
+            {canOnlineStore && (
+              <a
+                href={getStorefrontUrl(storeSlug)}
+                target="_blank"
+                rel="noreferrer"
+                className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all"
+              >
+                <ExternalLink className="w-4 h-4 text-slate-500 shrink-0" />
+                <span>Kunjungi Storefront</span>
+              </a>
+            )}
 
-            <button
-              onClick={handleSyncNow}
-              disabled={isSyncing}
-              className="h-9 px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer disabled:opacity-60"
-            >
-              <RefreshCw className={`w-4 h-4 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Marketplace'}</span>
-            </button>
+            {canMarketplace && (
+              <button
+                onClick={handleSyncNow}
+                disabled={isSyncing}
+                className="h-9 px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-4 h-4 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Menyinkronkan...' : 'Catat Sinkronisasi Lokal'}</span>
+              </button>
+            )}
           </div>
         </div>
 
         {/* Tab Switcher & Filter Bar */}
         <div className="space-y-3">
           <div className="inline-flex flex-wrap bg-white p-1 rounded-2xl border border-slate-200 shadow-2xs gap-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab('orders')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'orders'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span className="tabular-nums">Pesanan Online ({orders.length})</span>
-            </button>
+            {canOrderQueue && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('orders')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'orders'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span className="tabular-nums">Pesanan Online ({orders.length})</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('channels')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'channels'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Globe className="w-4 h-4" />
-              <span className="tabular-nums">Saluran &amp; Marketplace ({channels.length})</span>
-            </button>
+            {canMarketplace && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('channels')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'channels'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Globe className="w-4 h-4" />
+                <span className="tabular-nums">Kanal &amp; Pemetaan SKU ({channels.length})</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              onClick={() => setActiveTab('store_settings')}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
-                activeTab === 'store_settings'
-                  ? 'bg-[#0D9488] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Store className="w-4 h-4" />
-              <span>Pengaturan Storefront</span>
-            </button>
+            {canOnlineStore && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('store_settings')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'store_settings'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Store className="w-4 h-4" />
+                <span>Pengaturan Storefront</span>
+              </button>
+            )}
 
             <button
               type="button"

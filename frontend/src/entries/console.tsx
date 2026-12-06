@@ -7,6 +7,9 @@ import { PlatformAdminLayout } from '../features/platform/PlatformAdminLayout';
 import { PlatformDashboardScreen } from '../features/platform/PlatformDashboardScreen';
 import { TenantDirectoryScreen } from '../features/platform/TenantDirectoryScreen';
 import { SubscriptionPlansScreen } from '../features/platform/SubscriptionPlansScreen';
+import { PlatformCatalogScreen } from '../features/platform/PlatformCatalogScreen';
+import { PlatformSubscriptionsScreen } from '../features/platform/PlatformSubscriptionsScreen';
+import { PlatformEntitlementInspectorScreen } from '../features/platform/PlatformEntitlementInspectorScreen';
 import { PlatformBillingScreen } from '../features/platform/PlatformBillingScreen';
 import { PlatformFinanceScreen } from '../features/platform/PlatformFinanceScreen';
 import { PlatformAnnouncementsScreen } from '../features/platform/PlatformAnnouncementsScreen';
@@ -137,9 +140,15 @@ const ConsoleApp: React.FC = () => {
         {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
         {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
         {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
+        {activePlatformTab === 'entitlements' && <PlatformEntitlementInspectorScreen />}
         {activePlatformTab === 'users' && <PlatformUsersScreen />}
         {activePlatformTab === 'tickets' && <PlatformTicketsScreen />}
-        {activePlatformTab === 'plans' && <SubscriptionPlansScreen />}
+        {activePlatformTab === 'plans' && <PlatformCatalogScreen section="plans" />}
+        {activePlatformTab === 'features' && <PlatformCatalogScreen section="features" />}
+        {activePlatformTab === 'plan_mapping' && <PlatformCatalogScreen section="plan_mapping" />}
+        {activePlatformTab === 'functional_addons' && <PlatformCatalogScreen section="functional_addons" />}
+        {activePlatformTab === 'capacity_addons' && <PlatformCatalogScreen section="capacity_addons" />}
+        {activePlatformTab === 'subscriptions' && <PlatformSubscriptionsScreen />}
         {activePlatformTab === 'billing' && <PlatformBillingScreen />}
         {activePlatformTab === 'finance' && <PlatformFinanceScreen />}
         {activePlatformTab === 'announcements' && <PlatformAnnouncementsScreen />}

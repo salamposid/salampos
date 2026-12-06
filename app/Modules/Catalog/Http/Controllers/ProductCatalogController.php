@@ -13,6 +13,7 @@ use App\Modules\Inventory\Application\Services\InventoryService;
 use App\Modules\Inventory\Application\Services\MovingAverageCostService;
 use App\Modules\Inventory\Domain\Models\InventoryBalance;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -308,7 +309,7 @@ class ProductCatalogController
      * Tambah Master Produk + Varian Default + Barcode (+ Harga Modal & Stok Awal opsional secara atomik)
      * POST /api/v2/catalog/products
      */
-    public function store(Request $request): JsonResponse
+    public function store(Request $request, TenantEntitlementService $entitlementService): JsonResponse
     {
         $validated = $request->validate([
             'product_name' => ['required', 'string', 'max:200'],
@@ -336,6 +337,15 @@ class ProductCatalogController
         }
         if ($user instanceof User && !$user->canAccessTenant($tenantId)) {
             abort(403, 'Akun Anda tidak memiliki akses ke tenant ini.');
+        }
+
+        if ($quotaErr = $entitlementService->checkQuota($tenantId, 'products')) {
+            return ApiResponse::error(
+                title: $quotaErr['title'],
+                message: $quotaErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $quotaErr['code']
+            );
         }
 
         $initialStock = isset($validated['initial_stock']) && $validated['initial_stock'] !== ''

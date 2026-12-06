@@ -4,6 +4,7 @@ namespace App\Modules\Platform\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Modules\Platform\Application\Services\SubscriptionBillingService;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -473,16 +474,20 @@ class PlatformBillingController extends Controller
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
             'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
             'payment_mode' => ['nullable', 'in:manual_transfer,qris,payment_gateway'],
+            'renew_active_addons' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $invoice = $this->generateInvoice(
-            (int) $validated['tenant_id'],
-            (int) $validated['subscription_plan_id'],
-            (int) $validated['duration_months'],
-            $validated['payment_mode'] ?? 'manual_transfer',
-            null,
-            $validated['notes'] ?? null
+        $invoice = app(SubscriptionBillingService::class)->createSubscriptionInvoice(
+            tenantId: (int) $validated['tenant_id'],
+            planId: (int) $validated['subscription_plan_id'],
+            months: (int) $validated['duration_months'],
+            paymentMode: $validated['payment_mode'] ?? 'manual_transfer',
+            paymentChannel: null,
+            notes: $validated['notes'] ?? null,
+            legacyAddons: [],
+            addonPricingConfig: $this->getAddonPricing(),
+            renewActiveAddons: (bool) ($validated['renew_active_addons'] ?? false)
         );
 
         TenantAuditLogger::logPlatform(
@@ -581,7 +586,11 @@ class PlatformBillingController extends Controller
         $invoice = DB::table('saas_invoices')->where('id', $id)->first();
         $gatewayRef = trim((string) ($validated['payment_reference'] ?? ''));
 
-        $this->markInvoicePaidAndActivate($invoice, $request->user()->id, $gatewayRef !== '' ? $gatewayRef : null);
+        app(SubscriptionBillingService::class)->markInvoicePaidAndActivate(
+            (int) $invoice->id,
+            (int) $request->user()->id,
+            $gatewayRef !== '' ? $gatewayRef : null
+        );
 
         return ApiResponse::success(['status' => 'paid'], 'Pembayaran diverifikasi & masa aktif tenant diperpanjang.');
     }
@@ -606,6 +615,16 @@ class PlatformBillingController extends Controller
 
     public function tenantInvoices(Request $request): JsonResponse
     {
+        $userRole = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Owner atau Admin Toko yang berhak melihat tagihan langganan.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
+            );
+        }
+
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
         if ($tenantId <= 0) {
             return ApiResponse::error(
@@ -617,12 +636,26 @@ class PlatformBillingController extends Controller
         }
 
         $invoices = DB::table('saas_invoices as inv')
-            ->join('subscription_plans as sp', 'sp.id', '=', 'inv.subscription_plan_id')
+            ->leftJoin('subscription_plans as sp', 'sp.id', '=', 'inv.subscription_plan_id')
             ->where('inv.tenant_id', $tenantId)
-            ->select('inv.*', 'sp.name as plan_name')
+            ->select('inv.*', 'sp.name as plan_name', 'sp.code as plan_code')
             ->orderByDesc('inv.id')
-            ->limit(30)
+            ->limit(50)
             ->get();
+
+        $itemsByInv = Schema::hasTable('saas_invoice_items')
+            ? DB::table('saas_invoice_items')
+                ->whereIn('saas_invoice_id', $invoices->pluck('id')->all())
+                ->orderBy('id')
+                ->get()
+                ->groupBy('saas_invoice_id')
+            : collect();
+
+        $invoices = $invoices->map(function ($inv) use ($itemsByInv) {
+            $inv->items = ($itemsByInv->get($inv->id) ?? collect())->values()->all();
+
+            return $inv;
+        });
 
         $cfg = $this->getPaymentConfig();
         $publicConfig = [
@@ -674,6 +707,7 @@ class PlatformBillingController extends Controller
             'addon_branches' => ['nullable', 'integer', 'min:0', 'max:100'],
             'addon_cashiers' => ['nullable', 'integer', 'min:0', 'max:200'],
             'addon_product_packs' => ['nullable', 'integer', 'min:0', 'max:200'],
+            'renew_active_addons' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
@@ -683,14 +717,16 @@ class PlatformBillingController extends Controller
             'addon_product_packs' => (int) ($validated['addon_product_packs'] ?? 0),
         ];
 
-        $invoice = $this->generateInvoice(
-            $tenantId,
-            (int) $validated['subscription_plan_id'],
-            (int) $validated['duration_months'],
-            $validated['payment_mode'],
-            $validated['payment_channel'] ?? null,
-            $validated['notes'] ?? null,
-            $addons
+        $invoice = app(SubscriptionBillingService::class)->createSubscriptionInvoice(
+            tenantId: $tenantId,
+            planId: (int) $validated['subscription_plan_id'],
+            months: (int) $validated['duration_months'],
+            paymentMode: $validated['payment_mode'],
+            paymentChannel: $validated['payment_channel'] ?? null,
+            notes: $validated['notes'] ?? null,
+            legacyAddons: $addons,
+            addonPricingConfig: $this->getAddonPricing(),
+            renewActiveAddons: (bool) ($validated['renew_active_addons'] ?? false)
         );
 
         TenantAuditLogger::logPlatform(
@@ -704,6 +740,98 @@ class PlatformBillingController extends Controller
         );
 
         return ApiResponse::success($invoice, 'Invoice langganan berhasil diterbitkan.', Response::HTTP_CREATED);
+    }
+
+    public function tenantCreateAddonInvoice(Request $request): JsonResponse
+    {
+        $userRole = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Owner atau Admin Toko yang berhak membeli add-on.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
+            );
+        }
+
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error(
+                title: 'Tenant Tidak Teridentifikasi',
+                message: 'Akun Anda belum terhubung ke toko aktif.',
+                statusCode: Response::HTTP_BAD_REQUEST,
+                errorCode: 'ERR_TENANT_UNRESOLVED'
+            );
+        }
+
+        $validated = $request->validate([
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.addon_code' => ['required_without:items.*.addon_product_id', 'string', 'max:50'],
+            'items.*.addon_product_id' => ['required_without:items.*.addon_code', 'integer'],
+            'items.*.quantity' => ['nullable', 'integer', 'min:1', 'max:500'],
+            'billing_cycle' => ['nullable', 'in:monthly,yearly'],
+            'payment_mode' => ['required', 'in:manual_transfer,qris,payment_gateway'],
+            'payment_channel' => ['nullable', 'string', 'max:80'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $invoice = app(SubscriptionBillingService::class)->createAddonPurchaseInvoice(
+            tenantId: $tenantId,
+            requestedItems: $validated['items'],
+            paymentMode: $validated['payment_mode'],
+            paymentChannel: $validated['payment_channel'] ?? null,
+            notes: $validated['notes'] ?? null,
+            billingCycle: $validated['billing_cycle'] ?? null
+        );
+
+        return ApiResponse::success($invoice, 'Invoice pembelian add-on berhasil diterbitkan.', Response::HTTP_CREATED);
+    }
+
+    public function tenantCancelInvoice(Request $request, int $id): JsonResponse
+    {
+        $userRole = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Owner atau Admin Toko yang berhak membatalkan tagihan langganan.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
+            );
+        }
+
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error(
+                title: 'Tenant Tidak Teridentifikasi',
+                message: 'Akun Anda belum terhubung ke toko aktif.',
+                statusCode: Response::HTTP_BAD_REQUEST,
+                errorCode: 'ERR_TENANT_UNRESOLVED'
+            );
+        }
+
+        try {
+            $invoice = app(SubscriptionBillingService::class)->cancelInvoice($id, $tenantId, $request->input('reason'));
+        } catch (\RuntimeException) {
+            return ApiResponse::error(
+                title: 'Invoice Tidak Ditemukan',
+                message: 'Tagihan tidak ditemukan untuk toko Anda.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_INVOICE_NOT_FOUND'
+            );
+        }
+
+        return ApiResponse::success($invoice, 'Invoice berhasil dibatalkan.');
+    }
+
+    public function cancelInvoice(Request $request, int $id): JsonResponse
+    {
+        if ($err = $this->ensureSuperAdmin($request)) {
+            return $err;
+        }
+
+        $invoice = app(SubscriptionBillingService::class)->cancelInvoice($id, null, $request->input('reason'));
+
+        return ApiResponse::success($invoice, 'Invoice berhasil dibatalkan oleh Platform.');
     }
 
     public function tenantUploadProof(Request $request, int $id): JsonResponse
@@ -877,217 +1005,24 @@ class PlatformBillingController extends Controller
 
             if (in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true)) {
                 $txRef = (string) ($request->input('transaction_id') ?? 'auto');
-                $this->markInvoicePaidAndActivate($invoice, null, "{$provider}:{$txRef}");
+                app(SubscriptionBillingService::class)->markInvoicePaidAndActivate(
+                    (int) $invoice->id,
+                    null,
+                    "{$provider}:{$txRef}"
+                );
+            } elseif (in_array($txStatus, ['deny', 'cancel', 'failure', 'failed'], true)) {
+                DB::table('saas_invoices')->where('id', $invoice->id)->update([
+                    'status' => 'failed',
+                    'updated_at' => now(),
+                ]);
+            } elseif ($txStatus === 'expire') {
+                DB::table('saas_invoices')->where('id', $invoice->id)->update([
+                    'status' => 'expired',
+                    'updated_at' => now(),
+                ]);
             }
 
             return ApiResponse::success(['received' => true], 'Webhook diproses.');
         });
-    }
-
-    private function generateInvoice(
-        int $tenantId,
-        int $planId,
-        int $months,
-        string $paymentMode,
-        ?string $paymentChannel,
-        ?string $notes,
-        array $addons = []
-    ): object {
-        $plan = DB::table('subscription_plans')->where('id', $planId)->firstOrFail();
-        $ents = DB::table('plan_entitlements')
-            ->where('subscription_plan_id', $planId)
-            ->pluck('entitlement_value', 'entitlement_key');
-
-        $planAmount = $this->calculateTierPrice((float) $plan->price_monthly, (float) $plan->price_yearly, $months, $ents['billing_tiers'] ?? null);
-        $addonPricing = $this->getAddonPricing();
-        $extraBranches = max(0, (int) ($addons['addon_branches'] ?? 0));
-        $extraCashiers = max(0, (int) ($addons['addon_cashiers'] ?? 0));
-        $extraProductPacks = max(0, (int) ($addons['addon_product_packs'] ?? 0));
-
-        $addonMonthlyTotal = ($extraBranches * $addonPricing['branch_monthly'])
-            + ($extraCashiers * $addonPricing['cashier_monthly'])
-            + ($extraProductPacks * $addonPricing['product_500_monthly']);
-        $addonAmount = round($addonMonthlyTotal * $months);
-
-        $amount = $planAmount + $addonAmount;
-        $uniqueCode = (in_array($paymentMode, ['manual_transfer', 'qris'], true) && $amount > 0) ? random_int(101, 499) : 0;
-        $totalPayable = $amount + $uniqueCode;
-
-        $addonPayload = ($extraBranches > 0 || $extraCashiers > 0 || $extraProductPacks > 0)
-            ? json_encode([
-                'addon_extra_branches' => $extraBranches,
-                'addon_extra_cashiers' => $extraCashiers,
-                'addon_extra_products' => $extraProductPacks * 500,
-                'addon_amount' => $addonAmount,
-            ])
-            : null;
-
-        $defaultChannel = match ($paymentMode) {
-            'qris' => 'QRIS Statis',
-            'payment_gateway' => 'Payment Gateway Otomatis',
-            default => 'Transfer Bank Manual',
-        };
-
-        $invNumber = 'INV-SUB-' . now()->format('Ym') . '-' . strtoupper(substr(uniqid('', true), -5));
-        $id = DB::table('saas_invoices')->insertGetId([
-            'invoice_number' => $invNumber,
-            'tenant_id' => $tenantId,
-            'subscription_plan_id' => $planId,
-            'duration_months' => $months,
-            'amount' => $amount,
-            'unique_code' => $uniqueCode,
-            'total_payable' => $totalPayable,
-            'payment_mode' => $paymentMode,
-            'payment_channel' => $paymentChannel ?: $defaultChannel,
-            'status' => 'unpaid',
-            'due_date' => now()->addDays(3),
-            'notes' => $notes,
-            'addon_payload' => $addonPayload,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
-
-        return DB::table('saas_invoices')->where('id', $id)->first();
-    }
-
-    private function calculateTierPrice(float $priceMonthly, float $priceYearly, int $months, ?string $rawTiersJson): float
-    {
-        $normal = round($priceMonthly * $months);
-        if ($months === 1) {
-            return $normal;
-        }
-
-        $tiers = $rawTiersJson ? json_decode($rawTiersJson, true) : null;
-        if (is_array($tiers)) {
-            foreach ($tiers as $t) {
-                $m = (int) ($t[0] ?? $t['months'] ?? 0);
-                if ($m === $months) {
-                    $type = isset($t[1]) ? ($t[1] === 'f' ? 'fixed_price' : 'percent') : ($t['discount_type'] ?? 'percent');
-                    $val = (float) ($t[2] ?? $t['discount_value'] ?? 0);
-                    if ($type === 'fixed_price') {
-                        return $normal > 0 ? min($normal, round($val)) : round($val);
-                    }
-                    return round($normal * (1 - min(100, max(0, $val)) / 100));
-                }
-            }
-        }
-
-        $defaultPct = match ($months) {
-            3 => 5,
-            6 => 10,
-            12 => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? null : 20,
-            24 => 25,
-            36 => 30,
-            default => 0,
-        };
-
-        if ($months === 12 && $defaultPct === null) {
-            return round($priceYearly);
-        }
-
-        return round($normal * (1 - ($defaultPct ?? 0) / 100));
-    }
-
-    private function markInvoicePaidAndActivate(object $invoice, ?int $verifiedByUserId, ?string $gatewayRef = null): void
-    {
-        DB::table('saas_invoices')->where('id', $invoice->id)->update([
-            'status' => 'paid',
-            'paid_at' => now(),
-            'verified_by_user_id' => $verifiedByUserId,
-            'gateway_reference' => $gatewayRef ?? $invoice->gateway_reference,
-            'updated_at' => now(),
-        ]);
-
-        $sub = DB::table('tenant_subscriptions')->where('tenant_id', $invoice->tenant_id)->orderByDesc('id')->first();
-        // Opsi A: Perpanjangan paket sama -> akumulasi dari end_date; Upgrade / ganti paket / trial -> mulai baru dari hari ini
-        $isSameActivePlan = $sub
-            && (int) $sub->subscription_plan_id === (int) $invoice->subscription_plan_id
-            && $sub->status === 'active'
-            && $sub->end_date
-            && Carbon::parse($sub->end_date)->isFuture();
-
-        $baseDate = $isSameActivePlan ? Carbon::parse($sub->end_date) : now();
-        $newEndDate = $baseDate->copy()->addMonths((int) $invoice->duration_months);
-        $cycle = (int) $invoice->duration_months >= 12 ? 'yearly' : 'monthly';
-
-        if ($sub) {
-            DB::table('tenant_subscriptions')->where('id', $sub->id)->update([
-                'subscription_plan_id' => $invoice->subscription_plan_id,
-                'billing_cycle' => $cycle,
-                'status' => 'active',
-                'end_date' => $newEndDate,
-                'updated_at' => now(),
-            ]);
-        } else {
-            DB::table('tenant_subscriptions')->insert([
-                'tenant_id' => $invoice->tenant_id,
-                'subscription_plan_id' => $invoice->subscription_plan_id,
-                'start_date' => now(),
-                'end_date' => $newEndDate,
-                'billing_cycle' => $cycle,
-                'status' => 'active',
-                'auto_renew' => true,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-        }
-
-        // Terapkan Add-On kuota jika invoice menyertakan addon_payload
-        if (!empty($invoice->addon_payload)) {
-            $addons = json_decode((string) $invoice->addon_payload, true);
-            if (is_array($addons)) {
-                foreach (['addon_extra_branches', 'addon_extra_cashiers', 'addon_extra_products'] as $key) {
-                    if (array_key_exists($key, $addons)) {
-                        $val = max(0, (int) $addons[$key]);
-                        $exists = DB::table('tenant_settings')
-                            ->where('tenant_id', $invoice->tenant_id)
-                            ->where('setting_key', $key)
-                            ->exists();
-                        if ($exists) {
-                            DB::table('tenant_settings')
-                                ->where('tenant_id', $invoice->tenant_id)
-                                ->where('setting_key', $key)
-                                ->update(['setting_value' => (string) $val, 'updated_at' => now()]);
-                        } else {
-                            DB::table('tenant_settings')->insert([
-                                'tenant_id' => $invoice->tenant_id,
-                                'setting_key' => $key,
-                                'setting_value' => (string) $val,
-                                'setting_type' => 'integer',
-                                'is_encrypted' => false,
-                                'created_at' => now(),
-                                'updated_at' => now(),
-                            ]);
-                        }
-                    }
-                }
-            }
-        }
-
-        DB::table('tenants')->where('id', $invoice->tenant_id)->update([
-            'status' => 'active',
-            'updated_at' => now(),
-        ]);
-
-        $freshPaidInvoice = DB::table('saas_invoices')->where('id', $invoice->id)->first();
-        if ($freshPaidInvoice) {
-            PlatformFinanceController::recordInvoiceIncome($freshPaidInvoice, $verifiedByUserId);
-        }
-
-        try {
-            DB::table('activity_logs')->insert([
-                'tenant_id' => $invoice->tenant_id,
-                'branch_id' => null,
-                'user_id' => $verifiedByUserId,
-                'module' => 'platform',
-                'action' => 'INVOICE_PAID_VERIFIED',
-                'description' => "Invoice {$invoice->invoice_number} lunas (Rp " . number_format((float) $invoice->total_payable, 0, ',', '.') . "), aktif s/d {$newEndDate->format('Y-m-d')}.",
-                'subject_type' => 'SaasInvoice',
-                'subject_id' => $invoice->id,
-                'created_at' => now(),
-            ]);
-        } catch (\Throwable) {
-            // ignore logging failure
-        }
     }
 }

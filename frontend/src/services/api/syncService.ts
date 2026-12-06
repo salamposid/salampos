@@ -72,10 +72,12 @@ export const syncService = {
 
       return { syncedCount: syncedUuids.length, errors };
     } catch (err: any) {
-      const errMsg =
-        !isNetworkRequestError(err) && err?.error_code
-          ? `[${err.error_code}] ${err.message}`
-          : err?.message || 'Koneksi sync gagal';
+      const isFeatureDenied = err?.status === 403 && err?.error_code === 'FEATURE_NOT_AVAILABLE';
+      const errMsg = isFeatureDenied
+        ? 'Sinkronisasi offline memerlukan akses fitur Mode Kasir Offline & Sinkronisasi. Antrean transaksi lokal tetap tersimpan.'
+        : !isNetworkRequestError(err) && err?.error_code
+        ? `[${err.error_code}] ${err.message}`
+        : err?.message || 'Koneksi sync gagal';
 
       await offlineDb.offlineSalesQueue
         .where('offline_sale_id')

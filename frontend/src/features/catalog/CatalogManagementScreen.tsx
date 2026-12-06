@@ -34,8 +34,9 @@ import {
 
 export const CatalogManagementScreen: React.FC = () => {
   const { activeBranchId } = usePosStore();
-  const { mode: experienceMode } = useExperience();
+  const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
+  const canBranchPricing = hasFeature('catalog.branch_pricing');
 
   const [products, setProducts] = useState<OfflineProduct[]>([]);
   const [branches, setBranches] = useState<StoreBranch[]>(() => getCachedStoreSettings()?.branches || []);
@@ -533,7 +534,7 @@ export const CatalogManagementScreen: React.FC = () => {
                       <Plus className="w-3 h-3" />
                       <span>Stok</span>
                     </button>
-                    {!isSimpleMode && (
+                    {!isSimpleMode && canBranchPricing && (
                       <button
                         type="button"
                         onClick={() => {
@@ -615,17 +616,19 @@ export const CatalogManagementScreen: React.FC = () => {
                             </span>
                           )}
                           <span>Rp {Number(item.price).toLocaleString('id-ID')}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setBranchPriceTarget(item);
-                              setBranchPriceInput(Number(item.price || 0));
-                            }}
-                            className="p-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-500 hover:text-[#0D9488] cursor-pointer"
-                            title="Atur Harga Cabang Ini"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
+                          {canBranchPricing && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBranchPriceTarget(item);
+                                setBranchPriceInput(Number(item.price || 0));
+                              }}
+                              className="p-1 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-500 hover:text-[#0D9488] cursor-pointer"
+                              title="Atur Harga Cabang Ini"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                       </td>
                       <td className="py-3.5 px-4 text-center">
@@ -988,7 +991,7 @@ export const CatalogManagementScreen: React.FC = () => {
       />
 
       {/* Modal Atur Harga Khusus Cabang */}
-      {branchPriceTarget && (
+      {canBranchPricing && branchPriceTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 animate-scale-in">
             <div className="bg-gradient-to-r from-[#115E59] to-[#0D9488] p-5 text-white flex items-center justify-between">

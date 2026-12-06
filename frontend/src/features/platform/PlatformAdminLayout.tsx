@@ -24,6 +24,11 @@ import {
   Landmark,
   DatabaseBackup,
   Sparkles,
+  Sliders,
+  PackagePlus,
+  Gauge,
+  KeyRound,
+  CreditCard,
 } from 'lucide-react';
 
 interface PlatformAdminLayoutProps {
@@ -90,16 +95,32 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
       title: 'Manajemen Pelanggan',
       items: [
         { id: 'tenants' as PlatformTabType, label: 'Organisasi & Tenant', icon: Building2 },
+        { id: 'entitlements' as PlatformTabType, label: 'Entitlement & Override', icon: KeyRound },
         { id: 'demo_env' as PlatformTabType, label: 'Platform Demo Environment', icon: Sparkles },
         { id: 'users' as PlatformTabType, label: 'Pengguna Toko', icon: Users },
         { id: 'tickets' as PlatformTabType, label: 'Tiket Bantuan', icon: LifeBuoy },
       ],
     },
     {
-      title: 'Monetisasi & Billing',
+      title: 'Produk & Paket',
       items: [
-        { id: 'plans' as PlatformTabType, label: 'Paket & Add-On', icon: Layers },
-        { id: 'billing' as PlatformTabType, label: 'Billing & Pembayaran', icon: Receipt },
+        { id: 'plans' as PlatformTabType, label: 'Subscription Plans', icon: Layers },
+        { id: 'features' as PlatformTabType, label: 'Feature Catalog', icon: Sliders },
+        { id: 'plan_mapping' as PlatformTabType, label: 'Plan Feature Mapping', icon: ShieldCheck },
+      ],
+    },
+    {
+      title: 'Add-on',
+      items: [
+        { id: 'functional_addons' as PlatformTabType, label: 'Functional Add-ons', icon: PackagePlus },
+        { id: 'capacity_addons' as PlatformTabType, label: 'Capacity Add-ons', icon: Gauge },
+      ],
+    },
+    {
+      title: 'Billing',
+      items: [
+        { id: 'subscriptions' as PlatformTabType, label: 'Subscription Tenants', icon: CreditCard },
+        { id: 'billing' as PlatformTabType, label: 'Invoices & Payments', icon: Receipt },
         { id: 'finance' as PlatformTabType, label: 'Keuangan Platform', icon: Landmark },
       ],
     },

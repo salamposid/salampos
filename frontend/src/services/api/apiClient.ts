@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getTokenStorageKey } from '../../utils/ecosystem';
 import { usePlatformStore } from '../../stores/usePlatformStore';
+import { useExperienceStore } from '../../stores/useExperienceStore';
 
 const resolveBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
@@ -117,6 +118,16 @@ apiClient.interceptors.response.use(
         errorCode === 'ERR_DEMO_ACCESS_DENIED')
     ) {
       usePlatformStore.getState().exitDemoMode();
+    }
+
+    // Auto-resync effective entitlement saat backend menolak dengan 403 FEATURE_NOT_AVAILABLE
+    const requestUrl = String(error?.config?.url || '');
+    if (
+      status === 403 &&
+      errorCode === 'FEATURE_NOT_AVAILABLE' &&
+      !requestUrl.includes('/experience/configuration')
+    ) {
+      useExperienceStore.getState().resyncOnFeatureDenied().catch(() => {});
     }
 
     return Promise.reject(

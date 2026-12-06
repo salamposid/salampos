@@ -6,6 +6,7 @@ use App\Core\Api\ApiResponse;
 use App\Core\Support\PhoneNumber;
 use App\Modules\CRM\Domain\Models\Customer;
 use App\Modules\CRM\Domain\Models\CustomerAddress;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,6 +15,23 @@ use Symfony\Component\HttpFoundation\Response;
 
 class PublicResellerRegistrationController
 {
+    public function __construct(
+        protected TenantEntitlementService $entitlementService
+    ) {}
+
+    private function ensureResellerPortalEntitled(int $tenantId): ?JsonResponse
+    {
+        if (!$this->entitlementService->hasFeature($tenantId, 'crm.reseller_management')) {
+            return ApiResponse::error(
+                title: 'Pendaftaran Reseller Tidak Tersedia',
+                message: 'Tautan pendaftaran reseller saat ini tidak tersedia.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_RESELLER_REGISTRATION_UNAVAILABLE'
+            );
+        }
+
+        return null;
+    }
     /**
      * Ambil informasi publik toko berdasarkan slug agar calon reseller yakin mendaftar ke toko yang tepat
      * GET /api/v2/crm/public/reseller-register/{slug}
@@ -32,6 +50,10 @@ class PublicResellerRegistrationController
                 statusCode: Response::HTTP_NOT_FOUND,
                 errorCode: 'ERR_TENANT_NOT_FOUND'
             );
+        }
+
+        if ($denied = $this->ensureResellerPortalEntitled((int) $tenant->id)) {
+            return $denied;
         }
 
         return ApiResponse::success([
@@ -62,6 +84,10 @@ class PublicResellerRegistrationController
                 statusCode: Response::HTTP_NOT_FOUND,
                 errorCode: 'ERR_TENANT_NOT_FOUND'
             );
+        }
+
+        if ($denied = $this->ensureResellerPortalEntitled((int) $tenant->id)) {
+            return $denied;
         }
 
         $validated = $request->validate([

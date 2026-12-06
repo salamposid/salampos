@@ -159,7 +159,8 @@ interface ReportCenterScreenProps {
 }
 
 export const ReportCenterScreen: React.FC<ReportCenterScreenProps> = ({ initialTarget }) => {
-  const { mode: experienceMode, reports: allowedReports } = useExperience();
+  const { mode: experienceMode, reports: allowedReports, hasFeature } = useExperience();
+  const canCsvExport = hasFeature('reporting.csv_export');
   const isSimpleMode = experienceMode === 'simple';
 
   const [group, setGroup] = useState<ReportGroupId>(() => initialTarget?.group ?? 'sales');
@@ -488,24 +489,28 @@ export const ReportCenterScreen: React.FC<ReportCenterScreenProps> = ({ initialT
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              disabled={!payload || loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors"
-            >
-              <Download className="w-4 h-4 text-emerald-700" />
-              <span>Ekspor Excel (.xls)</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportPdf}
-              disabled={!payload || loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold shadow-xs transition-colors"
-            >
-              <FileText className="w-4 h-4" />
-              <span>Ekspor PDF</span>
-            </button>
+            {canCsvExport && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={!payload || loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors"
+                >
+                  <Download className="w-4 h-4 text-emerald-700" />
+                  <span>Ekspor Excel (.xls)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPdf}
+                  disabled={!payload || loading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold shadow-xs transition-colors"
+                >
+                  <FileText className="w-4 h-4" />
+                  <span>Ekspor PDF</span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={fetchReport}

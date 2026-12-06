@@ -110,8 +110,14 @@ export class SyncEngine {
         });
       }
     } catch (error: any) {
-      errors.push(error.message || 'Network error during batch sync');
-      // Kembalikan ke status pending agar dapat dicoba lagi
+      const isFeatureDenied =
+        error?.response?.status === 403 &&
+        error?.response?.data?.error_code === 'FEATURE_NOT_AVAILABLE';
+      const errMsg = isFeatureDenied
+        ? 'Sinkronisasi offline memerlukan akses fitur Mode Kasir Offline & Sinkronisasi. Antrean transaksi lokal tetap tersimpan.'
+        : error.message || 'Network error during batch sync';
+      errors.push(errMsg);
+      // Kembalikan ke status pending agar dapat dicoba lagi saat entitlement aktif / online
       try {
         const pendingSales = await localDb.offlineSales
           .where('sync_status')
@@ -121,7 +127,7 @@ export class SyncEngine {
         await localDb.offlineSales.where('offline_sale_uuid').anyOf(syncingUuids).modify((item) => {
           item.sync_status = 'pending';
           item.retry_count = (item.retry_count || 0) + 1;
-          item.error_message = error.message;
+          item.error_message = errMsg;
         });
       } catch (dbErr) {
         errors.push(dbErr);
