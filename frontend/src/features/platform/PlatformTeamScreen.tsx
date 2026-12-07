@@ -6,6 +6,7 @@ interface StaffItem {
   id: number;
   name: string;
   email: string;
+  phone?: string | null;
   role: 'super_admin' | 'platform_finance' | 'platform_support';
   status: 'active' | 'inactive' | string;
   created_at: string;
@@ -21,6 +22,7 @@ export const PlatformTeamScreen: React.FC = () => {
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'super_admin' | 'platform_finance' | 'platform_support'>('platform_support');
   const [status, setStatus] = useState<'active' | 'inactive'>('active');
@@ -52,6 +54,7 @@ export const PlatformTeamScreen: React.FC = () => {
     setEditingStaff(null);
     setName('');
     setEmail('');
+    setPhone('');
     setPassword('');
     setRole('platform_support');
     setStatus('active');
@@ -62,6 +65,7 @@ export const PlatformTeamScreen: React.FC = () => {
     setEditingStaff(member);
     setName(member.name);
     setEmail(member.email);
+    setPhone(member.phone || '');
     setPassword('');
     setRole(member.role);
     setStatus(member.status === 'inactive' ? 'inactive' : 'active');
@@ -73,14 +77,14 @@ export const PlatformTeamScreen: React.FC = () => {
     setSaving(true);
     try {
       if (editingStaff) {
-        const payload: any = { name, email, role, status };
+        const payload: any = { name, email, phone: phone.trim() || null, role, status };
         if (password.trim()) {
           payload.password = password;
         }
         await apiClient.put(`/platform/team/${editingStaff.id}`, payload);
         showFeedback('Data & peran operator platform berhasil diperbarui.');
       } else {
-        await apiClient.post('/platform/team', { name, email, password, role });
+        await apiClient.post('/platform/team', { name, email, phone: phone.trim() || null, password, role });
         showFeedback('Anggota tim platform berhasil ditambahkan.');
       }
       setIsModalOpen(false);
@@ -271,6 +275,16 @@ export const PlatformTeamScreen: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nomor HP / WhatsApp (Opsional)</label>
+                <input
+                  type="text"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="08xxxxxxxxxx"
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>

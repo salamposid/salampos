@@ -328,6 +328,7 @@ export const PaymentModal: React.FC = () => {
         discount_amount:
           item.discount_amount +
           (tierDiscount > 0 ? Math.round((tierDiscount * item.subtotal) / cartSubtotal) : 0),
+        notes: item.note?.trim() ? item.note.trim() : undefined,
       })),
       payments: paymentsList,
       notes: [

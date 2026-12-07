@@ -119,6 +119,7 @@ export const StoreSettingsScreen: React.FC = () => {
   // Employee Modal
   const [empModalOpen, setEmpModalOpen] = useState(false);
   const [editingEmp, setEditingEmp] = useState<StoreEmployee | null>(null);
+  const [empFeedback, setEmpFeedback] = useState<string | null>(null);
   const [empForm, setEmpForm] = useState({
     name: '',
     email: '',
@@ -281,6 +282,7 @@ export const StoreSettingsScreen: React.FC = () => {
   };
 
   const openEmpModal = (emp?: StoreEmployee) => {
+    setEmpFeedback(null);
     if (emp) {
       setEditingEmp(emp);
       setEmpForm({
@@ -313,13 +315,14 @@ export const StoreSettingsScreen: React.FC = () => {
 
   const handleSaveEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
+    setEmpFeedback(null);
     if (!editingEmp || empForm.password.length > 0 || empForm.password_confirmation.length > 0) {
       if (empForm.password.length < 6) {
-        alert('Kata sandi minimal 6 karakter.');
+        setEmpFeedback('Kata sandi minimal 6 karakter.');
         return;
       }
       if (empForm.password !== empForm.password_confirmation) {
-        alert('Konfirmasi kata sandi tidak cocok.');
+        setEmpFeedback('Konfirmasi kata sandi tidak cocok.');
         return;
       }
     }
@@ -361,7 +364,14 @@ export const StoreSettingsScreen: React.FC = () => {
       setEmpModalOpen(false);
       await loadAll();
     } catch (err: any) {
-      alert(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal menyimpan akun karyawan.');
+      setEmpFeedback(
+        err?.data?.detail ||
+          err?.data?.message ||
+          err?.message ||
+          err?.response?.data?.detail ||
+          err?.response?.data?.message ||
+          'Gagal menyimpan akun karyawan.'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -1746,6 +1756,11 @@ export const StoreSettingsScreen: React.FC = () => {
               </button>
             </div>
             <form onSubmit={handleSaveEmployee} className="space-y-3 text-xs">
+              {empFeedback && (
+                <div role="alert" className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                  {empFeedback}
+                </div>
+              )}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">Nama Lengkap Karyawan</label>
                 <input

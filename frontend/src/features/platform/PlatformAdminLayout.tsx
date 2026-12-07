@@ -47,6 +47,19 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
   const bellRef = useRef<HTMLDivElement>(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentNotifs, setRecentNotifs] = useState<Array<{ id: number; title: string; tenant_name: string; is_read: boolean }>>([]);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [profileName, setProfileName] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileRole, setProfileRole] = useState('');
+  const [profileLastLogin, setProfileLastLogin] = useState<string | null>(null);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newPasswordConfirmation, setNewPasswordConfirmation] = useState('');
+  const [userVersion, setUserVersion] = useState(0);
 
   useEffect(() => {
     if (!isBellOpen) return;
@@ -162,6 +175,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
   ];
 
   const currentUserMeta = (() => {
+    void userVersion;
     try {
       const raw = localStorage.getItem(getUserStorageKey());
       const parsed = raw ? JSON.parse(raw) : null;
@@ -320,15 +334,45 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                   <span className="hidden sm:inline">Buka Aplikasi Toko</span>
                 </button>
 
-                {/* Admin Avatar & Logout */}
+                {/* Admin Avatar (Profil Saya) & Logout */}
                 <div className="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-teal-500/30">
-                  <div className="text-right hidden sm:block">
-                    <p className="text-xs font-bold text-white leading-none">{currentUserMeta.name}</p>
-                    <p className="text-[10px] text-teal-200">{currentUserMeta.roleLabel}</p>
-                  </div>
-                  <div className="hidden sm:flex w-8 h-8 rounded-full bg-teal-300 text-[#115E59] items-center justify-center font-bold text-xs shadow-xs">
-                    {currentUserMeta.initials}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setIsProfileOpen(true);
+                      setProfileFeedback(null);
+                      setCurrentPassword('');
+                      setNewPassword('');
+                      setNewPasswordConfirmation('');
+                      setProfileLoading(true);
+                      try {
+                        const res: any = await apiClient.get('/auth/me');
+                        const u = res?.data?.user ?? res?.data?.data?.user;
+                        if (u) {
+                          setProfileName(u.name || '');
+                          setProfileEmail(u.email || '');
+                          setProfilePhone(u.phone || '');
+                          setProfileRole(u.role || currentUserMeta.role);
+                          setProfileLastLogin(u.last_login_at || null);
+                        }
+                      } catch {
+                        setProfileName(currentUserMeta.name);
+                        setProfileRole(currentUserMeta.role);
+                      } finally {
+                        setProfileLoading(false);
+                      }
+                    }}
+                    title="Lihat & Edit Profil Saya"
+                    className="flex items-center space-x-2 rounded-xl px-1.5 py-1 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                  >
+                    <div className="text-right hidden sm:block">
+                      <p className="text-xs font-bold text-white leading-none">{currentUserMeta.name}</p>
+                      <p className="text-[10px] text-teal-200">{currentUserMeta.roleLabel}</p>
+                    </div>
+                    <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs shadow-xs">
+                      {currentUserMeta.initials}
+                    </div>
+                  </button>
                   {onLogout && (
                     <button
                       type="button"
@@ -457,6 +501,174 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
           {children}
         </main>
       </div>
+
+      {/* Modal Profil Saya (Tim Platform) */}
+      {isProfileOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-scale-in">
+            <div className="bg-gradient-to-r from-[#115E59] to-[#0D9488] p-5 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-black">Profil Akun Platform</h3>
+                <p className="text-xs text-teal-100 mt-0.5">
+                  Peran: <span className="font-bold uppercase">{profileRole || currentUserMeta.role}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsProfileOpen(false)}
+                className="p-1.5 rounded-full hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {profileLoading ? (
+              <div className="p-8 text-center text-xs text-slate-500">Memuat profil akun...</div>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setProfileFeedback(null);
+                  if (newPassword && newPassword !== newPasswordConfirmation) {
+                    setProfileFeedback({ text: 'Konfirmasi kata sandi baru tidak cocok.', type: 'error' });
+                    return;
+                  }
+                  setProfileSaving(true);
+                  try {
+                    const payload: Record<string, any> = {
+                      name: profileName.trim(),
+                      phone: profilePhone.trim() || null,
+                    };
+                    if (newPassword.trim()) {
+                      payload.current_password = currentPassword;
+                      payload.new_password = newPassword;
+                      payload.new_password_confirmation = newPasswordConfirmation;
+                    }
+                    const res: any = await apiClient.put('/auth/me', payload);
+                    const updatedUser = res?.data?.user ?? res?.data?.data?.user;
+                    if (updatedUser) {
+                      try {
+                        const raw = localStorage.getItem(getUserStorageKey());
+                        const prev = raw ? JSON.parse(raw) : {};
+                        localStorage.setItem(getUserStorageKey(), JSON.stringify({ ...prev, ...updatedUser }));
+                        setUserVersion((v) => v + 1);
+                      } catch {
+                        // ignore storage error
+                      }
+                    }
+                    setCurrentPassword('');
+                    setNewPassword('');
+                    setNewPasswordConfirmation('');
+                    setProfileFeedback({ text: 'Profil berhasil diperbarui.', type: 'success' });
+                  } catch (err: any) {
+                    const msg =
+                      err?.response?.data?.message || err?.message || 'Gagal memperbarui profil akun.';
+                    setProfileFeedback({ text: msg, type: 'error' });
+                  } finally {
+                    setProfileSaving(false);
+                  }
+                }}
+                className="p-5 space-y-3.5 text-xs"
+              >
+                {profileFeedback && (
+                  <div
+                    className={`p-3 rounded-xl border font-semibold ${
+                      profileFeedback.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-700'
+                    }`}
+                  >
+                    {profileFeedback.text}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Email Akun</label>
+                  <input
+                    type="email"
+                    disabled
+                    value={profileEmail}
+                    className="w-full px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Nama Lengkap *</label>
+                  <input
+                    type="text"
+                    required
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Nomor HP / WhatsApp</label>
+                  <input
+                    type="text"
+                    value={profilePhone}
+                    onChange={(e) => setProfilePhone(e.target.value)}
+                    placeholder="08xxxxxxxxxx"
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+
+                {profileLastLogin && (
+                  <p className="text-[11px] text-slate-400">
+                    Login terakhir: {new Date(profileLastLogin).toLocaleString('id-ID')}
+                  </p>
+                )}
+
+                <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                  <p className="font-extrabold text-slate-700">Ubah Kata Sandi (Opsional)</p>
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Kata sandi saat ini"
+                    className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Sandi baru (min. 8)"
+                      minLength={newPassword ? 8 : undefined}
+                      className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                    />
+                    <input
+                      type="password"
+                      value={newPasswordConfirmation}
+                      onChange={(e) => setNewPasswordConfirmation(e.target.value)}
+                      placeholder="Ulangi sandi baru"
+                      className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsProfileOpen(false)}
+                    className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={profileSaving}
+                    className="px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {profileSaving ? 'Menyimpan...' : 'Simpan Profil'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

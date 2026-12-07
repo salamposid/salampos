@@ -504,7 +504,7 @@ class PosSalesService
             }
 
             // 6. Simpan Detail Item (SaleItem) & Potong Stok Fisik via Modul 4
-            foreach ($calcResult['items'] as $calcItem) {
+            foreach ($calcResult['items'] as $idx => $calcItem) {
                 $variantId = (int) $calcItem['product_variant_id'];
                 $variant = ProductVariant::withoutGlobalScopes()
                     ->with(['product', 'baseUnit'])
@@ -554,6 +554,9 @@ class PosSalesService
 
                 $productName = $variant->product ? $variant->product->product_name : 'Produk';
 
+                $rawItemNote = $calcItem['notes'] ?? ($itemsInput[$idx]['notes'] ?? null);
+                $itemNote = is_string($rawItemNote) && trim($rawItemNote) !== '' ? trim($rawItemNote) : null;
+
                 SaleItem::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
                     'sale_id' => $sale->id,
@@ -570,7 +573,7 @@ class PosSalesService
                     'tax_amount' => $calcItem['tax_amount'],
                     'subtotal' => $calcItem['subtotal'],
                     'total' => $calcItem['total'],
-                    'notes' => null,
+                    'notes' => $itemNote,
                 ]);
             }
 

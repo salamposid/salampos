@@ -25,6 +25,8 @@ export interface ReceiptImagePayload {
     unit_name?: string;
     unit_price: number;
     subtotal: number;
+    note?: string;
+    notes?: string;
   }>;
   subtotal: number;
   discount?: number;
@@ -173,6 +175,10 @@ export function formatWhatsAppReceiptText(data: ReceiptImagePayload): string {
   // Items
   for (const item of data.items) {
     lines.push(`*${item.product_name}*`);
+    const itemNote = (item.note || item.notes || '').trim();
+    if (itemNote) {
+      lines.push(`  _Catatan: ${itemNote}_`);
+    }
     lines.push(
       `${Number(item.quantity).toLocaleString('id-ID')} ${item.unit_name || 'Pcs'} x ${formatRp(item.unit_price)} = ${formatRp(item.subtotal)}`
     );
@@ -326,12 +332,15 @@ export async function generateReceiptImageBlob(data: ReceiptImagePayload): Promi
   }
 
   // Measure Items
-  mCtx.font = `700 15px ${monoFont}`;
   let itemsHeight = 22;
   const wrappedItems = data.items.map((item) => {
+    mCtx.font = `700 15px ${monoFont}`;
     const lines = wrapText(mCtx, item.product_name, contentWidth);
-    itemsHeight += lines.length * 20 + 24;
-    return { item, lines };
+    const rawItemNote = (item.note || item.notes || '').trim();
+    mCtx.font = `italic 12px ${monoFont}`;
+    const noteLines = rawItemNote ? wrapText(mCtx, `Catatan: ${rawItemNote}`, contentWidth) : [];
+    itemsHeight += lines.length * 20 + noteLines.length * 16 + 24;
+    return { item, lines, noteLines };
   });
 
   // Measure Financial Summary
@@ -372,10 +381,14 @@ export async function generateReceiptImageBlob(data: ReceiptImagePayload): Promi
   const totalHeight =
     headerHeight + metaHeight + itemsHeight + summaryHeight + tempoHeight + footerHeight + 24;
 
+  const scale = 3;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = totalHeight;
+  canvas.width = width * scale;
+  canvas.height = totalHeight * scale;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(scale, scale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   // White Thermal Paper Background + Border
   ctx.fillStyle = '#FFFFFF';
@@ -455,13 +468,22 @@ export async function generateReceiptImageBlob(data: ReceiptImagePayload): Promi
   drawDashedDivider();
 
   // 3. Items
-  for (const { item, lines } of wrappedItems) {
+  for (const { item, lines, noteLines } of wrappedItems) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#0F172A';
     ctx.font = `700 15px ${monoFont}`;
     for (const line of lines) {
       ctx.fillText(line, padX, y);
       y += 20;
+    }
+
+    if (noteLines.length > 0) {
+      ctx.fillStyle = '#64748B';
+      ctx.font = `italic 12px ${monoFont}`;
+      for (const nLine of noteLines) {
+        ctx.fillText(nLine, padX, y);
+        y += 16;
+      }
     }
 
     ctx.fillStyle = '#475569';

@@ -277,6 +277,7 @@ class PosCashierController extends Controller
             'items.*.unit_price' => 'required|numeric|min:0',
             'items.*.discount_percent' => 'sometimes|numeric|min:0',
             'items.*.discount_amount' => 'sometimes|numeric|min:0',
+            'items.*.notes' => 'sometimes|nullable|string|max:255',
             'transaction_discount_percent' => 'sometimes|numeric|min:0',
             'transaction_discount_amount' => 'sometimes|numeric|min:0',
             'approval_request_number' => 'sometimes|nullable|string|max:100',
@@ -447,7 +448,8 @@ class PosCashierController extends Controller
     public function history(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'branch_id' => 'sometimes|nullable|integer',
+            'branch_id' => 'sometimes|nullable|string|max:20',
+            'cashier_id' => 'sometimes|nullable|integer',
             'date' => 'sometimes|nullable|date_format:Y-m-d',
             'start_date' => 'sometimes|nullable|date_format:Y-m-d',
             'end_date' => array_values(array_filter([
@@ -459,9 +461,21 @@ class PosCashierController extends Controller
             'search' => 'sometimes|nullable|string|max:150',
         ]);
 
+        $user = $request->user();
         $tenantId = $this->resolveTenantId($request);
-        $requestedBranchId = !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null;
-        $branchId = $this->resolveBranchId($request, $tenantId, $requestedBranchId);
+        $rawBranchParam = $validated['branch_id'] ?? null;
+        $allowedBranchIds = $user ? $user->accessibleBranchIds($tenantId) : null;
+
+        $isSupervisorOrAbove = $user && (
+            in_array(strtolower((string) $user->role), ['super_admin', 'owner', 'admin', 'supervisor', 'manager', 'platform_support', 'platform_finance'], true)
+            || DB::table('tenants')->where('id', $tenantId)->where('owner_user_id', $user->id)->exists()
+            || DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $tenantId)
+                ->where('ura.user_id', $user->id)
+                ->whereIn('r.name', ['owner', 'admin', 'supervisor', 'manager'])
+                ->exists()
+        );
 
         $appTz = (string) config('app.timezone', 'Asia/Jakarta');
         $rawTimezone = DB::table('tenants')->where('id', $tenantId)->value('timezone');
@@ -475,17 +489,40 @@ class PosCashierController extends Controller
             }
         }
 
-        $query = Sale::where('tenant_id', $tenantId)
-            ->where('branch_id', $branchId)
-            ->with([
-                'items',
-                'customer',
-                'recipient',
-                'user:id,name',
-                'receivable',
-                'paymentAllocations.payment.paymentMethod',
-            ])
-            ->orderBy('id', 'desc');
+        $query = Sale::where('tenant_id', $tenantId);
+
+        if ($rawBranchParam === 'all') {
+            if ($allowedBranchIds !== null) {
+                if (empty($allowedBranchIds)) {
+                    $query->whereRaw('1 = 0');
+                } else {
+                    $query->whereIn('branch_id', $allowedBranchIds);
+                }
+            }
+        } else {
+            $requestedBranchId = ($rawBranchParam !== null && ctype_digit((string) $rawBranchParam) && (int) $rawBranchParam > 0)
+                ? (int) $rawBranchParam
+                : null;
+            $branchId = $this->resolveBranchId($request, $tenantId, $requestedBranchId);
+            $query->where('branch_id', $branchId);
+        }
+
+        // Kasir hanya melihat transaksinya sendiri; Supervisor/Admin/Owner dapat melihat & memfilter kasir
+        if ($user && !$isSupervisorOrAbove) {
+            $query->where('user_id', $user->id);
+        } elseif (!empty($validated['cashier_id'])) {
+            $query->where('user_id', (int) $validated['cashier_id']);
+        }
+
+        $query->with([
+            'items',
+            'customer',
+            'recipient',
+            'user:id,name',
+            'receivable',
+            'paymentAllocations.payment.paymentMethod',
+        ])
+        ->orderBy('id', 'desc');
 
         if (!empty($validated['start_date']) || !empty($validated['end_date'])) {
             $startBound = !empty($validated['start_date'])
@@ -562,8 +599,12 @@ class PosCashierController extends Controller
             });
         }
 
+        $branchNames = DB::table('branches')
+            ->where('tenant_id', $tenantId)
+            ->pluck('name', 'id');
+
         $limit = (!empty($validated['search']) || !empty($validated['start_date']) || !empty($validated['end_date'])) ? 100 : 50;
-        $sales = $query->limit($limit)->get()->map(function ($sale) {
+        $sales = $query->limit($limit)->get()->map(function ($sale) use ($branchNames) {
             $methods = $sale->paymentAllocations
                 ->map(fn ($alloc) => $alloc->payment?->paymentMethod?->name)
                 ->filter()
@@ -580,6 +621,7 @@ class PosCashierController extends Controller
                 count($methods) > 0 ? implode(' + ', $methods) : 'Tunai'
             );
             $sale->setAttribute('cashier_name', $sale->user?->name ?? 'Kasir Utama');
+            $sale->setAttribute('branch_name', $branchNames[$sale->branch_id] ?? null);
             return $sale;
         });
 

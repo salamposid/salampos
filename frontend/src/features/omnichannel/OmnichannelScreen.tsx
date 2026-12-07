@@ -29,6 +29,7 @@ import {
   KeyRound,
   Calculator,
   LayoutTemplate,
+  Printer,
 } from 'lucide-react';
 import {
   omnichannelService,
@@ -42,7 +43,16 @@ import {
 } from '../../services/api/omnichannelService';
 import { inventoryService } from '../../services/api/inventoryService';
 import { posService, type ApiPaymentMethod } from '../../services/api/posService';
-import { getCachedStoreSettings, storeSettingsService, type StoreBranch } from '../../services/api/storeSettingsService';
+import {
+  getCachedStoreSettings,
+  getEffectiveStoreInfo,
+  storeSettingsService,
+  type StoreBranch,
+} from '../../services/api/storeSettingsService';
+import {
+  extractShippingMeta,
+  openShippingLabelsPrintWindow,
+} from '../../utils/shippingLabelGenerator';
 import { usePosStore } from '../../stores/usePosStore';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { MarketplacePriceSimulatorModal } from './MarketplacePriceSimulatorModal';
@@ -101,6 +111,18 @@ export const OmnichannelScreen: React.FC = () => {
 
   // Search & Filter
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [periodFilter, setPeriodFilter] = useState<'all' | 'today' | '2d' | '7d' | '30d' | 'custom'>('all');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
+  const [statusCounts, setStatusCounts] = useState<Record<string, number>>({
+    all: 0,
+    pending: 0,
+    confirmed: 0,
+    processing: 0,
+    shipped: 0,
+    delivered: 0,
+    cancelled: 0,
+  });
   const [searchQuery, setSearchQuery] = useState('');
 
   // Confirmation Modal
@@ -111,6 +133,14 @@ export const OmnichannelScreen: React.FC = () => {
   const [confirmTaxWithheld, setConfirmTaxWithheld] = useState<number>(0);
   const [confirmTaxMode, setConfirmTaxMode] = useState<'store_tax' | 'withheld_by_marketplace' | 'non_taxable'>('store_tax');
   const [isConfirming, setIsConfirming] = useState(false);
+
+  // Courier / Resi Modal & Bulk Shipping Label Print
+  const [shippingModalOrder, setShippingModalOrder] = useState<OmnichannelOrder | null>(null);
+  const [shippingCourier, setShippingCourier] = useState('Kurir Toko');
+  const [shippingResi, setShippingResi] = useState('');
+  const [isUpdatingShipping, setIsUpdatingShipping] = useState(false);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
+  const [labelPrintLayout, setLabelPrintLayout] = useState<'thermal_100x150' | 'a4_grid'>('thermal_100x150');
 
   // Channel Fee & Tax Rules Modal
   const [ruleChannel, setRuleChannel] = useState<SalesChannelItem | null>(null);
@@ -180,9 +210,20 @@ export const OmnichannelScreen: React.FC = () => {
     setIsLoading(true);
     try {
       const effectiveQuery = queryOverride !== undefined ? queryOverride : searchQuery;
-      const [orderData, channelData, accountData, logData, storeData, whData, settingsRes, pmList, wsCatalog] =
+      const [orderResult, channelData, accountData, logData, storeData, whData, settingsRes, pmList, wsCatalog] =
         await Promise.all([
-          canOrderQueue ? omnichannelService.getOrders(statusFilter, effectiveQuery) : Promise.resolve([]),
+          canOrderQueue
+            ? omnichannelService.getOrdersWithMeta(
+                statusFilter,
+                effectiveQuery,
+                periodFilter,
+                customStartDate,
+                customEndDate
+              )
+            : Promise.resolve({
+                orders: [],
+                statusCounts: { all: 0, pending: 0, confirmed: 0, processing: 0, shipped: 0, delivered: 0, cancelled: 0 },
+              }),
           canMarketplace ? omnichannelService.getChannels() : Promise.resolve([]),
           canMarketplace ? omnichannelService.getAccounts().catch(() => []) : Promise.resolve([]),
           canMarketplace ? omnichannelService.getSyncLogs().catch(() => []) : Promise.resolve([]),
@@ -193,7 +234,8 @@ export const OmnichannelScreen: React.FC = () => {
           canOnlineStore ? omnichannelService.getWebstoreCatalog().catch(() => null) : Promise.resolve(null),
         ]);
 
-      setOrders(orderData);
+      setOrders(orderResult.orders);
+      setStatusCounts(orderResult.statusCounts);
       setChannels(channelData);
       setAccounts(accountData);
       setSyncLogs(logData);
@@ -267,7 +309,7 @@ export const OmnichannelScreen: React.FC = () => {
       loadData();
     }, 250);
     return () => clearTimeout(timer);
-  }, [statusFilter, searchQuery, canOrderQueue, canMarketplace, canOnlineStore]);
+  }, [statusFilter, periodFilter, customStartDate, customEndDate, searchQuery, canOrderQueue, canMarketplace, canOnlineStore]);
 
   const showNotification = (msg: string) => {
     setErrorBanner(null);
@@ -479,25 +521,103 @@ export const OmnichannelScreen: React.FC = () => {
     order: OmnichannelOrder,
     nextStatus: 'processing' | 'shipped' | 'delivered'
   ) => {
-    let courierName: string | undefined;
-    let trackingNumber: string | undefined;
-
     if (nextStatus === 'shipped') {
-      const courier = window.prompt('Nama Kurir / Ekspedisi (mis. JNE, GoSend, Kurir Toko):', 'Kurir Toko');
-      if (courier === null) return;
-      const resi = window.prompt('Nomor Resi / Plat Kurir (opsional):', '');
-      if (resi === null) return;
-      courierName = courier.trim() || undefined;
-      trackingNumber = resi.trim() || undefined;
+      openShippingModal(order);
+      return;
     }
 
     try {
-      await omnichannelService.updateOrderStatus(order.id, nextStatus, courierName, trackingNumber);
+      await omnichannelService.updateOrderStatus(order.id, nextStatus);
       showNotification(`Status pesanan ${order.order_number} diperbarui.`);
       window.dispatchEvent(new CustomEvent('salampos:omnichannel-updated'));
       loadData();
     } catch (err: any) {
       showError(`Gagal memperbarui status: ${err.message}`);
+    }
+  };
+
+  const getSenderLabelInfo = () => {
+    const info = getEffectiveStoreInfo();
+    const wh = warehouses.find((w: any) => Number(w.id) === Number(omniSettings.default_warehouse_id));
+    return {
+      storeName: storeName || info.storeName || 'SalamPOS',
+      branchName: wh?.name || info.branchName || 'Gudang Online',
+      storeAddress: wh?.address || info.storeAddress || '',
+      storePhone: info.storePhone || '',
+    };
+  };
+
+  const openShippingModal = (order: OmnichannelOrder) => {
+    const meta = extractShippingMeta(order.notes);
+    setShippingModalOrder(order);
+    setShippingCourier(meta.courier || 'Kurir Toko');
+    setShippingResi(meta.trackingNumber || '');
+  };
+
+  const handleSubmitShipping = async (andPrint: boolean) => {
+    if (!shippingModalOrder) return;
+    const courierName = shippingCourier.trim() || 'Kurir Toko';
+    const trackingNumber = shippingResi.trim() || undefined;
+    setIsUpdatingShipping(true);
+    try {
+      await omnichannelService.updateOrderStatus(
+        shippingModalOrder.id,
+        'shipped',
+        courierName,
+        trackingNumber
+      );
+      if (andPrint) {
+        const printed = openShippingLabelsPrintWindow(
+          [shippingModalOrder],
+          getSenderLabelInfo(),
+          labelPrintLayout,
+          { [shippingModalOrder.id]: { courier: courierName, trackingNumber } }
+        );
+        if (!printed) {
+          showError('Popup cetak resi diblokir browser. Izinkan popup untuk mencetak label.');
+        }
+      }
+      showNotification(`Pesanan ${shippingModalOrder.order_number} dikirim melalui ${courierName}.`);
+      setShippingModalOrder(null);
+      window.dispatchEvent(new CustomEvent('salampos:omnichannel-updated'));
+      loadData();
+    } catch (err: any) {
+      showError(`Gagal memproses pengiriman: ${err.message}`);
+    } finally {
+      setIsUpdatingShipping(false);
+    }
+  };
+
+  const printableOrders = orders.filter((o) =>
+    ['confirmed', 'processing', 'shipped'].includes(o.status)
+  );
+
+  const toggleOrderSelect = (orderId: number) => {
+    setSelectedOrderIds((prev) =>
+      prev.includes(orderId) ? prev.filter((id) => id !== orderId) : [...prev, orderId]
+    );
+  };
+
+  const toggleSelectAllPrintable = () => {
+    const printableIds = printableOrders.map((o) => o.id);
+    if (printableIds.length === 0) return;
+    const allSelected = printableIds.every((id) => selectedOrderIds.includes(id));
+    setSelectedOrderIds(allSelected ? [] : printableIds);
+  };
+
+  const handlePrintSingleLabel = (order: OmnichannelOrder) => {
+    const printed = openShippingLabelsPrintWindow([order], getSenderLabelInfo(), labelPrintLayout);
+    if (!printed) {
+      showError('Popup cetak resi diblokir browser. Izinkan popup untuk mencetak resi.');
+    }
+  };
+
+  const handlePrintBulkLabels = () => {
+    const chosen = orders.filter((o) => selectedOrderIds.includes(o.id));
+    if (chosen.length === 0) return;
+    const printed = openShippingLabelsPrintWindow(chosen, getSenderLabelInfo(), labelPrintLayout);
+    if (!printed) {
+      showError('Popup cetak resi massal diblokir browser. Izinkan popup untuk mencetak resi.');
     }
   };
 
@@ -802,7 +922,7 @@ export const OmnichannelScreen: React.FC = () => {
           {/* Search & Status Filter */}
           {activeTab === 'orders' && (
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex bg-white p-1 rounded-xl border border-slate-200 text-xs">
+              <div className="flex flex-wrap bg-white p-1 rounded-xl border border-slate-200 text-xs gap-0.5">
                 {[
                   { id: 'all', label: 'Semua' },
                   { id: 'pending', label: 'Menunggu' },
@@ -811,21 +931,70 @@ export const OmnichannelScreen: React.FC = () => {
                   { id: 'shipped', label: 'Dikirim' },
                   { id: 'delivered', label: 'Selesai' },
                   { id: 'cancelled', label: 'Dibatalkan' },
-                ].map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setStatusFilter(st.id)}
-                    className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer ${
-                      statusFilter === st.id
-                        ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
+                ].map((st) => {
+                  const count = statusCounts[st.id] ?? 0;
+                  const isActive = statusFilter === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setStatusFilter(st.id)}
+                      className={`px-2.5 py-1 rounded-lg font-bold transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                        isActive
+                          ? 'bg-teal-50 text-[#0F766E] border border-teal-200'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <span>{st.label}</span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none tabular-nums ${
+                          st.id === 'pending' && count > 0
+                            ? 'bg-amber-100 text-amber-800'
+                            : isActive
+                            ? 'bg-teal-100 text-[#115E59]'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+
+              <select
+                value={periodFilter}
+                onChange={(e) => setPeriodFilter(e.target.value as any)}
+                aria-label="Filter Periode Pesanan"
+                className="px-3 py-2 text-xs font-bold bg-white border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 cursor-pointer"
+              >
+                <option value="all">Semua Waktu</option>
+                <option value="today">Hari Ini</option>
+                <option value="2d">Kemarin &amp; Hari Ini</option>
+                <option value="7d">7 Hari Terakhir</option>
+                <option value="30d">30 Hari Terakhir</option>
+                <option value="custom">Rentang Tanggal</option>
+              </select>
+
+              {periodFilter === 'custom' && (
+                <div className="flex items-center gap-1.5 text-xs">
+                  <input
+                    type="date"
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    aria-label="Tanggal Mulai"
+                    className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+                  />
+                  <span className="text-slate-400 font-bold">-</span>
+                  <input
+                    type="date"
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    aria-label="Tanggal Selesai"
+                    className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-700"
+                  />
+                </div>
+              )}
 
               <div className="relative min-w-[230px]">
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -875,12 +1044,61 @@ export const OmnichannelScreen: React.FC = () => {
                 </button>
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200">
-                        <th className="py-3 px-4 whitespace-nowrap">No. Order &amp; Tanggal</th>
+              <div className="space-y-3">
+                {selectedOrderIds.length > 0 && (
+                  <div className="bg-teal-50 border border-teal-200 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs font-bold text-[#115E59]">
+                      <Printer className="w-4 h-4 text-[#0D9488]" />
+                      <span className="tabular-nums">{selectedOrderIds.length} pesanan dipilih untuk cetak resi</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={labelPrintLayout}
+                        onChange={(e) => setLabelPrintLayout(e.target.value as any)}
+                        aria-label="Format Kertas Resi"
+                        className="px-2.5 py-1.5 rounded-xl border border-teal-200 bg-white text-xs font-bold text-slate-700 cursor-pointer"
+                      >
+                        <option value="thermal_100x150">Thermal 100×150 mm</option>
+                        <option value="a4_grid">A4 Grid (4 Label)</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={handlePrintBulkLabels}
+                        className="px-3.5 py-1.5 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>Cetak Resi Massal ({selectedOrderIds.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrderIds([])}
+                        className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-600 cursor-pointer"
+                      >
+                        Batal Pilih
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200">
+                          <th className="py-3 px-3 w-9 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label="Pilih semua pesanan siap cetak resi"
+                              disabled={printableOrders.length === 0}
+                              checked={
+                                printableOrders.length > 0 &&
+                                printableOrders.every((o) => selectedOrderIds.includes(o.id))
+                              }
+                              onChange={toggleSelectAllPrintable}
+                              className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488] cursor-pointer"
+                            />
+                          </th>
+                          <th className="py-3 px-4 whitespace-nowrap">No. Order &amp; Tanggal</th>
                         <th className="py-3 px-4 whitespace-nowrap">Saluran</th>
                         <th className="py-3 px-4 whitespace-nowrap">Pelanggan &amp; Tujuan</th>
                         <th className="py-3 px-4 text-center whitespace-nowrap">Item</th>
@@ -897,12 +1115,42 @@ export const OmnichannelScreen: React.FC = () => {
                         const isProcessing = order.status === 'processing';
                         const isShipped = order.status === 'shipped';
                         const isDelivered = order.status === 'delivered';
+                        const isPrintable = isConfirmed || isProcessing || isShipped;
+                        const isSelected = selectedOrderIds.includes(order.id);
+                        const isActionable = isPending || isConfirmed || isProcessing;
+                        const todayStart = new Date();
+                        todayStart.setHours(0, 0, 0, 0);
+                        const orderCreated = order.created_at ? new Date(order.created_at) : null;
+                        let daysOverdue = 0;
+                        if (isActionable && orderCreated && !Number.isNaN(orderCreated.getTime())) {
+                          const orderDay = new Date(orderCreated);
+                          orderDay.setHours(0, 0, 0, 0);
+                          daysOverdue = Math.floor((todayStart.getTime() - orderDay.getTime()) / 86400000);
+                        }
 
                         return (
-                          <tr key={order.id} className="hover:bg-slate-50/80 transition-colors">
+                          <tr key={order.id} className={`hover:bg-slate-50/80 transition-colors ${isSelected ? 'bg-teal-50/40' : ''}`}>
+                            <td className="py-3 px-3 text-center">
+                              {isPrintable ? (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Pilih ${order.order_number}`}
+                                  checked={isSelected}
+                                  onChange={() => toggleOrderSelect(order.id)}
+                                  className="rounded border-slate-300 text-[#0D9488] focus:ring-[#0D9488] cursor-pointer"
+                                />
+                              ) : (
+                                <span className="text-slate-300">-</span>
+                              )}
+                            </td>
                             <td className="py-3 px-4 whitespace-nowrap">
-                              <div className="font-mono font-black text-slate-900 tracking-tight">
-                                {order.order_number}
+                              <div className="font-mono font-black text-slate-900 tracking-tight flex items-center gap-1.5">
+                                <span>{order.order_number}</span>
+                                {daysOverdue >= 1 && (
+                                  <span className="px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                    {daysOverdue === 1 ? 'Kemarin' : `Tertunda ${daysOverdue} hr`}
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-slate-500 flex items-center space-x-1 mt-0.5">
                                 <Clock className="w-3 h-3 text-slate-400 shrink-0" />
@@ -1015,28 +1263,56 @@ export const OmnichannelScreen: React.FC = () => {
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleUpdateOrderStatus(order, 'shipped')}
+                                    onClick={() => openShippingModal(order)}
                                     className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100 cursor-pointer whitespace-nowrap"
                                   >
                                     Kirim
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePrintSingleLabel(order)}
+                                    title="Cetak Resi / Label Pengiriman"
+                                    className="p-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               ) : isProcessing ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateOrderStatus(order, 'shipped')}
-                                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] cursor-pointer whitespace-nowrap"
-                                >
-                                  Kirim Kurir / Resi
-                                </button>
+                                <div className="flex items-center justify-center space-x-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => openShippingModal(order)}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] cursor-pointer whitespace-nowrap"
+                                  >
+                                    Kirim Kurir / Resi
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePrintSingleLabel(order)}
+                                    title="Cetak Resi / Label Pengiriman"
+                                    className="p-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               ) : isShipped ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateOrderStatus(order, 'delivered')}
-                                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
-                                >
-                                  Tandai Selesai
-                                </button>
+                                <div className="flex items-center justify-center space-x-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUpdateOrderStatus(order, 'delivered')}
+                                    className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Tandai Selesai
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePrintSingleLabel(order)}
+                                    title="Cetak Ulang Resi"
+                                    className="p-1.5 rounded-lg text-slate-600 bg-slate-100 hover:bg-slate-200 cursor-pointer"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               ) : (
                                 <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">Selesai</span>
                               )}
@@ -1047,6 +1323,7 @@ export const OmnichannelScreen: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
+              </div>
               </div>
             )}
           </div>
@@ -2536,6 +2813,121 @@ export const OmnichannelScreen: React.FC = () => {
           </form>
         </div>
       )}
+      {/* Modal Popup Kirim Kurir & Cetak Resi */}
+      {shippingModalOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
+            <div className="bg-[#115E59] text-white px-5 py-4 flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <Truck className="w-5 h-5 text-teal-200" />
+                <div>
+                  <h3 className="text-sm font-black">Kirim Kurir &amp; Cetak Resi</h3>
+                  <p className="text-[11px] text-teal-100 font-mono">{shippingModalOrder.order_number}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShippingModalOrder(null)}
+                className="p-1 text-teal-100 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+                <div className="font-bold text-slate-900">{shippingModalOrder.customer_name}</div>
+                {shippingModalOrder.customer_phone && (
+                  <div className="text-slate-600 tabular-nums">{shippingModalOrder.customer_phone}</div>
+                )}
+                <div className="text-slate-500">
+                  {shippingModalOrder.shipping_address
+                    ? `${shippingModalOrder.shipping_address}${shippingModalOrder.shipping_city ? `, ${shippingModalOrder.shipping_city}` : ''}`
+                    : 'Ambil di Toko (BOPIS)'}
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1.5">Nama Kurir / Ekspedisi</label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {['Kurir Toko', 'JNE', 'J&T Express', 'SiCepat', 'AnterAja', 'GoSend', 'GrabExpress'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setShippingCourier(preset)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        shippingCourier === preset
+                          ? 'bg-teal-50 text-[#0F766E] border-teal-300'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={shippingCourier}
+                  onChange={(e) => setShippingCourier(e.target.value)}
+                  placeholder="Contoh: JNE Reguler / Kurir Toko"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nomor Resi / Plat Kurir (Opsional)</label>
+                <input
+                  type="text"
+                  value={shippingResi}
+                  onChange={(e) => setShippingResi(e.target.value)}
+                  placeholder="Contoh: JNE1234567890 atau B 1234 XYZ"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                />
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Format Cetak Resi</label>
+                <select
+                  value={labelPrintLayout}
+                  onChange={(e) => setLabelPrintLayout(e.target.value as any)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold text-slate-700"
+                >
+                  <option value="thermal_100x150">Thermal 100×150 mm (Label Paket)</option>
+                  <option value="a4_grid">Kertas A4 (Grid 4 Label/Halaman)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShippingModalOrder(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-200 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingShipping}
+                onClick={() => handleSubmitShipping(false)}
+                className="px-3.5 py-2 rounded-xl text-xs font-bold text-[#0F766E] bg-teal-50 border border-teal-200 hover:bg-teal-100 disabled:opacity-50 cursor-pointer"
+              >
+                {isUpdatingShipping ? 'Menyimpan...' : 'Simpan & Kirim'}
+              </button>
+              <button
+                type="button"
+                disabled={isUpdatingShipping}
+                onClick={() => handleSubmitShipping(true)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Simpan, Kirim &amp; Cetak Resi</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };

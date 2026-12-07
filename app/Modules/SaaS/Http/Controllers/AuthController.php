@@ -341,9 +341,67 @@ class AuthController
                 'email' => $user->email,
                 'phone' => $user->phone,
                 'role' => $user->role,
+                'status' => $user->status,
+                'last_login_at' => $user->last_login_at,
             ],
             'token_abilities' => $token ? $token->abilities : [],
         ], 'Profil pengguna aktif.');
+    }
+
+    /**
+     * Perbarui profil pengguna aktif (nama, nomor HP, dan opsional kata sandi)
+     * PUT /api/v2/auth/me
+     */
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'phone' => ['nullable', 'string', 'max:30'],
+            'current_password' => ['nullable', 'string'],
+            'new_password' => ['nullable', 'string', 'min:8', 'max:64', 'confirmed'],
+        ]);
+
+        $wantsPasswordChange = !empty($validated['new_password']);
+        if ($wantsPasswordChange) {
+            if (empty($validated['current_password']) || !Hash::check((string) $validated['current_password'], (string) $user->password)) {
+                return ApiResponse::error(
+                    title: 'Kata Sandi Lama Tidak Sesuai',
+                    message: 'Kata sandi saat ini tidak sesuai.',
+                    statusCode: 422,
+                    errorCode: 'ERR_INVALID_CURRENT_PASSWORD'
+                );
+            }
+            $user->password = Hash::make((string) $validated['new_password']);
+        }
+
+        $user->name = trim($validated['name']);
+        $user->phone = isset($validated['phone']) && trim((string) $validated['phone']) !== ''
+            ? trim((string) $validated['phone'])
+            : null;
+        $user->save();
+
+        if ($wantsPasswordChange) {
+            $currentTokenId = $user->currentAccessToken()?->id;
+            $tokensQuery = $user->tokens();
+            if ($currentTokenId) {
+                $tokensQuery->where('id', '!=', $currentTokenId);
+            }
+            $tokensQuery->delete();
+        }
+
+        return ApiResponse::success([
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'role' => $user->role,
+                'status' => $user->status,
+                'last_login_at' => $user->last_login_at,
+            ],
+        ], 'Profil akun berhasil diperbarui.');
     }
 
     /**

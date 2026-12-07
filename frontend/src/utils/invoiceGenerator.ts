@@ -19,6 +19,8 @@ export interface InvoiceA4Payload {
     unit_name?: string;
     unit_price: number;
     subtotal: number;
+    note?: string;
+    notes?: string;
   }>;
   subtotal: number;
   discount?: number;
@@ -185,17 +187,21 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
           </thead>
           <tbody>
             ${data.items
-              .map(
-                (item, idx) => `
+              .map((item, idx) => {
+                const itemNote = (item.note || item.notes || '').trim();
+                return `
               <tr>
                 <td>${idx + 1}</td>
-                <td><strong>${item.product_name}</strong></td>
+                <td>
+                  <strong>${escapeHtml(item.product_name)}</strong>
+                  ${itemNote ? `<div style="font-size:11px;color:#475569;font-style:italic;margin-top:2px;">Catatan: ${escapeHtml(itemNote)}</div>` : ''}
+                </td>
                 <td class="num">${Number(item.quantity).toLocaleString('id-ID')} ${item.unit_name || 'Pcs'}</td>
                 <td class="num">${fmtRp(item.unit_price)}</td>
                 <td class="num"><strong>${fmtRp(item.subtotal)}</strong></td>
               </tr>
-            `
-              )
+            `;
+              })
               .join('')}
           </tbody>
         </table>

@@ -64,6 +64,7 @@ export interface CheckoutPayload {
     quantity: number;
     unit_price: number;
     discount_amount?: number;
+    notes?: string;
   }[];
   payments: {
     payment_method_id: number;

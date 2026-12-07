@@ -17,6 +17,7 @@ import {
   Check,
   Eye,
   ShieldAlert,
+  AlertCircle,
 } from 'lucide-react';
 
 export const TenantDirectoryScreen: React.FC = () => {
@@ -30,6 +31,7 @@ export const TenantDirectoryScreen: React.FC = () => {
   const [resetModalTenant, setResetModalTenant] = useState<TenantItem | null>(null);
   const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [isCopied, setIsCopied] = useState(false);
   const [actionSuccessMessage, setActionSuccessMessage] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
@@ -133,23 +135,38 @@ export const TenantDirectoryScreen: React.FC = () => {
   const handleOpenResetModal = (tenant: TenantItem) => {
     setResetModalTenant(tenant);
     setGeneratedPassword(null);
+    setResetFeedback(null);
     setIsCopied(false);
   };
 
   const handleExecuteResetPassword = async () => {
     if (!resetModalTenant) return;
     setResetting(true);
+    setResetFeedback(null);
     try {
       const res: any = await apiClient.post(`/platform/tenants/${resetModalTenant.id}/reset-password`, {});
       const tempPass = res?.data?.temporary_password ?? res?.data?.data?.temporary_password;
       if (tempPass) {
+        const okMsg = res?.message || `Kata sandi pemilik ${resetModalTenant.name} berhasil direset.`;
         setGeneratedPassword(tempPass);
-        setActionSuccessMessage(`Kata sandi pemilik ${resetModalTenant.name} berhasil direset.`);
+        setResetFeedback({ type: 'ok', text: okMsg });
+        setActionSuccessMessage(okMsg);
         setTimeout(() => setActionSuccessMessage(null), 4000);
+      } else {
+        setResetFeedback({
+          type: 'err',
+          text: 'Kata sandi baru tidak diterima dari server. Silakan coba lagi.',
+        });
       }
-    } catch {
-      setActionSuccessMessage('Gagal mereset kata sandi pemilik tenant.');
-      setTimeout(() => setActionSuccessMessage(null), 4000);
+    } catch (err: any) {
+      const errMsg =
+        err?.data?.detail ||
+        err?.data?.message ||
+        err?.message ||
+        err?.response?.data?.detail ||
+        err?.response?.data?.message ||
+        'Gagal mereset kata sandi pemilik tenant.';
+      setResetFeedback({ type: 'err', text: errMsg });
     } finally {
       setResetting(false);
     }
@@ -411,6 +428,24 @@ export const TenantDirectoryScreen: React.FC = () => {
                   Pemilik: {resetModalTenant.owner_name} ({resetModalTenant.owner_email})
                 </p>
               </div>
+
+              {resetFeedback && (
+                <div
+                  role="alert"
+                  className={`p-3 rounded-xl border font-semibold flex items-start space-x-2 ${
+                    resetFeedback.type === 'ok'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {resetFeedback.type === 'ok' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  )}
+                  <span>{resetFeedback.text}</span>
+                </div>
+              )}
 
               {!generatedPassword ? (
                 <p className="text-slate-600">

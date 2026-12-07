@@ -322,17 +322,25 @@ export const ReceiptModal: React.FC = () => {
 
             {/* Items */}
             <div className="py-2.5 border-b border-dashed border-slate-300 space-y-1.5">
-              {lastSale.items.map((item: any, idx: number) => (
-                <div key={idx}>
-                  <div className="font-bold truncate">{item.product_name}</div>
-                  <div className="flex justify-between text-slate-600 text-[10px]">
-                    <span>
-                      {item.quantity} {item.unit_name || 'Pcs'} x Rp {item.unit_price.toLocaleString('id-ID')}
-                    </span>
-                    <span>Rp {item.subtotal.toLocaleString('id-ID')}</span>
+              {lastSale.items.map((item: any, idx: number) => {
+                const itemNote = item.note || item.notes;
+                return (
+                  <div key={idx}>
+                    <div className="font-bold truncate">{item.product_name}</div>
+                    {itemNote && (
+                      <div className="text-[9px] italic text-slate-500 leading-tight">
+                        Catatan: {itemNote}
+                      </div>
+                    )}
+                    <div className="flex justify-between text-slate-600 text-[10px]">
+                      <span>
+                        {item.quantity} {item.unit_name || 'Pcs'} x Rp {item.unit_price.toLocaleString('id-ID')}
+                      </span>
+                      <span>Rp {item.subtotal.toLocaleString('id-ID')}</span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Financial Summary */}

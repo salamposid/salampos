@@ -15,6 +15,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 class PlatformDemoAccessService
 {
     public const PLATFORM_ROLES = ['super_admin', 'platform_support', 'platform_finance'];
+    public const DEFAULT_DEMO_BUSINESS_CODE = 'SLM-DEMO-01';
 
     public function isPlatformUser(?User $user): bool
     {
@@ -30,16 +31,33 @@ class PlatformDemoAccessService
         return $user !== null && strtolower((string) $user->role) === 'super_admin';
     }
 
+    public function isDefaultDemoStore(int $tenantId): bool
+    {
+        if ($tenantId <= 0) {
+            return false;
+        }
+
+        return DB::table('tenants')
+            ->where('id', $tenantId)
+            ->where('business_code', self::DEFAULT_DEMO_BUSINESS_CODE)
+            ->where('status', 'active')
+            ->exists();
+    }
+
     public function isPlatformDemoTenant(int $tenantId): bool
     {
         if ($tenantId <= 0) {
             return false;
         }
 
-        return (bool) DB::table('tenants')
+        return DB::table('tenants')
             ->where('id', $tenantId)
             ->where('status', 'active')
-            ->value('is_platform_demo');
+            ->where(function ($q) {
+                $q->where('is_platform_demo', true)
+                    ->orWhere('business_code', self::DEFAULT_DEMO_BUSINESS_CODE);
+            })
+            ->exists();
     }
 
     /**
@@ -74,6 +92,10 @@ class PlatformDemoAccessService
             ->value('access_level');
 
         if (!is_string($level) || !in_array($level, PlatformDemoAccess::LEVELS, true)) {
+            if ($this->isDefaultDemoStore($tenantId) && strtolower((string) $user->role) === 'platform_support') {
+                return PlatformDemoAccess::LEVEL_OPERATIONAL;
+            }
+
             return null;
         }
 
@@ -115,7 +137,10 @@ class PlatformDemoAccessService
 
         if ($this->isSuperAdmin($user)) {
             $tenants = DB::table('tenants')
-                ->where('is_platform_demo', true)
+                ->where(function ($q) {
+                    $q->where('is_platform_demo', true)
+                        ->orWhere('business_code', self::DEFAULT_DEMO_BUSINESS_CODE);
+                })
                 ->where('status', 'active')
                 ->orderBy('id')
                 ->get(['id', 'name', 'slug', 'business_code', 'status', 'is_platform_demo']);
@@ -136,10 +161,13 @@ class PlatformDemoAccessService
             ])->values()->all();
         }
 
-        $tenants = DB::table('platform_demo_access as pda')
+        $grantedTenants = DB::table('platform_demo_access as pda')
             ->join('tenants as t', 't.id', '=', 'pda.tenant_id')
             ->where('pda.user_id', $user->id)
-            ->where('t.is_platform_demo', true)
+            ->where(function ($q) {
+                $q->where('t.is_platform_demo', true)
+                    ->orWhere('t.business_code', self::DEFAULT_DEMO_BUSINESS_CODE);
+            })
             ->where('t.status', 'active')
             ->where(function ($q) {
                 $q->whereNull('pda.expires_at')
@@ -156,6 +184,23 @@ class PlatformDemoAccessService
                 'pda.access_level',
                 'pda.expires_at',
             ]);
+
+        $tenants = $grantedTenants->keyBy('id');
+
+        if (strtolower((string) $user->role) === 'platform_support') {
+            $defaultStore = DB::table('tenants')
+                ->where('business_code', self::DEFAULT_DEMO_BUSINESS_CODE)
+                ->where('status', 'active')
+                ->first(['id', 'name', 'slug', 'business_code', 'status', 'is_platform_demo']);
+
+            if ($defaultStore && !$tenants->has($defaultStore->id)) {
+                $defaultStore->access_level = PlatformDemoAccess::LEVEL_OPERATIONAL;
+                $defaultStore->expires_at = null;
+                $tenants->put($defaultStore->id, $defaultStore);
+            }
+        }
+
+        $tenants = $tenants->sortBy('id')->values();
 
         $plansByTenant = $this->resolveTenantPlanNames($tenants->pluck('id')->all());
 

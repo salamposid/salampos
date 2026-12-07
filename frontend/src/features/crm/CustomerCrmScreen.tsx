@@ -46,6 +46,7 @@ export const CustomerCrmScreen: React.FC = () => {
   const canLoyalty = hasFeature('crm.loyalty');
   const canCreditLimit = hasFeature('crm.credit_limit');
   const canMerge = hasFeature('crm.customer_merge');
+  const canRecipients = hasFeature('crm.delivery_recipients');
 
   const [customers, setCustomers] = useState<any[]>([]);
   const [search, setSearch] = useState('');
@@ -81,6 +82,67 @@ export const CustomerCrmScreen: React.FC = () => {
   const [targetCustomerId, setTargetCustomerId] = useState<number | ''>('');
   const [mergeReason, setMergeReason] = useState('');
   const [isMerging, setIsMerging] = useState(false);
+
+  // Recipients Modal State
+  const [recipientTargetCustomer, setRecipientTargetCustomer] = useState<any | null>(null);
+  const [recipientsList, setRecipientsList] = useState<Array<{ id: number; name: string; phone?: string | null; notes?: string | null }>>([]);
+  const [isLoadingRecipients, setIsLoadingRecipients] = useState(false);
+  const [newRecipientName, setNewRecipientName] = useState('');
+  const [newRecipientPhone, setNewRecipientPhone] = useState('');
+  const [newRecipientNotes, setNewRecipientNotes] = useState('');
+  const [isSavingRecipient, setIsSavingRecipient] = useState(false);
+  const [recipientError, setRecipientError] = useState<string | null>(null);
+
+  const openRecipientsModal = async (customer: any) => {
+    setRecipientTargetCustomer(customer);
+    setRecipientsList([]);
+    setNewRecipientName('');
+    setNewRecipientPhone('');
+    setNewRecipientNotes('');
+    setRecipientError(null);
+    setIsLoadingRecipients(true);
+    try {
+      const list = await crmService.getRecipients(customer.id);
+      setRecipientsList(Array.isArray(list) ? list : []);
+    } catch (err: any) {
+      setRecipientError(err?.response?.data?.message || err?.message || 'Gagal memuat daftar penerima barang.');
+    } finally {
+      setIsLoadingRecipients(false);
+    }
+  };
+
+  const handleAddCustomerRecipient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!recipientTargetCustomer || !newRecipientName.trim() || isSavingRecipient) return;
+    setIsSavingRecipient(true);
+    setRecipientError(null);
+    try {
+      const created = await crmService.createRecipient({
+        customer_id: recipientTargetCustomer.id,
+        name: newRecipientName.trim(),
+        phone: newRecipientPhone.trim() || undefined,
+        notes: newRecipientNotes.trim() || undefined,
+      });
+      setRecipientsList((prev) => [created, ...prev]);
+      setNewRecipientName('');
+      setNewRecipientPhone('');
+      setNewRecipientNotes('');
+    } catch (err: any) {
+      setRecipientError(err?.response?.data?.message || err?.message || 'Gagal menambahkan penerima barang.');
+    } finally {
+      setIsSavingRecipient(false);
+    }
+  };
+
+  const handleDeleteCustomerRecipient = async (recipientId: number) => {
+    setRecipientError(null);
+    try {
+      await crmService.deleteRecipient(recipientId);
+      setRecipientsList((prev) => prev.filter((r) => r.id !== recipientId));
+    } catch (err: any) {
+      setRecipientError(err?.response?.data?.message || err?.message || 'Gagal menghapus penerima barang.');
+    }
+  };
 
   const getCreditLimit = (c: any): number =>
     Number(c.credit_profile?.credit_limit ?? c.creditProfile?.credit_limit ?? c.credit_limit ?? 0);
@@ -740,6 +802,18 @@ export const CustomerCrmScreen: React.FC = () => {
                                 <span>Edit</span>
                               </button>
 
+                              {canRecipients && !c.is_general_guest && c.customer_code !== 'CUST-GUEST' && (
+                                <button
+                                  type="button"
+                                  onClick={() => openRecipientsModal(c)}
+                                  className="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-[#0D9488] text-[#0F766E] hover:text-white border border-teal-200 text-[11px] font-bold transition-colors cursor-pointer"
+                                  title="Kelola daftar penerima barang pelanggan ini"
+                                >
+                                  <UserCheck className="w-3 h-3" />
+                                  <span>Penerima</span>
+                                </button>
+                              )}
+
                               {!c.is_general_guest && c.customer_code !== 'CUST-GUEST' && (
                                 <button
                                   type="button"
@@ -1261,6 +1335,134 @@ export const CustomerCrmScreen: React.FC = () => {
           setTimeout(() => setNotification(null), 4000);
         }}
       />
+
+      {/* Modal Kelola Penerima Barang Pelanggan */}
+      {recipientTargetCustomer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden border border-slate-200 animate-scale-in flex flex-col max-h-[90vh]">
+            <div className="bg-gradient-to-r from-[#115E59] to-[#0D9488] p-5 text-white flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-base font-black flex items-center gap-2">
+                  <UserCheck className="w-4 h-4" />
+                  <span>Daftar Penerima Barang</span>
+                </h3>
+                <p className="text-xs text-teal-100 mt-0.5">
+                  Pelanggan: <strong>{recipientTargetCustomer.name}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecipientTargetCustomer(null)}
+                className="p-1.5 rounded-full hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+              {recipientError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                  {recipientError}
+                </div>
+              )}
+
+              <form onSubmit={handleAddCustomerRecipient} className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                <p className="font-extrabold text-slate-700 uppercase tracking-wider text-[11px]">
+                  + Tambah Penerima Baru
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">Nama Penerima *</label>
+                    <input
+                      type="text"
+                      required
+                      value={newRecipientName}
+                      onChange={(e) => setNewRecipientName(e.target.value)}
+                      placeholder="Nama penerima / kurir"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">No. HP / WhatsApp</label>
+                    <input
+                      type="text"
+                      value={newRecipientPhone}
+                      onChange={(e) => setNewRecipientPhone(e.target.value)}
+                      placeholder="08xxxxxxxxxx"
+                      className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Catatan / Alamat Pengiriman</label>
+                  <input
+                    type="text"
+                    value={newRecipientNotes}
+                    onChange={(e) => setNewRecipientNotes(e.target.value)}
+                    placeholder="Contoh: Gudang Belakang / Keluarga"
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={isSavingRecipient}
+                    className="px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingRecipient && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{isSavingRecipient ? 'Menyimpan...' : 'Simpan Penerima'}</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2">
+                <p className="font-extrabold text-slate-700 uppercase tracking-wider text-[11px]">
+                  Penerima Tersimpan ({recipientsList.length})
+                </p>
+                {isLoadingRecipients ? (
+                  <div className="py-6 text-center text-slate-400">Memuat penerima...</div>
+                ) : recipientsList.length === 0 ? (
+                  <div className="py-6 text-center text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                    Belum ada penerima barang terdaftar untuk pelanggan ini.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-2xl overflow-hidden">
+                    {recipientsList.map((r) => (
+                      <div key={r.id} className="p-3 bg-white flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900 truncate">{r.name}</p>
+                          <p className="text-[11px] text-slate-500">
+                            {r.phone || '-'}
+                            {r.notes ? ` • ${r.notes}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomerRecipient(r.id)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                          title="Hapus penerima"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 bg-slate-50 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setRecipientTargetCustomer(null)}
+                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 font-bold hover:bg-slate-100 cursor-pointer text-xs"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -225,7 +225,7 @@ class PosEndToEndTest extends TestCase
      */
     public function test_pos_history_search_supports_notes_recipient_and_items(): void
     {
-        $userId = DB::table('users')->value('id');
+        $userId = User::where('email', 'kasir@salampos.id')->value('id');
         $saleId = DB::table('sales')->insertGetId([
             'tenant_id' => $this->tenantId,
             'branch_id' => $this->branchId,
@@ -259,5 +259,100 @@ class PosEndToEndTest extends TestCase
         $this->assertTrue(collect($resByRecipient->json('data'))->contains('id', $saleId));
 
         DB::table('sales')->where('id', $saleId)->delete();
+    }
+
+    /**
+     * Test 7: Catatan Nota & Catatan Barang tersimpan ke database dan dikembalikan di Riwayat Penjualan
+     */
+    public function test_checkout_persists_order_and_item_notes_and_returns_in_history(): void
+    {
+        $openedTempShift = false;
+        $shiftRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->getJson('/api/v2/pos/shifts/current');
+        $shiftId = $shiftRes->json('data.id');
+
+        if (!$shiftId) {
+            $openRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+                ->postJson('/api/v2/pos/shifts/open', [
+                    'branch_id' => $this->branchId,
+                    'cash_register_id' => $this->cashRegisterId,
+                    'opening_cash' => 100000.0,
+                    'notes' => 'Shift sementara test catatan item',
+                ]);
+            $openRes->assertStatus(201);
+            $shiftId = $openRes->json('data.id');
+            $openedTempShift = true;
+        }
+
+        $variant = DB::table('product_variants')->where('tenant_id', $this->tenantId)->first();
+        $stockBefore = (float) (DB::table('inventory_balances')
+            ->where('tenant_id', $this->tenantId)
+            ->where('warehouse_id', $this->warehouseId)
+            ->where('product_variant_id', $variant->id)
+            ->value('available_qty') ?? 0);
+
+        if ($stockBefore < 5) {
+            DB::table('inventory_balances')->updateOrInsert(
+                [
+                    'tenant_id' => $this->tenantId,
+                    'warehouse_id' => $this->warehouseId,
+                    'product_variant_id' => $variant->id,
+                ],
+                [
+                    'on_hand_qty' => 20.0,
+                    'available_qty' => 20.0,
+                    'reserved_qty' => 0.0,
+                    'updated_at' => now(),
+                ]
+            );
+        }
+
+        $checkoutRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->postJson('/api/v2/pos/checkout', [
+                'branch_id' => $this->branchId,
+                'warehouse_id' => $this->warehouseId,
+                'cashier_shift_id' => $shiftId,
+                'order_type' => 'pos',
+                'items' => [
+                    [
+                        'product_variant_id' => $variant->id,
+                        'quantity' => 1.0,
+                        'unit_price' => 5000.0,
+                        'discount_amount' => 0.0,
+                        'notes' => 'Tanpa es, gula sedikit',
+                    ],
+                ],
+                'payments' => [
+                    [
+                        'payment_method_id' => 1,
+                        'tender_amount' => 10000.0,
+                    ],
+                ],
+                'notes' => 'Transaksi POS - Tunai | Catatan: Bungkus terpisah',
+            ]);
+
+        $checkoutRes->assertStatus(201)
+            ->assertJsonPath('data.notes', 'Transaksi POS - Tunai | Catatan: Bungkus terpisah')
+            ->assertJsonPath('data.items.0.notes', 'Tanpa es, gula sedikit');
+
+        $invoiceNumber = $checkoutRes->json('data.invoice_number');
+
+        $historyRes = $this->withHeader('Authorization', "Bearer {$this->token}")
+            ->getJson('/api/v2/pos/history?search=' . urlencode($invoiceNumber))
+            ->assertStatus(200);
+
+        $found = collect($historyRes->json('data'))->firstWhere('invoice_number', $invoiceNumber);
+        $this->assertNotNull($found);
+        $this->assertSame('Transaksi POS - Tunai | Catatan: Bungkus terpisah', $found['notes']);
+        $this->assertSame('Tanpa es, gula sedikit', $found['items'][0]['notes'] ?? null);
+
+        if ($openedTempShift && $shiftId) {
+            $this->withHeader('Authorization', "Bearer {$this->token}")
+                ->postJson('/api/v2/pos/shifts/close', [
+                    'shift_id' => $shiftId,
+                    'actual_cash' => 105000.0,
+                    'closing_notes' => 'Tutup shift test catatan',
+                ]);
+        }
     }
 }

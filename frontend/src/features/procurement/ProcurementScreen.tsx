@@ -40,6 +40,10 @@ import { catalogService } from '../../services/api/catalogService';
 import { QuickPurchaseModal } from './QuickPurchaseModal';
 import { QuickPurchaseHistorySection } from './QuickPurchaseHistorySection';
 import { useExperience } from '../../hooks/useExperience';
+import {
+  QuickCreateProductModal,
+  type CreatedQuickProductOption,
+} from '../catalog/QuickCreateProductModal';
 
 export const ProcurementScreen: React.FC = () => {
   const { hasFeature } = useExperience();
@@ -62,6 +66,7 @@ export const ProcurementScreen: React.FC = () => {
   const [invoices, setInvoices] = useState<SupplierInvoiceRecord[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [catalogVariants, setCatalogVariants] = useState<any[]>([]);
+  const [isQuickCreateProductOpen, setIsQuickCreateProductOpen] = useState(false);
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -1415,6 +1420,15 @@ export const ProcurementScreen: React.FC = () => {
                       );
                     })}
                   </select>
+                  <button
+                    type="button"
+                    onClick={() => setIsQuickCreateProductOpen(true)}
+                    className="px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-[#0D9488] text-[#0F766E] hover:text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                    title="Tambah Master Produk Baru"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Produk Baru</span>
+                  </button>
                 </div>
 
                 {/* Item Table */}
@@ -2339,6 +2353,25 @@ export const ProcurementScreen: React.FC = () => {
           showNotification(`Pembelian Cepat ${res.receipt_number} berhasil diproses.`);
           setQuickPurchaseRefreshKey((prev) => prev + 1);
           await loadData();
+        }}
+      />
+
+      <QuickCreateProductModal
+        isOpen={isQuickCreateProductOpen}
+        onClose={() => setIsQuickCreateProductOpen(false)}
+        onCreated={(created: CreatedQuickProductOption) => {
+          setCatalogVariants((prev) => [created, ...prev]);
+          setNewPoItems((prev) => [
+            ...prev,
+            {
+              product_variant_id: created.product_variant_id,
+              product_name: created.product_name,
+              unit_name: created.unit_symbol || 'Pcs',
+              ordered_qty: 10,
+              unit_price: Number(created.cost_price || created.price * 0.75 || 10000),
+            },
+          ]);
+          showNotification(`Produk "${created.product_name}" ditambahkan ke Master Produk & daftar PO.`);
         }}
       />
     </div>

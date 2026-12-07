@@ -87,14 +87,17 @@ export const TenantSubscriptionTab: React.FC = () => {
         apiClient.get('/saas/subscription-portal/addons'),
         apiClient.get('/saas/invoices'),
       ]);
-      setOverview(ovRes?.data?.data ?? null);
-      setPlans(plansRes?.data?.data ?? []);
-      setAddonsData(addonsRes?.data?.data ?? null);
-      setInvoices(invRes?.data?.data?.invoices ?? []);
-      setPaymentConfig(invRes?.data?.data?.payment_config ?? null);
+      setOverview(ovRes?.data ?? null);
+      setPlans(Array.isArray(plansRes?.data) ? plansRes.data : []);
+      setAddonsData(addonsRes?.data ?? null);
+      setInvoices(invRes?.data?.invoices ?? []);
+      setPaymentConfig(invRes?.data?.payment_config ?? null);
       useExperienceStore.getState().fetchConfiguration().catch(() => {});
     } catch (e: any) {
-      setFeedback({ type: 'err', text: e?.response?.data?.message || 'Gagal memuat portal langganan.' });
+      setFeedback({
+        type: 'err',
+        text: e?.data?.detail || e?.data?.message || e?.message || e?.response?.data?.message || 'Gagal memuat portal langganan.',
+      });
     } finally {
       setLoading(false);
     }
@@ -117,7 +120,7 @@ export const TenantSubscriptionTab: React.FC = () => {
         billing_cycle: buyCycle,
         quantity: buyAddon.addon_type === 'capacity' ? buyQty : 1,
       })
-      .then((res: any) => setQuote(res?.data?.data ?? null))
+      .then((res: any) => setQuote(res?.data ?? null))
       .catch(() => setQuote(null))
       .finally(() => setQuoting(false));
   }, [buyAddon, buyCycle, buyQty]);
@@ -142,7 +145,10 @@ export const TenantSubscriptionTab: React.FC = () => {
       setActiveTab('invoices');
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal membuat tagihan add-on.' });
+      setFeedback({
+        type: 'err',
+        text: err?.data?.detail || err?.data?.message || err?.message || err?.response?.data?.message || 'Gagal membuat tagihan add-on.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -164,7 +170,10 @@ export const TenantSubscriptionTab: React.FC = () => {
       setActiveTab('invoices');
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal membuat tagihan paket.' });
+      setFeedback({
+        type: 'err',
+        text: err?.data?.detail || err?.data?.message || err?.message || err?.response?.data?.message || 'Gagal membuat tagihan paket.',
+      });
     } finally {
       setSubmitting(false);
     }
@@ -178,7 +187,10 @@ export const TenantSubscriptionTab: React.FC = () => {
       setFeedback({ type: 'ok', text: 'Tagihan berhasil dibatalkan.' });
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal membatalkan tagihan.' });
+      setFeedback({
+        type: 'err',
+        text: err?.data?.detail || err?.data?.message || err?.message || err?.response?.data?.message || 'Gagal membatalkan tagihan.',
+      });
     }
   };
 
@@ -199,7 +211,10 @@ export const TenantSubscriptionTab: React.FC = () => {
       setFeedback({ type: 'ok', text: 'Bukti pembayaran berhasil dikirim dan menunggu verifikasi tim platform.' });
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err?.response?.data?.message || 'Gagal mengunggah bukti pembayaran.' });
+      setFeedback({
+        type: 'err',
+        text: err?.data?.detail || err?.data?.message || err?.message || err?.response?.data?.message || 'Gagal mengunggah bukti pembayaran.',
+      });
     } finally {
       setSubmitting(false);
     }

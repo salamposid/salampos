@@ -29,8 +29,10 @@ import { apiClient } from '../../services/api/apiClient';
 import { posService } from '../../services/api/posService';
 import { useExperience } from '../../hooks/useExperience';
 import { usePosStore } from '../../stores/usePosStore';
-import { getEffectiveStoreInfo, getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
+import { getCachedStoreSettings, getEffectiveStoreInfo, getEffectiveTaxConfig, storeSettingsService, type StoreBranch } from '../../services/api/storeSettingsService';
 import { getEffectiveRecipientMode } from '../../utils/crmSettings';
+import { getUserStorageKey } from '../../utils/ecosystem';
+import { normalizeUserRole } from '../../utils/navigation';
 import {
   generateReceiptImageBlob,
   formatWhatsAppReceiptText,
@@ -51,7 +53,10 @@ interface SaleHistoryItem {
   recipient_notes?: string;
   order_note?: string;
   order_type?: string;
+  user_id?: number;
   cashier_name: string;
+  branch_id?: number;
+  branch_name?: string;
   payment_method: string;
   payment_status: 'paid' | 'unpaid' | 'partially_paid' | 'refunded' | 'cancelled' | 'pending';
   subtotal: number;
@@ -85,6 +90,7 @@ interface SaleHistoryItem {
     quantity: number;
     unit_price: number;
     subtotal: number;
+    note?: string;
   }[];
 }
 
@@ -100,6 +106,25 @@ export const SalesHistoryScreen: React.FC = () => {
   const isSimpleMode = experienceMode === 'simple';
   const canWhatsappReceipt = hasFeature('pos.whatsapp_receipt');
   const activeBranchId = usePosStore((s) => s.activeBranchId);
+
+  const currentUserRole = (() => {
+    try {
+      const raw = localStorage.getItem(getUserStorageKey());
+      const parsed = raw ? JSON.parse(raw) : null;
+      return normalizeUserRole(parsed?.role, parsed?.email);
+    } catch {
+      return 'cashier' as const;
+    }
+  })();
+  const isSupervisorOrAbove = ['owner', 'admin', 'supervisor', 'super_admin'].includes(currentUserRole);
+  const isOwnerOrSuperAdmin = currentUserRole === 'owner' || currentUserRole === 'super_admin';
+
+  const [branches, setBranches] = useState<StoreBranch[]>(() => getCachedStoreSettings()?.branches || []);
+  const [branchFilter, setBranchFilter] = useState<string>(() =>
+    isOwnerOrSuperAdmin ? 'all' : activeBranchId > 0 ? String(activeBranchId) : 'all'
+  );
+  const [cashierFilter, setCashierFilter] = useState<string>('all');
+  const [cashierOptions, setCashierOptions] = useState<Array<{ id: number; name: string }>>([]);
 
   const [activeTab, setActiveTab] = useState<'sales' | 'returns'>('sales');
   const [sales, setSales] = useState<SaleHistoryItem[]>([]);
@@ -133,12 +158,40 @@ export const SalesHistoryScreen: React.FC = () => {
     }
   }, [isSimpleMode, activeTab]);
 
+  useEffect(() => {
+    storeSettingsService
+      .getAll()
+      .then((res) => {
+        if (Array.isArray(res?.branches)) {
+          setBranches(res.branches);
+        }
+        if (isSupervisorOrAbove && Array.isArray(res?.employees)) {
+          const opts = res.employees
+            .filter((emp: any) => emp && emp.id && emp.name)
+            .map((emp: any) => ({ id: Number(emp.id), name: String(emp.name) }));
+          setCashierOptions((prev) => {
+            const map = new Map<number, string>(prev.map((c) => [c.id, c.name]));
+            opts.forEach((o: { id: number; name: string }) => map.set(o.id, o.name));
+            return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+          });
+        }
+      })
+      .catch(() => {});
+  }, [isSupervisorOrAbove]);
+
   const loadSales = async (searchTerm?: string) => {
     setLoadError(null);
 
     const params: Record<string, string> = {};
-    if (activeBranchId && activeBranchId > 0) {
+    if (branchFilter === 'all') {
+      params.branch_id = 'all';
+    } else if (branchFilter && Number(branchFilter) > 0) {
+      params.branch_id = branchFilter;
+    } else if (activeBranchId && activeBranchId > 0) {
       params.branch_id = String(activeBranchId);
+    }
+    if (isSupervisorOrAbove && cashierFilter !== 'all' && Number(cashierFilter) > 0) {
+      params.cashier_id = cashierFilter;
     }
     if (searchTerm && searchTerm.trim() !== '') {
       params.search = searchTerm.trim();
@@ -187,7 +240,10 @@ export const SalesHistoryScreen: React.FC = () => {
         recipient_notes: s.recipient?.notes || undefined,
         order_note: extractCleanOrderNote(s.notes) || undefined,
         order_type: s.order_type || undefined,
+        user_id: s.user_id ? Number(s.user_id) : undefined,
         cashier_name: s.cashier_name || s.user?.name || 'Kasir Utama',
+        branch_id: s.branch_id ? Number(s.branch_id) : undefined,
+        branch_name: s.branch_name || undefined,
         payment_method:
           s.payment_method_label ||
           (s.receivable
@@ -211,9 +267,21 @@ export const SalesHistoryScreen: React.FC = () => {
           quantity: Number(i.quantity || 1),
           unit_price: Number(i.unit_price || 0),
           subtotal: Number(i.subtotal || 0),
+          note: i.notes || i.note || undefined,
         })),
       }));
       setSales(mapped);
+      if (isSupervisorOrAbove && mapped.length > 0) {
+        setCashierOptions((prev) => {
+          const map = new Map<number, string>(prev.map((c) => [c.id, c.name]));
+          mapped.forEach((m) => {
+            if (m.user_id && m.cashier_name && !map.has(m.user_id)) {
+              map.set(m.user_id, m.cashier_name);
+            }
+          });
+          return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+        });
+      }
 
       // 2. Ambil riwayat retur penjualan hanya jika bukan mode Simple
       if (!isSimpleMode) {
@@ -233,7 +301,7 @@ export const SalesHistoryScreen: React.FC = () => {
       loadSales(search);
     }, search.trim() === '' ? 0 : 350);
     return () => window.clearTimeout(timer);
-  }, [search, datePreset, startDate, endDate, activeBranchId, isSimpleMode]);
+  }, [search, datePreset, startDate, endDate, activeBranchId, branchFilter, cashierFilter, isSimpleMode]);
 
   const handleOpenReturnModal = async (sale: SaleHistoryItem) => {
     setIsLoading(true);
@@ -437,8 +505,9 @@ export const SalesHistoryScreen: React.FC = () => {
             <div class="divider"></div>
             ${payload.items
               .map(
-                (item) => `
+                (item: any) => `
               <div class="bold">${item.product_name}</div>
+              ${item.note || item.notes ? `<div class="muted" style="font-style:italic;font-size:10px;">Catatan: ${item.note || item.notes}</div>` : ''}
               <div class="row muted">
                 <span>${item.quantity} ${item.unit_name || 'Pcs'} x Rp ${item.unit_price.toLocaleString('id-ID')}</span>
                 <span>Rp ${item.subtotal.toLocaleString('id-ID')}</span>
@@ -829,6 +898,38 @@ export const SalesHistoryScreen: React.FC = () => {
                   <option value="partially_paid">Bayar Sebagian (DP)</option>
                   <option value="refunded">Diretur</option>
                 </select>
+
+                {isSupervisorOrAbove && (isOwnerOrSuperAdmin || branches.length > 1) && (
+                  <select
+                    value={branchFilter}
+                    onChange={(e) => setBranchFilter(e.target.value)}
+                    aria-label="Filter Cabang"
+                    className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
+                  >
+                    <option value="all">Semua Cabang</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={String(b.id)}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {isSupervisorOrAbove && (
+                  <select
+                    value={cashierFilter}
+                    onChange={(e) => setCashierFilter(e.target.value)}
+                    aria-label="Filter Kasir"
+                    className="px-3 py-2 border border-slate-200 rounded-xl text-xs font-bold bg-white text-slate-700 outline-none cursor-pointer"
+                  >
+                    <option value="all">Semua Kasir / Pelaku</option>
+                    {cashierOptions.map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
           </div>
@@ -939,6 +1040,9 @@ export const SalesHistoryScreen: React.FC = () => {
                             • {sale.customer_name}
                           </span>
                         )}
+                        <span className="text-[11px] font-medium text-slate-500">
+                          • Kasir: {sale.cashier_name}
+                        </span>
                       </div>
                       <span className="text-sm font-black text-[#0D9488] tabular-nums">
                         Rp {sale.grand_total.toLocaleString('id-ID')}
@@ -978,6 +1082,7 @@ export const SalesHistoryScreen: React.FC = () => {
                   <tr>
                     <th className="py-3.5 px-4">{isSimpleMode ? 'Nomor Transaksi' : 'Nomor Nota'}</th>
                     <th className="py-3.5 px-4">{isSimpleMode ? 'Tanggal & Waktu' : 'Tanggal & Jam'}</th>
+                    <th className="py-3.5 px-4">Kasir / Pelaku</th>
                     {!isSimpleMode && <th className="py-3.5 px-4">Pelanggan</th>}
                     <th className="py-3.5 px-4">{isSimpleMode ? 'Metode Pembayaran' : 'Metode Bayar'}</th>
                     <th className="py-3.5 px-4 text-right">Total Transaksi</th>
@@ -988,7 +1093,7 @@ export const SalesHistoryScreen: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {filteredSales.length === 0 ? (
                     <tr>
-                      <td colSpan={isSimpleMode ? 6 : 7} className="py-10 text-center text-slate-400">
+                      <td colSpan={isSimpleMode ? 7 : 8} className="py-10 text-center text-slate-400">
                         Belum ada transaksi penjualan yang sesuai filter.
                       </td>
                     </tr>
@@ -1010,6 +1115,12 @@ export const SalesHistoryScreen: React.FC = () => {
                         </button>
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 font-medium tabular-nums">{sale.created_at}</td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-semibold text-slate-800">{sale.cashier_name}</div>
+                        {branchFilter === 'all' && sale.branch_name && (
+                          <div className="text-[10px] text-slate-400 font-medium">{sale.branch_name}</div>
+                        )}
+                      </td>
                       {!isSimpleMode && (
                         <td className="py-3.5 px-4 font-bold text-slate-800">{sale.customer_name}</td>
                       )}
@@ -1099,6 +1210,7 @@ export const SalesHistoryScreen: React.FC = () => {
                     <th className="py-3.5 px-4">No. Dokumen Retur</th>
                     <th className="py-3.5 px-4">No. Nota Asal</th>
                     <th className="py-3.5 px-4">Tanggal Retur</th>
+                    <th className="py-3.5 px-4">Kasir / Pelaku</th>
                     <th className="py-3.5 px-4">Item Diretur</th>
                     <th className="py-3.5 px-4 text-right">Total Pengembalian Dana</th>
                     <th className="py-3.5 px-4">Alasan Retur</th>
@@ -1108,7 +1220,7 @@ export const SalesHistoryScreen: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {returnsList.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400">
+                      <td colSpan={8} className="py-8 text-center text-slate-400">
                         Belum ada transaksi retur barang.
                       </td>
                     </tr>
@@ -1123,6 +1235,9 @@ export const SalesHistoryScreen: React.FC = () => {
                         </td>
                         <td className="py-3.5 px-4 text-slate-500 font-medium">
                           {ret.return_date ? new Date(ret.return_date).toLocaleString('id-ID') : '-'}
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-700 font-semibold">
+                          {ret.processed_by?.name || ret.cashier_name || '-'}
                         </td>
                         <td className="py-3.5 px-4 text-slate-800">
                           {ret.items && ret.items.length > 0
@@ -1209,6 +1324,9 @@ export const SalesHistoryScreen: React.FC = () => {
                     <div key={idx} className="p-2.5 flex justify-between items-center bg-white">
                       <div>
                         <div className="font-bold text-slate-900">{item.product_name}</div>
+                        {item.note && (
+                          <div className="text-[11px] italic text-slate-500">Catatan: {item.note}</div>
+                        )}
                         <div className="text-[11px] text-slate-500 tabular-nums">
                           {item.quantity} x Rp {item.unit_price.toLocaleString('id-ID')}
                         </div>

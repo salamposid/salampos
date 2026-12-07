@@ -23,6 +23,10 @@ import {
 import { isNetworkRequestError } from '../../services/api/apiClient';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { usePosStore } from '../../stores/usePosStore';
+import {
+  QuickCreateProductModal,
+  type CreatedQuickProductOption,
+} from '../catalog/QuickCreateProductModal';
 
 export interface QuickPurchaseProductOption {
   product_variant_id: number;
@@ -119,6 +123,9 @@ export const QuickPurchaseModal: React.FC<QuickPurchaseModalProps> = ({
     }
   }, []);
 
+  const [isQuickCreateProductOpen, setIsQuickCreateProductOpen] = useState(false);
+  const [localCreatedProducts, setLocalCreatedProducts] = useState<QuickPurchaseProductOption[]>([]);
+
   const resetForNewPurchase = useCallback(() => {
     clientPurchaseUuidRef.current = uuidv4();
     submitLockRef.current = false;
@@ -135,6 +142,7 @@ export const QuickPurchaseModal: React.FC<QuickPurchaseModalProps> = ({
     setPaidAmount(0);
     setItems([]);
     setProductSearch('');
+    setLocalCreatedProducts([]);
   }, []);
 
   useEffect(() => {
@@ -172,11 +180,17 @@ export const QuickPurchaseModal: React.FC<QuickPurchaseModalProps> = ({
     }
   }, [paymentMethod, filteredAccounts, financialAccountId]);
 
+  const mergedProducts = useMemo(() => {
+    const seen = new Set(products.map((p) => p.product_variant_id));
+    const extras = localCreatedProducts.filter((p) => !seen.has(p.product_variant_id));
+    return [...extras, ...products];
+  }, [products, localCreatedProducts]);
+
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
     const list = !q
-      ? products
-      : products.filter(
+      ? mergedProducts
+      : mergedProducts.filter(
           (p) =>
             (p.product_name || '').toLowerCase().includes(q) ||
             (p.variant_name || '').toLowerCase().includes(q) ||
@@ -629,9 +643,19 @@ export const QuickPurchaseModal: React.FC<QuickPurchaseModalProps> = ({
 
             {/* 2. Daftar Barang */}
             <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-              <h3 className="text-xs font-black uppercase tracking-wider text-slate-600">
-                2. Daftar Barang
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-black uppercase tracking-wider text-slate-600">
+                  2. Daftar Barang
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setIsQuickCreateProductOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-[#0D9488] text-[#0F766E] hover:text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Produk Baru</span>
+                </button>
+              </div>
 
               {/* Pencarian produk */}
               <div className="relative">
@@ -646,7 +670,17 @@ export const QuickPurchaseModal: React.FC<QuickPurchaseModalProps> = ({
                 {productSearch.trim() !== '' && (
                   <div className="mt-1.5 border border-slate-200 rounded-xl bg-white shadow-lg max-h-48 overflow-y-auto divide-y divide-slate-100">
                     {filteredProducts.length === 0 ? (
-                      <p className="p-3 text-xs text-slate-400">Barang tidak ditemukan.</p>
+                      <div className="p-3 flex items-center justify-between gap-2 text-xs">
+                        <span className="text-slate-400">Barang tidak ditemukan.</span>
+                        <button
+                          type="button"
+                          onClick={() => setIsQuickCreateProductOpen(true)}
+                          className="text-[#0D9488] hover:underline font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Buat &quot;{productSearch.trim()}&quot;</span>
+                        </button>
+                      </div>
                     ) : (
                       filteredProducts.map((p) => (
                         <button
@@ -930,6 +964,25 @@ export const QuickPurchaseModal: React.FC<QuickPurchaseModalProps> = ({
           </form>
         )}
       </div>
+
+      <QuickCreateProductModal
+        isOpen={isQuickCreateProductOpen}
+        initialName={productSearch.trim()}
+        onClose={() => setIsQuickCreateProductOpen(false)}
+        onCreated={(created: CreatedQuickProductOption) => {
+          const newOption: QuickPurchaseProductOption = {
+            product_variant_id: created.product_variant_id,
+            product_name: created.product_name,
+            variant_name: created.variant_name,
+            sku: created.sku,
+            unit_symbol: created.unit_symbol,
+            cost_price: created.cost_price,
+            price: created.price,
+          };
+          setLocalCreatedProducts((prev) => [newOption, ...prev]);
+          handleAddProduct(newOption);
+        }}
+      />
     </div>
   );
 };

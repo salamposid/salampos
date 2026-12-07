@@ -259,11 +259,6 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
       attemptUuidRef.current = uuidv4();
     }
     const offlineSaleId = attemptUuidRef.current;
-    const itemNotesSummary = cart
-      .filter((i) => i.note)
-      .map((i) => `${i.product_name}: ${i.note}`)
-      .join('; ');
-
     const tierDiscount = getTierDiscountAmount();
     const cartSubtotal = Math.max(1, subtotal);
 
@@ -290,6 +285,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
         discount_amount:
           item.discount_amount +
           (tierDiscount > 0 ? Math.round((tierDiscount * item.subtotal) / cartSubtotal) : 0),
+        notes: item.note?.trim() ? item.note.trim() : undefined,
       })),
       payments: [
         {
@@ -305,7 +301,6 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
           ? `Penerima: ${recipientName}${recipientPhone ? ` (${recipientPhone})` : ''}${recipientNotes ? ` - ${recipientNotes}` : ''}`
           : '',
         orderNote ? `Catatan: ${orderNote}` : '',
-        itemNotesSummary,
       ]
         .filter(Boolean)
         .join(' | '),

@@ -183,15 +183,52 @@ export interface CashierQueueResponse {
   orders: OmnichannelOrder[];
 }
 
+export interface OrderStatusCounts {
+  all: number;
+  pending: number;
+  confirmed: number;
+  processing: number;
+  shipped: number;
+  delivered: number;
+  cancelled: number;
+  [key: string]: number;
+}
+
 export const omnichannelService = {
-  async getOrders(status?: string, search?: string): Promise<OmnichannelOrder[]> {
+  async getOrdersWithMeta(
+    status?: string,
+    search?: string,
+    period: string = 'all',
+    startDate?: string,
+    endDate?: string
+  ): Promise<{ orders: OmnichannelOrder[]; statusCounts: OrderStatusCounts }> {
     const params: any = {};
     if (status && status !== 'all') params.status = status;
     if (search) params.q = search;
+    if (period && period !== 'all') params.period = period;
+    if (period === 'custom') {
+      if (startDate) params.start_date = startDate;
+      if (endDate) params.end_date = endDate;
+    }
 
     const res: any = await apiClient.get('/omnichannel/orders', { params });
-    const data = res.data?.data || res.data || [];
-    return Array.isArray(data) ? data : data.data || [];
+    const payload = res?.data ?? {};
+    const list = Array.isArray(payload) ? payload : Array.isArray(payload.data) ? payload.data : [];
+    const counts: OrderStatusCounts = payload.status_counts ?? {
+      all: list.length,
+      pending: list.filter((o: any) => o.status === 'pending').length,
+      confirmed: list.filter((o: any) => o.status === 'confirmed').length,
+      processing: list.filter((o: any) => o.status === 'processing').length,
+      shipped: list.filter((o: any) => o.status === 'shipped').length,
+      delivered: list.filter((o: any) => o.status === 'delivered').length,
+      cancelled: list.filter((o: any) => o.status === 'cancelled').length,
+    };
+    return { orders: list, statusCounts: counts };
+  },
+
+  async getOrders(status?: string, search?: string): Promise<OmnichannelOrder[]> {
+    const { orders } = await this.getOrdersWithMeta(status, search);
+    return orders;
   },
 
   async confirmOrder(

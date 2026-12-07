@@ -189,6 +189,7 @@ export const PlatformUsersScreen: React.FC = () => {
   const [resetPwd, setResetPwd] = useState('');
   const [resetPwdConfirm, setResetPwdConfirm] = useState('');
   const [resetReason, setResetReason] = useState('');
+  const [resetFeedback, setResetFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -236,13 +237,16 @@ export const PlatformUsersScreen: React.FC = () => {
     }
   }, [subTab, fetchUsers, fetchActivity]);
 
-  const openDetail = async (userId: number) => {
+  const openDetail = async (userId: number, keepResetFeedback = false) => {
     setDetailOpen(true);
     setDetailLoading(true);
     setStatusReason('');
     setResetPwd('');
     setResetPwdConfirm('');
     setResetReason('');
+    if (!keepResetFeedback) {
+      setResetFeedback(null);
+    }
     try {
       const res: any = await apiClient.get(`/platform/users/${userId}`);
       const data: UserDetailPayload = res?.data?.data ?? res?.data;
@@ -297,12 +301,13 @@ export const PlatformUsersScreen: React.FC = () => {
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail) return;
+    setResetFeedback(null);
     if (resetPwd.length < 6) {
-      alert('Kata sandi baru minimal 6 karakter.');
+      setResetFeedback({ type: 'err', text: 'Kata sandi baru minimal 6 karakter.' });
       return;
     }
     if (resetPwd !== resetPwdConfirm) {
-      alert('Konfirmasi kata sandi tidak cocok.');
+      setResetFeedback({ type: 'err', text: 'Konfirmasi kata sandi tidak cocok.' });
       return;
     }
     setActionBusy(true);
@@ -312,13 +317,23 @@ export const PlatformUsersScreen: React.FC = () => {
         password_confirmation: resetPwdConfirm,
         reason: resetReason.trim() || undefined,
       });
-      showToast('Kata sandi pengguna berhasil direset & sesi lama dicabut.');
+      const okMsg = 'Kata sandi pengguna berhasil direset & sesi lama dicabut.';
+      setResetFeedback({ type: 'ok', text: okMsg });
+      showToast(okMsg);
       setResetPwd('');
       setResetPwdConfirm('');
       setResetReason('');
-      await openDetail(detail.user.id);
+      await openDetail(detail.user.id, true);
     } catch (err: any) {
-      alert(err?.response?.data?.detail || err?.response?.data?.message || 'Gagal mereset kata sandi.');
+      const errMsg =
+        err?.data?.detail ||
+        err?.data?.message ||
+        err?.message ||
+        err?.response?.data?.detail ||
+        err?.response?.data?.message ||
+        'Gagal mereset kata sandi.';
+      setResetFeedback({ type: 'err', text: errMsg });
+      showToast(errMsg);
     } finally {
       setActionBusy(false);
     }
@@ -327,7 +342,7 @@ export const PlatformUsersScreen: React.FC = () => {
   return (
     <div className="space-y-6">
       {toastMsg && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#115E59] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg">
+        <div className="fixed bottom-5 right-5 z-[70] bg-[#115E59] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg">
           {toastMsg}
         </div>
       )}
@@ -825,6 +840,18 @@ export const PlatformUsersScreen: React.FC = () => {
                         <KeyRound className="w-4 h-4 text-[#0D9488]" />
                         <span>Reset Password Darurat</span>
                       </h4>
+                      {resetFeedback && (
+                        <div
+                          role="alert"
+                          className={`p-2.5 rounded-xl border text-[11px] font-semibold ${
+                            resetFeedback.type === 'ok'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-rose-50 border-rose-200 text-rose-700'
+                          }`}
+                        >
+                          {resetFeedback.text}
+                        </div>
+                      )}
                       <div className="grid grid-cols-2 gap-2">
                         <input
                           type="password"

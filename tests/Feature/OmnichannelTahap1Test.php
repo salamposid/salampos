@@ -507,4 +507,75 @@ class OmnichannelTahap1Test extends TestCase
             ],
         ])->assertStatus(201);
     }
+
+    public function test_orders_endpoint_returns_accurate_status_counts_and_period_filters(): void
+    {
+        $tenantId = (int) $this->admin->tenant_id;
+        $uniqueTag = 'ORD-FLT-' . time();
+
+        DB::table('sales_orders')->insert([
+            [
+                'tenant_id' => $tenantId,
+                'order_number' => $uniqueTag . '-1',
+                'customer_name' => 'Filter Test Pending Today',
+                'status' => 'pending',
+                'payment_status' => 'unpaid',
+                'subtotal' => 10000,
+                'grand_total' => 10000,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'tenant_id' => $tenantId,
+                'order_number' => $uniqueTag . '-2',
+                'customer_name' => 'Filter Test Confirmed Yesterday',
+                'status' => 'confirmed',
+                'payment_status' => 'paid',
+                'subtotal' => 20000,
+                'grand_total' => 20000,
+                'created_at' => now()->subDay(),
+                'updated_at' => now()->subDay(),
+            ],
+            [
+                'tenant_id' => $tenantId,
+                'order_number' => $uniqueTag . '-3',
+                'customer_name' => 'Filter Test Delivered 10d',
+                'status' => 'delivered',
+                'payment_status' => 'paid',
+                'subtotal' => 30000,
+                'grand_total' => 30000,
+                'created_at' => now()->subDays(10),
+                'updated_at' => now()->subDays(10),
+            ],
+        ]);
+
+        // 1. Default period=all dengan filter q=$uniqueTag -> status_counts harus 3 total (1 pending, 1 confirmed, 1 delivered)
+        $allRes = $this->actingAs($this->admin, 'sanctum')
+            ->getJson('/api/v2/omnichannel/orders?q=' . urlencode($uniqueTag) . '&status=pending')
+            ->assertStatus(200);
+
+        $allCounts = $allRes->json('data.status_counts');
+        $this->assertSame(3, $allCounts['all']);
+        $this->assertSame(1, $allCounts['pending']);
+        $this->assertSame(1, $allCounts['confirmed']);
+        $this->assertSame(1, $allCounts['delivered']);
+        $this->assertCount(1, $allRes->json('data.data'));
+
+        // 2. period=today -> hanya 1 order hari ini
+        $todayRes = $this->actingAs($this->admin, 'sanctum')
+            ->getJson('/api/v2/omnichannel/orders?q=' . urlencode($uniqueTag) . '&period=today')
+            ->assertStatus(200);
+        $this->assertSame(1, $todayRes->json('data.status_counts.all'));
+        $this->assertSame(1, $todayRes->json('data.status_counts.pending'));
+        $this->assertSame(0, $todayRes->json('data.status_counts.confirmed'));
+
+        // 3. period=2d (Kemarin & Hari Ini) -> 2 order (today + yesterday)
+        $twoDaysRes = $this->actingAs($this->admin, 'sanctum')
+            ->getJson('/api/v2/omnichannel/orders?q=' . urlencode($uniqueTag) . '&period=2d')
+            ->assertStatus(200);
+        $this->assertSame(2, $twoDaysRes->json('data.status_counts.all'));
+        $this->assertSame(1, $twoDaysRes->json('data.status_counts.pending'));
+        $this->assertSame(1, $twoDaysRes->json('data.status_counts.confirmed'));
+        $this->assertSame(0, $twoDaysRes->json('data.status_counts.delivered'));
+    }
 }

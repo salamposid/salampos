@@ -28,31 +28,67 @@ class OmnichannelOrderController extends Controller
      */
     public function orders(Request $request): JsonResponse
     {
-        $user = $request->user();
         $tenantId = $this->resolveTenantId($request);
         $status = $request->query('status');
         $search = $request->query('q');
+        $period = (string) ($request->query('period') ?? 'all');
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
 
-        $query = SalesOrder::withoutGlobalScopes()
-            ->with(['items.variant.product', 'customer', 'onlineStore'])
-            ->where('tenant_id', $tenantId)
-            ->latest('id');
-
-        if ($status && $status !== 'all') {
-            $query->where('status', $status);
-        }
+        $baseQuery = SalesOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId);
 
         if ($search) {
-            $query->where(function ($q) use ($search) {
+            $baseQuery->where(function ($q) use ($search) {
                 $q->where('order_number', 'like', "%{$search}%")
                     ->orWhere('customer_name', 'like', "%{$search}%")
                     ->orWhere('customer_phone', 'like', "%{$search}%");
             });
         }
 
-        $orders = $query->paginate(20);
+        $now = now();
+        if ($period === 'today') {
+            $baseQuery->whereBetween('created_at', [$now->copy()->startOfDay(), $now->copy()->endOfDay()]);
+        } elseif ($period === '2d') {
+            $baseQuery->whereBetween('created_at', [$now->copy()->subDay()->startOfDay(), $now->copy()->endOfDay()]);
+        } elseif ($period === '7d') {
+            $baseQuery->whereBetween('created_at', [$now->copy()->subDays(6)->startOfDay(), $now->copy()->endOfDay()]);
+        } elseif ($period === '30d') {
+            $baseQuery->whereBetween('created_at', [$now->copy()->subDays(29)->startOfDay(), $now->copy()->endOfDay()]);
+        } elseif ($period === 'custom') {
+            if ($startDate) {
+                $baseQuery->whereDate('created_at', '>=', $startDate);
+            }
+            if ($endDate) {
+                $baseQuery->whereDate('created_at', '<=', $endDate);
+            }
+        }
 
-        return ApiResponse::success($orders, 'Daftar pesanan omnichannel berhasil dimuat.');
+        $rawCounts = (clone $baseQuery)
+            ->selectRaw('status, COUNT(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $statusCounts = ['all' => 0];
+        foreach (['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'] as $st) {
+            $count = (int) ($rawCounts[$st] ?? 0);
+            $statusCounts[$st] = $count;
+            $statusCounts['all'] += $count;
+        }
+
+        $query = (clone $baseQuery)
+            ->with(['items.variant.product', 'customer', 'onlineStore'])
+            ->latest('id');
+
+        if ($status && $status !== 'all') {
+            $query->where('status', $status);
+        }
+
+        $orders = $query->paginate(20);
+        $payload = $orders->toArray();
+        $payload['status_counts'] = $statusCounts;
+
+        return ApiResponse::success($payload, 'Daftar pesanan omnichannel berhasil dimuat.');
     }
 
     /**

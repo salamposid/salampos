@@ -1845,13 +1845,15 @@ class PlatformConsoleController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
+            'phone' => ['nullable', 'string', 'max:30'],
             'password' => ['required', 'string', 'min:8', 'max:64'],
             'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
         ]);
 
         $id = DB::table('users')->insertGetId([
-            'name' => $validated['name'],
+            'name' => trim($validated['name']),
             'email' => strtolower(trim($validated['email'])),
+            'phone' => isset($validated['phone']) && trim((string) $validated['phone']) !== '' ? trim((string) $validated['phone']) : null,
             'password' => Hash::make($validated['password']),
             'role' => $validated['role'],
             'status' => 'active',
@@ -1911,6 +1913,7 @@ class PlatformConsoleController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'email' => ['required', 'email', 'max:150', 'unique:users,email,' . $id],
+            'phone' => ['nullable', 'string', 'max:30'],
             'role' => ['required', 'in:super_admin,platform_finance,platform_support'],
             'status' => ['required', 'in:active,inactive'],
             'password' => ['nullable', 'string', 'min:8', 'max:64'],
@@ -1941,21 +1944,28 @@ class PlatformConsoleController extends Controller
             }
         }
 
+        $normalizedEmail = strtolower(trim($validated['email']));
         $updatePayload = [
             'name' => trim($validated['name']),
-            'email' => strtolower(trim($validated['email'])),
+            'email' => $normalizedEmail,
+            'phone' => isset($validated['phone']) && trim((string) $validated['phone']) !== '' ? trim((string) $validated['phone']) : null,
             'role' => $validated['role'],
             'status' => $validated['status'],
             'updated_at' => now(),
         ];
 
-        if (!empty($validated['password'])) {
+        $passwordChanged = !empty($validated['password']);
+        if ($passwordChanged) {
             $updatePayload['password'] = Hash::make($validated['password']);
         }
 
         DB::table('users')->where('id', $id)->update($updatePayload);
 
-        if ($validated['status'] !== 'active') {
+        $credentialsOrRoleChanged = $normalizedEmail !== strtolower((string) $target->email)
+            || $passwordChanged
+            || $validated['role'] !== (string) $target->role;
+
+        if ($validated['status'] !== 'active' || ($credentialsOrRoleChanged && (int) $request->user()->id !== $id)) {
             DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
         }
 
