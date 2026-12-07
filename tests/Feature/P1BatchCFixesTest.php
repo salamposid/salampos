@@ -70,6 +70,16 @@ class P1BatchCFixesTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        DB::table('branch_warehouse')->insert([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'warehouse_id' => $warehouseId,
+            'is_default' => true,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         $supplier1Id = DB::table('suppliers')->insertGetId([
             'tenant_id' => $tenantId,
             'code' => "SUP1-{$suffix}",

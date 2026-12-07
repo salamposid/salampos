@@ -338,6 +338,7 @@ class OmnichannelOrderService
             }
 
             // 4. Catat Payment jika ada paymentMethodId
+            $createdPaymentId = null;
             if ($paymentMethodId) {
                 $payNumber = sprintf('PAY-ONL-%s-%04d', $dateStr, $sale->id);
                 $payment = Payment::withoutGlobalScopes()->create([
@@ -354,6 +355,7 @@ class OmnichannelOrderService
                     'idempotency_key' => (string) Str::uuid(),
                     'user_id' => $userId,
                 ]);
+                $createdPaymentId = (int) $payment->id;
 
                 PaymentAllocation::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
@@ -362,6 +364,35 @@ class OmnichannelOrderService
                     'allocatable_id' => $sale->id,
                     'amount' => $order->grand_total,
                 ]);
+            }
+
+            // 4b. Auto-Journaling SAK EMKM & Buku Kas untuk Pesanan Online yang Dikonfirmasi (BF-OMNI-001)
+            $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+            $glService->createSaleJournal($sale->load('items'));
+            if ((float) $order->grand_total > 0.0001) {
+                $isCashMethod = false;
+                if ($paymentMethodId) {
+                    $isCashMethod = (bool) DB::table('payment_methods')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $paymentMethodId)
+                        ->value('is_cash');
+                }
+                $finAccountId = $glService->resolveDefaultFinancialAccountId(
+                    tenantId: $tenantId,
+                    isCash: $isCashMethod,
+                    branchId: $branchId
+                );
+                $glService->recordFinancialTransaction(
+                    tenantId: $tenantId,
+                    financialAccountId: $finAccountId,
+                    direction: 'in',
+                    amount: (float) $order->grand_total,
+                    sourceType: 'online_sale',
+                    sourceId: (int) $sale->id,
+                    paymentId: $createdPaymentId,
+                    notes: "Penjualan Online {$order->order_number} ({$invoiceNumber})",
+                    userId: $userId
+                );
             }
 
             // 5. Update Status Pesanan Online
@@ -417,8 +448,8 @@ class OmnichannelOrderService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (in_array($order->status, ['cancelled', 'completed'], true)) {
-                throw new RuntimeException("Pesanan dengan status '{$order->status}' tidak dapat dibatalkan.");
+            if ($order->status !== 'pending') {
+                throw new RuntimeException("Pesanan dengan status '{$order->status}' tidak dapat dibatalkan langsung. Gunakan alur Retur/Void untuk pesanan yang sudah dikonfirmasi.");
             }
 
             $reservations = InventoryReservation::withoutGlobalScopes()

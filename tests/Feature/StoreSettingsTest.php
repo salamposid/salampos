@@ -95,7 +95,21 @@ class StoreSettingsTest extends TestCase
             ->assertJsonPath('data.profile.name', 'SalamPOS Utama Baru')
             ->assertJsonPath('data.profile.slogan', 'Belanja Berkah Setiap Hari');
 
-        // 3. Create branch with manager
+        // 3. Create branch with manager (pastikan kuota cabang & gudang cukup untuk pengujian ini)
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $this->admin->tenant_id,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            \Illuminate\Support\Facades\Cache::flush();
+        }
         $this->actingAs($this->admin, 'sanctum')
             ->postJson('/api/v2/saas/store-settings/branches', [
                 'name' => 'Cabang Surabaya',

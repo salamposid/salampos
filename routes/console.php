@@ -50,3 +50,9 @@ Schedule::command('saas:reconcile-capacities --chunk=50 --max-seconds=300')
     ->withoutOverlapping()
     ->runInBackground();
 
+// Pelepasan otomatis reservasi stok pesanan online yang melewati TTL agar stok POS tidak terkunci permanen
+Schedule::command('inventory:release-expired-reservations --limit=200')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();
+

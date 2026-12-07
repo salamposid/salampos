@@ -48,6 +48,20 @@ class P1BatchAFixesTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $enterprisePlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($enterprisePlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $enterprisePlanId,
+                'billing_cycle' => 'monthly',
+                'status' => 'active',
+                'start_date' => now()->subDay(),
+                'end_date' => now()->addDays(29),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         $branchId = DB::table('branches')->insertGetId([
             'tenant_id' => $tenantId,
             'name' => "Cabang SAL04 {$suffix}",
@@ -66,6 +80,16 @@ class P1BatchAFixesTest extends TestCase
             'warehouse_code' => "GD-S04-{$suffix}",
             'status' => 'active',
             'is_default' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        DB::table('branch_warehouse')->insert([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'warehouse_id' => $warehouseId,
+            'is_default' => true,
+            'status' => 'active',
             'created_at' => now(),
             'updated_at' => now(),
         ]);

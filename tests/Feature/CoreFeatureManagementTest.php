@@ -105,7 +105,7 @@ class CoreFeatureManagementTest extends TestCase
         Sanctum::actingAs($superAdmin);
 
         $feature = Feature::where('feature_key', 'catalog.variants_barcode')->firstOrFail();
-        $plan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
+        $plan = SubscriptionPlan::where('code', 'BUSINESS')->firstOrFail();
 
         // Pastikan fitur termasuk dalam paket PRO
         DB::table('plan_features')->updateOrInsert(
@@ -357,7 +357,7 @@ class CoreFeatureManagementTest extends TestCase
     public function test_13_downgraded_tenant_preserves_saved_logo_and_footer_but_blocks_paid_output(): void
     {
         Storage::fake('public');
-        $proPlan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
+        $proPlan = SubscriptionPlan::where('code', 'BUSINESS')->firstOrFail();
         $tenantId = $this->createTenantWithOptionalPlan($proPlan);
         $admin = $this->createUserWithRole('admin');
         DB::table('tenant_users')->insert([
@@ -399,7 +399,7 @@ class CoreFeatureManagementTest extends TestCase
 
     public function test_14_receipt_snapshot_preserves_historical_receipt_after_downgrade_while_new_sales_use_standard(): void
     {
-        $proPlan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
+        $proPlan = SubscriptionPlan::where('code', 'BUSINESS')->firstOrFail();
         $tenantId = 1;
         $origSub = DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->orderByDesc('id')->first();
 

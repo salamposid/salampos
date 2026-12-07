@@ -598,10 +598,35 @@ class InventoryService
                 ]);
             }
 
+            // Segregation of Duties: pembuat transfer tidak boleh menyetujui transfernya sendiri (kecuali owner/super_admin) — BF-WF-001
+            if ($userId && $transfer->created_by_user_id && (int) $transfer->created_by_user_id === $userId) {
+                $isOwnerOrSuper = DB::table('tenants')
+                    ->where('id', $tenantId)
+                    ->where('owner_user_id', $userId)
+                    ->exists()
+                    || in_array(strtolower((string) DB::table('users')->where('id', $userId)->value('role')), ['owner', 'super_admin'], true);
+
+                if (!$isOwnerOrSuper) {
+                    throw ValidationException::withMessages([
+                        'approved_by_user_id' => 'Pembuat transfer stok tidak diperbolehkan menyetujui transfernya sendiri.',
+                    ]);
+                }
+            }
+
             $transfer->update([
                 'status' => 'approved',
                 'approved_by_user_id' => $userId,
             ]);
+
+            \App\Modules\SaaS\Application\Services\TenantAuditLogger::logInternal(
+                request: request(),
+                tenantId: $tenantId,
+                module: 'inventory',
+                action: 'TRANSFER_APPROVED',
+                description: "Menyetujui transfer stok {$transfer->transfer_number}",
+                subjectType: 'stock_transfer',
+                subjectId: (int) $transfer->id
+            );
 
             return $transfer->fresh()->load(['sourceWarehouse', 'destinationWarehouse', 'creator:id,name', 'approver:id,name', 'items.variant.product']);
         });

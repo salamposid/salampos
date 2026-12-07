@@ -55,7 +55,14 @@ export const OnlineOrdersCashierModal: React.FC<OnlineOrdersCashierModalProps> =
   const formatRupiah = (val: number) => 'Rp ' + Number(val || 0).toLocaleString('id-ID');
 
   const handleConfirm = async (order: OmnichannelOrder) => {
-    const paymentMethodId = selectedMethodByOrder[order.id] || 2;
+    const fallbackMethod = paymentMethods[0];
+    const paymentMethodId = selectedMethodByOrder[order.id] || fallbackMethod?.id || 0;
+    if (!paymentMethodId) {
+      setMessage('Metode pembayaran toko belum tersedia. Muat ulang halaman.');
+      return;
+    }
+    const selectedMethod = paymentMethods.find((m) => m.id === paymentMethodId) || fallbackMethod;
+    const isCashMethod = Boolean(selectedMethod?.is_cash || selectedMethod?.type === 'cash' || selectedMethod?.code === 'CASH');
     setProcessingId(order.id);
     setMessage(null);
     try {
@@ -64,7 +71,7 @@ export const OnlineOrdersCashierModal: React.FC<OnlineOrdersCashierModalProps> =
         defaultWarehouseId || 1,
         activeBranchId || defaultBranchId || 1,
         paymentMethodId,
-        paymentMethodId === 1 ? activeShift?.id : undefined
+        isCashMethod ? activeShift?.id : undefined
       );
       setMessage(`Pesanan ${order.order_number} berhasil dikonfirmasi & masuk faktur penjualan.`);
       onOrdersUpdated();

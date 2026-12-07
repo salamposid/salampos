@@ -17,14 +17,23 @@ class DiscountApprovalController
         protected WhatsAppService $whatsAppService
     ) {}
 
+    private function resolveTenantId(Request $request): int
+    {
+        $tenantId = (int) ($request->attributes->get('tenant_id') ?? $request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        return $tenantId;
+    }
+
     /**
      * Cek apakah besaran diskon membutuhkan approval supervisor
      * POST /api/v2/pos/approval/check-discount
      */
     public function check(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $branchId = $request->input('branch_id') ? (int) $request->input('branch_id') : null;
 
         $validated = $request->validate([
@@ -51,7 +60,7 @@ class DiscountApprovalController
     public function authorizePin(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
         $branchId = $request->input('branch_id') ? (int) $request->input('branch_id') : null;
 
         $validated = $request->validate([
@@ -97,8 +106,7 @@ class DiscountApprovalController
      */
     public function sendWhatsAppReceipt(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $validated = $request->validate([
             'invoice_number' => ['required', 'string'],

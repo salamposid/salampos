@@ -213,7 +213,7 @@ class CatalogReconciliationStage7A42Test extends TestCase
     public function test_seeders_are_idempotent_and_cap_staff_metadata_is_updated(): void
     {
         $capStaff = AddonProduct::where('addon_code', 'CAP-STAFF')->firstOrFail();
-        $this->assertFalse((bool) $capStaff->is_active);
+        $this->assertTrue((bool) $capStaff->is_active);
         $this->assertSame('ready', $capStaff->metadata['implementation_status'] ?? null);
 
         // Simulasikan admin mengubah harga & status sellable ADD-BRANCH via Platform Console

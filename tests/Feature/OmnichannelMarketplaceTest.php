@@ -23,6 +23,17 @@ class OmnichannelMarketplaceTest extends TestCase
 
         $response->assertStatus(200);
         $this->token = $response->json('data.token');
+
+        foreach (['omnichannel.online_store', 'omnichannel.marketplace_sync'] as $fk) {
+            $fid = DB::table('features')->where('feature_key', $fk)->value('id');
+            if ($fid) {
+                DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                    ['tenant_id' => 1, 'feature_id' => $fid, 'target_key' => $fk],
+                    ['override_type' => 'feature_grant', 'reason' => 'Test omnichannel', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+                );
+            }
+        }
+        \Illuminate\Support\Facades\Cache::flush();
     }
 
     /**

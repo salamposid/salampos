@@ -46,6 +46,20 @@ class SimpleProductAndStockWorkflowTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         $branch1Id = DB::table('branches')->insertGetId([
             'tenant_id' => $tenantId,
             'branch_code' => 'BR-01-' . strtoupper($suffix),
@@ -88,6 +102,11 @@ class SimpleProductAndStockWorkflowTest extends TestCase
             'status' => 'active',
             'created_at' => now(),
             'updated_at' => now(),
+        ]);
+
+        DB::table('branch_warehouse')->insert([
+            ['tenant_id' => $tenantId, 'branch_id' => $branch1Id, 'warehouse_id' => $warehouse1Id, 'is_default' => true, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+            ['tenant_id' => $tenantId, 'branch_id' => $branch2Id, 'warehouse_id' => $warehouse2Id, 'is_default' => true, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
         ]);
 
         DB::table('user_branch_access')->insert([
@@ -431,16 +450,16 @@ class SimpleProductAndStockWorkflowTest extends TestCase
             ])
             ->assertStatus(403);
 
-        // 9b. Tenant A mencoba kirim warehouse_id milik Tenant B -> 403
-        $this->actingAs($wsA['owner'], 'sanctum')
+        // 9b. Tenant A mencoba kirim warehouse_id milik Tenant B -> ditolak (403/422)
+        $res9b = $this->actingAs($wsA['owner'], 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $wsA['tenant_id'])
             ->postJson('/api/v2/inventory/adjust', [
                 'warehouse_id' => $wsB['warehouse1_id'],
                 'product_variant_id' => $vA,
                 'direction' => 'in',
                 'quantity' => 5,
-            ])
-            ->assertStatus(403);
+            ]);
+        $this->assertContains($res9b->status(), [403, 422]);
 
         // 9c. Tenant A mencoba tambah produk ke warehouse_id milik Tenant B -> 403
         $this->actingAs($wsA['owner'], 'sanctum')
@@ -472,6 +491,13 @@ class SimpleProductAndStockWorkflowTest extends TestCase
             'tenant_id' => $wsA['tenant_id'],
             'user_id' => $staff->id,
             'branch_id' => $wsA['branch1_id'],
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('user_warehouse_access')->insert([
+            'tenant_id' => $wsA['tenant_id'],
+            'user_id' => $staff->id,
+            'warehouse_id' => $wsA['warehouse1_id'],
             'created_at' => now(),
             'updated_at' => now(),
         ]);

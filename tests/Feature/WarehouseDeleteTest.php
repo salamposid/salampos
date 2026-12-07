@@ -44,6 +44,20 @@ class WarehouseDeleteTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         $branchId = DB::table('branches')->insertGetId([
             'tenant_id' => $tenantId,
             'branch_code' => 'BR-001',

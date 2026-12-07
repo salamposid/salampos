@@ -517,11 +517,11 @@ class OmnichannelOrderController extends Controller
             $logs[] = ChannelSyncLog::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
                 'sales_channel_account_id' => $account->id,
-                'sync_type' => 'inventory_and_orders',
-                'status' => 'success',
+                'sync_type' => 'local_inventory_snapshot',
+                'status' => 'local_only',
                 'records_synced' => $stockCount,
                 'records_failed' => 0,
-                'error_details' => null,
+                'error_details' => 'Mode Connector Lokal / Webhook (Beta): snapshot stok lokal dicatat; sinkronisasi Open API eksternal marketplace belum diaktifkan.',
                 'started_at' => now()->subSeconds(1),
                 'finished_at' => now(),
             ]);
@@ -529,11 +529,13 @@ class OmnichannelOrderController extends Controller
 
         return ApiResponse::success([
             'logs' => $logs,
+            'mode' => 'local_webhook_beta',
+            'external_api_synced' => false,
             'synced_accounts' => count($logs),
             'records_synced' => $stockCount,
             'synced_at' => now()->toIso8601String(),
-            'message' => "Sinkronisasi {$stockCount} SKU gudang ke " . count($logs) . " akun saluran aktif berhasil dicatat.",
-        ], 'Sinkronisasi omnichannel berhasil.');
+            'message' => "Snapshot stok lokal ({$stockCount} SKU) dicatat untuk " . count($logs) . " akun. Integrasi Open API eksternal marketplace masih dalam mode Connector Lokal / Webhook (Beta).",
+        ], 'Snapshot stok lokal omnichannel berhasil dicatat (Mode Beta).');
     }
 
     /**

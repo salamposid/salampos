@@ -102,8 +102,8 @@ class PlanFeatureMappingSeeder extends Seeder
                 'code' => 'STARTER',
                 'name' => 'Paket Starter',
                 'description' => 'Paket dasar untuk kasir POS, stok inti, dan ringkasan penjualan.',
-                'price_monthly' => 150000,
-                'price_yearly' => 1500000,
+                'price_monthly' => 40000,
+                'price_yearly' => 400000,
                 'features' => $starterKeys,
                 'quotas' => [
                     'max_branches' => '1',
@@ -114,27 +114,11 @@ class PlanFeatureMappingSeeder extends Seeder
                 ],
             ],
             [
-                // Menggunakan paket PRO yang sudah ada di database tanpa mengubah harga/nama komersialnya
-                'code' => 'PRO',
-                'name' => 'Paket Professional',
-                'description' => 'Paket bisnis berkembang dengan PO, retur, multi-satuan, dan laporan persediaan.',
-                'price_monthly' => 250000,
-                'price_yearly' => 2500000,
-                'features' => $professionalKeys,
-                'quotas' => [
-                    'max_branches' => '1',
-                    'max_warehouses' => '1',
-                    'max_cashiers' => '1',
-                    'max_products' => '200',
-                    'grace_period_days' => '5',
-                ],
-            ],
-            [
                 'code' => 'BUSINESS',
                 'name' => 'Paket Business',
                 'description' => 'Paket multi-cabang, multi-gudang, CRM lanjutan, online store, dan BI.',
-                'price_monthly' => 450000,
-                'price_yearly' => 4500000,
+                'price_monthly' => 119000,
+                'price_yearly' => 1190000,
                 'features' => $businessKeys,
                 'quotas' => [
                     'max_branches' => '3',
@@ -148,8 +132,8 @@ class PlanFeatureMappingSeeder extends Seeder
                 'code' => 'ENTERPRISE',
                 'name' => 'Paket Enterprise',
                 'description' => 'Paket lengkap dengan akuntansi SAK EMKM, omnichannel marketplace, dan kapasitas besar.',
-                'price_monthly' => 950000,
-                'price_yearly' => 9500000,
+                'price_monthly' => 299000,
+                'price_yearly' => 2990000,
                 'features' => $enterpriseKeys,
                 'quotas' => [
                     'max_branches' => '10',

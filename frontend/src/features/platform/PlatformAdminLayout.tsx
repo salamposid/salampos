@@ -338,11 +338,11 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
       {/* Main Body (Floating Sidebar + Content) */}
       <div className="flex-1 flex w-full overflow-hidden min-h-0">
         {/* Platform Left Floating Sidebar */}
-        <aside className="w-64 bg-white border border-slate-200/90 md:my-2.5 md:ml-3 md:rounded-2xl shadow-xs p-4 shrink-0 hidden md:flex flex-col justify-between overflow-y-auto">
+        <aside className="w-64 bg-gradient-to-b from-[#115E59] via-[#0F766E] to-[#115E59] text-white border border-teal-400/20 md:my-2.5 md:ml-3 md:rounded-2xl shadow-lg shadow-teal-950/15 p-4 shrink-0 hidden md:flex flex-col justify-between overflow-y-auto">
           <div className="space-y-6">
             {visibleNavGroups.map((group) => (
               <div key={group.title}>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-1.5">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-teal-200/80 px-3 mb-1.5">
                   {group.title}
                 </p>
                 <div className="space-y-0.5">
@@ -356,14 +356,14 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                         onClick={() => handleSelectTab(item.id)}
                         className={`w-full flex items-center justify-between gap-2 text-left px-3 py-2 rounded-xl text-xs font-semibold transition-all ${
                           isActive
-                            ? 'bg-teal-50 text-[#0F766E] font-bold shadow-2xs border border-teal-200'
-                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                            ? 'bg-white text-[#0F766E] font-bold shadow-sm'
+                            : 'text-teal-50/90 hover:bg-white/10 hover:text-white'
                         }`}
                       >
                         <div className="flex items-center space-x-2.5 min-w-0">
                           <Icon
                             className={`w-4 h-4 shrink-0 ${
-                              isActive ? 'text-[#0D9488]' : 'text-slate-400'
+                              isActive ? 'text-[#0D9488]' : 'text-teal-200/80'
                             }`}
                           />
                           <span className="text-left leading-snug">{item.label}</span>
@@ -378,7 +378,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
           </div>
 
           {/* Sidebar Footer Info */}
-          <div className="pt-4 border-t border-slate-100 text-xs text-slate-500 text-center">
+          <div className="pt-4 border-t border-white/15 text-xs text-teal-100/75 text-center">
             SalamPOS Platform Console
           </div>
         </aside>
@@ -390,21 +390,21 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
               className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
               onClick={() => setIsMobileNavOpen(false)}
             />
-            <aside className="relative z-10 w-72 max-w-[85vw] bg-white h-full shadow-2xl p-4 flex flex-col justify-between overflow-y-auto">
+            <aside className="relative z-10 w-72 max-w-[85vw] bg-gradient-to-b from-[#115E59] via-[#0F766E] to-[#115E59] text-white h-full shadow-2xl p-4 flex flex-col justify-between overflow-y-auto">
               <div className="space-y-5">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <span className="text-sm font-black text-[#115E59]">Menu Platform Console</span>
+                <div className="flex items-center justify-between border-b border-white/15 pb-3">
+                  <span className="text-sm font-black text-white">Menu Platform Console</span>
                   <button
                     type="button"
                     onClick={() => setIsMobileNavOpen(false)}
-                    className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                    className="p-1.5 rounded-lg text-teal-100 hover:bg-white/10 hover:text-white"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
                 {visibleNavGroups.map((group) => (
                   <div key={group.title}>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400 px-3 mb-1.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-teal-200/80 px-3 mb-1.5">
                       {group.title}
                     </p>
                     <div className="space-y-0.5">
@@ -418,12 +418,12 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                             onClick={() => handleSelectTab(item.id)}
                             className={`w-full flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
                               isActive
-                                ? 'bg-teal-50 text-[#0F766E] font-bold border border-teal-200'
-                                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                                ? 'bg-white text-[#0F766E] font-bold shadow-sm'
+                                : 'text-teal-50/90 hover:bg-white/10 hover:text-white'
                             }`}
                           >
                             <div className="flex items-center space-x-2.5 min-w-0">
-                              <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#0D9488]' : 'text-slate-400'}`} />
+                              <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#0D9488]' : 'text-teal-200/80'}`} />
                               <span className="text-left leading-snug">{item.label}</span>
                             </div>
                             {isActive && <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#0D9488]" />}
@@ -434,7 +434,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                   </div>
                 ))}
               </div>
-              <div className="pt-4 border-t border-slate-100 text-xs text-slate-500 text-center">
+              <div className="pt-4 border-t border-white/15 text-xs text-teal-100/75 text-center">
                 SalamPOS Platform Console
               </div>
             </aside>

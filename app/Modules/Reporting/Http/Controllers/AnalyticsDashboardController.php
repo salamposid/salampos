@@ -298,8 +298,7 @@ class AnalyticsDashboardController extends Controller
      */
     public function getSchedules(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
 
         $schedules = ReportSchedule::withoutGlobalScopes()
             ->with(['definition.category', 'subscriptions.user'])

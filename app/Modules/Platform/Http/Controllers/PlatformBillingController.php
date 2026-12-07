@@ -272,7 +272,7 @@ class PlatformBillingController extends Controller
 
         $invoicesQuery = DB::table('saas_invoices as inv')
             ->join('tenants as t', 't.id', '=', 'inv.tenant_id')
-            ->join('subscription_plans as sp', 'sp.id', '=', 'inv.subscription_plan_id')
+            ->leftJoin('subscription_plans as sp', 'sp.id', '=', 'inv.subscription_plan_id')
             ->leftJoin('users as vf', 'vf.id', '=', 'inv.verified_by_user_id')
             ->select(
                 'inv.*',
@@ -472,7 +472,7 @@ class PlatformBillingController extends Controller
         $validated = $request->validate([
             'tenant_id' => ['required', 'integer', 'exists:tenants,id'],
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
-            'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
+            'duration_months' => ['required', 'integer', 'in:1,12'],
             'payment_mode' => ['nullable', 'in:manual_transfer,qris,payment_gateway'],
             'renew_active_addons' => ['nullable', 'boolean'],
             'notes' => ['nullable', 'string', 'max:500'],
@@ -529,14 +529,40 @@ class PlatformBillingController extends Controller
             );
         }
 
+        // State machine guard: invoice terminal (paid/cancelled/expired) tidak boleh ditimpa atau ditolak (BF-SAAS-006)
+        if (in_array((string) $invoice->status, ['paid', 'cancelled', 'expired'], true)) {
+            return ApiResponse::error(
+                title: 'Invoice Sudah Final',
+                message: "Invoice {$invoice->invoice_number} berstatus '{$invoice->status}' dan tidak dapat diverifikasi ulang atau ditolak.",
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_INVOICE_FINALIZED'
+            );
+        }
+
         if ($validated['action'] === 'reject') {
             $reason = $validated['rejection_reason'] ?? 'Bukti pembayaran tidak valid / dana belum masuk.';
-            DB::table('saas_invoices')->where('id', $id)->update([
-                'status' => 'rejected',
-                'rejection_reason' => $reason,
-                'verified_by_user_id' => $request->user()->id,
-                'updated_at' => now(),
-            ]);
+            $rejected = DB::transaction(function () use ($id, $reason, $request) {
+                $locked = DB::table('saas_invoices')->where('id', $id)->lockForUpdate()->first();
+                if (!$locked || in_array((string) $locked->status, ['paid', 'cancelled', 'expired'], true)) {
+                    return false;
+                }
+                DB::table('saas_invoices')->where('id', $id)->update([
+                    'status' => 'rejected',
+                    'rejection_reason' => $reason,
+                    'verified_by_user_id' => $request->user()->id,
+                    'updated_at' => now(),
+                ]);
+                return true;
+            });
+
+            if (!$rejected) {
+                return ApiResponse::error(
+                    title: 'Invoice Sudah Final',
+                    message: 'Status invoice telah berubah menjadi final dan tidak dapat ditolak.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_INVOICE_FINALIZED'
+                );
+            }
 
             TenantAuditLogger::logPlatform(
                 $request,
@@ -701,7 +727,7 @@ class PlatformBillingController extends Controller
         }
         $validated = $request->validate([
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
-            'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
+            'duration_months' => ['required', 'integer', 'in:1,12'],
             'payment_mode' => ['required', 'in:manual_transfer,qris,payment_gateway'],
             'payment_channel' => ['nullable', 'string', 'max:80'],
             'addon_branches' => ['nullable', 'integer', 'min:0', 'max:100'],
@@ -863,6 +889,16 @@ class PlatformBillingController extends Controller
                 message: 'Tagihan tidak ditemukan untuk toko Anda.',
                 statusCode: Response::HTTP_NOT_FOUND,
                 errorCode: 'ERR_INVOICE_NOT_FOUND'
+            );
+        }
+
+        // State machine guard: hanya invoice unpaid/rejected/overdue yang boleh menerima unggahan bukti (BF-SAAS-006)
+        if (!in_array((string) $invoice->status, ['unpaid', 'rejected', 'overdue', 'pending'], true)) {
+            return ApiResponse::error(
+                title: 'Tagihan Tidak Dapat Diperbarui',
+                message: "Tagihan {$invoice->invoice_number} berstatus '{$invoice->status}' tidak dapat menerima unggahan bukti pembayaran baru.",
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_INVOICE_NOT_PAYABLE'
             );
         }
 

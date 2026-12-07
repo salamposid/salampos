@@ -41,6 +41,19 @@ class SharedWarehouseStage3AStockTransferWorkflowTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $branchA = DB::table('branches')->insertGetId([
             'tenant_id' => $tenantId,
@@ -571,6 +584,19 @@ class SharedWarehouseStage3AStockTransferWorkflowTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $otherTenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $this->actingAs($otherOwner, 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $otherTenantId)

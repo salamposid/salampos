@@ -113,13 +113,16 @@ class DemoDatasetProvisioningTest extends TestCase
                 ->json('data');
             $this->assertGreaterThan(0, (float) ($salesRep['kpis'][0]['value'] ?? 0));
 
-            // Inventory valuation tersedia di semua paket (Simple, Business, Professional)
-            $invRep = $this->actingAs($superAdmin, 'sanctum')
+            // Inventory valuation tersedia pada paket Business & Professional (Simple tidak memiliki reporting.inventory_reports)
+            $invRes = $this->actingAs($superAdmin, 'sanctum')
                 ->withHeader('X-Tenant-ID', (string) $t['tenant_id'])
-                ->getJson('/api/v2/reporting/center?report=inventory_valuation')
-                ->assertStatus(200)
-                ->json('data');
-            $this->assertGreaterThan(0, count($invRep['rows'] ?? []));
+                ->getJson('/api/v2/reporting/center?report=inventory_valuation');
+            if ($t['slug'] === 'salampos-demo-simple') {
+                $invRes->assertStatus(403);
+            } else {
+                $invRep = $invRes->assertStatus(200)->json('data');
+                $this->assertGreaterThan(0, count($invRep['rows'] ?? []));
+            }
 
             // Paket UMKM Lite (Simple) tidak mencakup modul procurement (403), sedangkan Business & Professional mencakup (200)
             $procRes = $this->actingAs($superAdmin, 'sanctum')

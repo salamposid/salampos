@@ -46,6 +46,20 @@ class SimpleReportsWorkflowTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         DB::table('tenant_settings')->insert([
             'tenant_id' => $tenantId,
             'setting_key' => 'experience_settings',
@@ -96,6 +110,11 @@ class SimpleReportsWorkflowTest extends TestCase
             'status' => 'active',
             'created_at' => now(),
             'updated_at' => now(),
+        ]);
+
+        DB::table('branch_warehouse')->insert([
+            ['tenant_id' => $tenantId, 'branch_id' => $branch1Id, 'warehouse_id' => $warehouse1Id, 'is_default' => true, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+            ['tenant_id' => $tenantId, 'branch_id' => $branch2Id, 'warehouse_id' => $warehouse2Id, 'is_default' => true, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
         ]);
 
         $catId = DB::table('product_categories')->insertGetId([
@@ -280,6 +299,13 @@ class SimpleReportsWorkflowTest extends TestCase
 
         $cashier = $this->attachMember($ws['tenant_id'], 'cashier', $sfx, $ws['branch1Id']);
         $supervisor = $this->attachMember($ws['tenant_id'], 'supervisor', $sfx, $ws['branch1Id']);
+        DB::table('user_warehouse_access')->insert([
+            'tenant_id' => $ws['tenant_id'],
+            'user_id' => $supervisor->id,
+            'warehouse_id' => $ws['warehouse1Id'],
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
         $admin = $this->attachMember($ws['tenant_id'], 'admin', $sfx, $ws['branch1Id']);
 
         // Cashier tidak punya akses laporan pusat
@@ -340,27 +366,14 @@ class SimpleReportsWorkflowTest extends TestCase
             ->getJson('/api/v2/reporting/center?report=non_existent_report')
             ->assertStatus(422);
 
-        // Entitlement enforcement: nonaktifkan modul finance_sak & procurement via tenant_modules
-        app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)->ensureCanonicalModules();
-        $finModId = (int) DB::table('modules')->where('code', 'finance_sak')->value('id');
-        $procModId = (int) DB::table('modules')->where('code', 'procurement')->value('id');
-
-        DB::table('tenant_modules')->insert([
-            [
-                'tenant_id' => $ws['tenant_id'],
-                'module_id' => $finModId,
-                'is_enabled' => false,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-            [
-                'tenant_id' => $ws['tenant_id'],
-                'module_id' => $procModId,
-                'is_enabled' => false,
-                'created_at' => now(),
-                'updated_at' => now(),
-            ],
-        ]);
+        // Entitlement enforcement: nonaktifkan fitur finance/procurement via canonical STARTER plan
+        $starterPlanId = DB::table('subscription_plans')->where('code', 'STARTER')->value('id');
+        if ($starterPlanId) {
+            DB::table('tenant_subscriptions')
+                ->where('tenant_id', $ws['tenant_id'])
+                ->update(['subscription_plan_id' => $starterPlanId]);
+            \Illuminate\Support\Facades\Cache::flush();
+        }
 
         $this->actingAs($ws['owner'], 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $ws['tenant_id'])
@@ -393,6 +406,13 @@ class SimpleReportsWorkflowTest extends TestCase
         ]);
 
         $supervisor = $this->attachMember($ws['tenant_id'], 'supervisor', $sfx, $ws['branch1Id']);
+        DB::table('user_warehouse_access')->insert([
+            'tenant_id' => $ws['tenant_id'],
+            'user_id' => $supervisor->id,
+            'warehouse_id' => $ws['warehouse1Id'],
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         foreach (['', '&branch_id=', '&branch_id=all'] as $branchSuffix) {
             $res = $this->actingAs($supervisor, 'sanctum')
@@ -457,6 +477,13 @@ class SimpleReportsWorkflowTest extends TestCase
         ]);
 
         $supervisor = $this->attachMember($ws['tenant_id'], 'supervisor', $sfx, $ws['branch1Id']);
+        DB::table('user_warehouse_access')->insert([
+            'tenant_id' => $ws['tenant_id'],
+            'user_id' => $supervisor->id,
+            'warehouse_id' => $ws['warehouse1Id'],
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
 
         // Gudang milik tenant lain -> 403
         $this->actingAs($ws['owner'], 'sanctum')

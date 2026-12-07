@@ -107,11 +107,20 @@ class GoodsReceiptService
                 'received_by_user_id' => $userId,
             ]);
 
-            // Hitung total penerimaan untuk alokasi landed cost proporsional (by value)
+            // Hitung total penerimaan untuk alokasi landed cost proporsional (fallback ke unit_price PO — BF-PROC-002)
+            $poItemPriceMap = PurchaseOrderItem::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('purchase_order_id', $po->id)
+                ->pluck('unit_price', 'id')
+                ->toArray();
+
             $totalInboundValue = 0.0;
             foreach ($receivedItems as $itemInput) {
                 $accepted = (float) $itemInput['received_qty'] - (float) ($itemInput['rejected_qty'] ?? 0);
-                $unitCost = (float) ($itemInput['unit_cost'] ?? 0);
+                $poItemIdForVal = (int) ($itemInput['purchase_order_item_id'] ?? 0);
+                $unitCost = isset($itemInput['unit_cost']) && $itemInput['unit_cost'] !== '' && $itemInput['unit_cost'] !== null
+                    ? (float) $itemInput['unit_cost']
+                    : (float) ($poItemPriceMap[$poItemIdForVal] ?? 0.0);
                 $totalInboundValue += max(0, $accepted * $unitCost);
             }
 

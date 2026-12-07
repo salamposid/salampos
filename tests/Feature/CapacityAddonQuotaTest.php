@@ -237,44 +237,36 @@ class CapacityAddonQuotaTest extends TestCase
         $tenantId = $this->createTestTenant('unmetered');
         $this->attachPlan($tenantId, 'ENTERPRISE');
 
-        foreach (['CAP-STORAGE', 'CAP-API', 'CAP-TRANSACTION'] as $code) {
+        foreach (['CAP-STORAGE', 'CAP-TRANSACTION'] as $code) {
             $addon = AddonProduct::where('addon_code', $code)->firstOrFail();
-            $this->assertFalse($addon->is_active, "{$code} must remain inactive until metering is ready.");
-
-            // Even if inserted into tenant_addons, engine ignores inactive catalog items
-            TenantAddon::create([
-                'tenant_id' => $tenantId,
-                'addon_product_id' => $addon->id,
-                'quantity' => 2,
-                'status' => TenantAddon::STATUS_ACTIVE,
-            ]);
+            $this->assertTrue($addon->is_active, "{$code} is active and metered in Commercial C.4.");
         }
 
-        $summary = $this->service->getQuotasSummary($tenantId);
-        $this->assertSame(0, $this->service->getQuota($tenantId, 'max_storage_gb'));
-        $this->assertSame(0, $this->service->getQuota($tenantId, 'max_api_requests'));
-        $this->assertSame(0, $this->service->getQuota($tenantId, 'max_transactions'));
-        $this->assertFalse($summary['max_storage_gb']['metering_ready'] ?? true);
-        $this->assertFalse($summary['max_api_requests']['metering_ready'] ?? true);
-        $this->assertFalse($summary['max_transactions']['metering_ready'] ?? true);
+        foreach (['ADD-AUTO', 'ADD-API', 'CAP-API'] as $inactiveCode) {
+            $inactiveAddon = AddonProduct::where('addon_code', $inactiveCode)->firstOrFail();
+            $this->assertFalse($inactiveAddon->is_active, "{$inactiveCode} must remain inactive.");
+        }
+        $mktAddon = AddonProduct::where('addon_code', 'ADD-MKT')->firstOrFail();
+        $this->assertFalse((bool) $mktAddon->is_available_for_new, 'ADD-MKT must remain unavailable for new purchase.');
     }
 
     public function test_cashier_and_non_cashier_staff_quotas_are_separated(): void
     {
         $tenantId = $this->createTestTenant('staff-sep');
-        $this->attachPlan($tenantId, 'PRO'); // max_cashiers = 1
+        $this->attachPlan($tenantId, 'STARTER'); // max_cashiers = 2
 
-        // 1 owner + 2 supervisors + 1 cashier
+        // 1 owner + 2 supervisors + 2 cashiers
         $this->createTenantUser($tenantId, 'owner');
         $this->createTenantUser($tenantId, 'supervisor');
         $this->createTenantUser($tenantId, 'admin');
         $this->createTenantUser($tenantId, 'cashier');
+        $this->createTenantUser($tenantId, 'cashier');
 
         $ent = $this->service->getEffectiveEntitlements($tenantId);
-        $this->assertSame(1, $ent['quotas']['used_cashiers']);
+        $this->assertSame(2, $ent['quotas']['used_cashiers']);
         $this->assertSame(3, $ent['quotas']['used_staff']);
 
-        // Cashier quota is full (1/1), while staff quota is unlimited unless max_staff > 0
+        // Cashier quota is full (2/2), while staff quota is unlimited unless max_staff > 0
         $this->assertSame('ERR_QUOTA_CASHIER_EXCEEDED', $this->service->checkQuota($tenantId, 'cashiers')['code']);
         $this->assertNull($this->service->checkQuota($tenantId, 'staff'));
 
@@ -330,7 +322,7 @@ class CapacityAddonQuotaTest extends TestCase
     public function test_module_endpoints_enforce_quotas_from_unified_service(): void
     {
         $tenantId = $this->createTestTenant('enforce');
-        $this->attachPlan($tenantId, 'PRO'); // 1 branch, 1 warehouse, 1 cashier, 200 products
+        $this->attachPlan($tenantId, 'STARTER'); // 1 branch, 1 warehouse, 1 cashier, 200 products
 
         $owner = $this->createTenantUser($tenantId, 'owner');
         $addWh = AddonProduct::where('addon_code', 'ADD-WH')->firstOrFail();
@@ -342,6 +334,7 @@ class CapacityAddonQuotaTest extends TestCase
         ]);
         $this->createBranch($tenantId, 'Cabang Awal');
         $this->createWarehouse($tenantId, 'Gudang Awal');
+        $this->createTenantUser($tenantId, 'cashier');
         $this->createTenantUser($tenantId, 'cashier');
 
         Sanctum::actingAs($owner, ['*']);

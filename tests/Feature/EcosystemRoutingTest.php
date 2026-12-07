@@ -19,14 +19,16 @@ class EcosystemRoutingTest extends TestCase
         $resRoot = $this->get('http://salampos.my.id/');
         $resRoot->assertStatus(200)
             ->assertSee('SalamPOS')
-            ->assertSee('4 Ekosistem Alamat SalamPOS')
-            ->assertSee('http://app.salampos.my.id', false)
-            ->assertSee('http://console.salampos.my.id', false);
+            ->assertSee('window.__SALAMPOS_LANDING_URLS__', false);
+        $rootHtml = str_replace('\\/', '/', $resRoot->getContent());
+        $this->assertStringContainsString('http://app.salampos.my.id', $rootHtml);
+        $this->assertStringContainsString('http://console.salampos.my.id', $rootHtml);
 
         $resWww = $this->get('http://www.salampos.test/');
-        $resWww->assertStatus(200)
-            ->assertSee('http://app.salampos.test', false)
-            ->assertSee('http://console.salampos.test', false);
+        $resWww->assertStatus(200);
+        $wwwHtml = str_replace('\\/', '/', $resWww->getContent());
+        $this->assertStringContainsString('http://app.salampos.test', $wwwHtml);
+        $this->assertStringContainsString('http://console.salampos.test', $wwwHtml);
     }
 
     public function test_console_subdomain_serves_isolated_platform_console_without_pos_manifest(): void
@@ -72,11 +74,12 @@ class EcosystemRoutingTest extends TestCase
     {
         config(['app.ecosystem_mode' => 'path']);
 
-        $this->get('http://salampos.test/')
-            ->assertStatus(200)
-            ->assertSee('4 Ekosistem Alamat SalamPOS')
-            ->assertSee('http://salampos.test/app', false)
-            ->assertSee('http://salampos.test/platform', false);
+        $resPathLanding = $this->get('http://salampos.test/');
+        $resPathLanding->assertStatus(200)
+            ->assertSee('window.__SALAMPOS_LANDING_URLS__', false);
+        $pathHtml = str_replace('\\/', '/', $resPathLanding->getContent());
+        $this->assertStringContainsString('http://salampos.test/app', $pathHtml);
+        $this->assertStringContainsString('http://salampos.test/platform', $pathHtml);
 
         $this->get('http://salampos.test/app')
             ->assertStatus(200)
@@ -210,7 +213,7 @@ class EcosystemRoutingTest extends TestCase
         ])->get('http://salampos.test/');
 
         $res->assertStatus(200);
-        $html = $res->getContent();
+        $html = str_replace('\\/', '/', $res->getContent());
         $this->assertStringNotContainsString('http://salampos.test', $html);
         $this->assertStringContainsString('https://salampos.sudahonline.my.id/app', $html);
     }

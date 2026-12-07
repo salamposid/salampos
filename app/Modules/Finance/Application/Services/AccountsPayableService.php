@@ -125,6 +125,36 @@ class AccountsPayableService
             $payable->status = $newStatus;
             $payable->save();
 
+            // Sinkronkan paid_amount, outstanding_amount, & status pada supplier_invoices terkait (BF-PROC-003)
+            $linkedInvoiceId = $payable->supplier_invoice_id
+                ?: ($payable->source_type === 'supplier_invoice' ? $payable->source_id : null);
+            if ($linkedInvoiceId) {
+                $supplierInvoice = DB::table('supplier_invoices')
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $linkedInvoiceId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($supplierInvoice) {
+                    $invTotal = (float) $supplierInvoice->total_amount;
+                    $invNewPaid = min($invTotal, round((float) $supplierInvoice->paid_amount + $amount, 4));
+                    $invNewOutstanding = max(0.0, round($invTotal - $invNewPaid, 4));
+                    $invNewStatus = ($invNewOutstanding <= 0.009 || $newStatus === 'paid')
+                        ? 'paid'
+                        : ($invNewPaid > 0.0001 ? 'partially_paid' : 'unpaid');
+
+                    DB::table('supplier_invoices')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $linkedInvoiceId)
+                        ->update([
+                            'paid_amount' => $invNewPaid,
+                            'outstanding_amount' => $invNewOutstanding,
+                            'status' => $invNewStatus,
+                            'updated_at' => Carbon::now(),
+                        ]);
+                }
+            }
+
             // 1. Catat Pengeluaran Dana di Buku Kas/Bank
             $finTrx = $this->glService->recordFinancialTransaction(
                 tenantId: $tenantId,
@@ -144,6 +174,10 @@ class AccountsPayableService
                 ->where('tenant_id', $tenantId)
                 ->pluck('account_id', 'event_type')
                 ->toArray();
+
+            if (empty($mappings['accounts_payable']) || (empty($mappings['cash_account']) && empty($mappings['bank_account']))) {
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
+            }
 
             $settlementAccId = $this->glService->resolveSettlementCoaId($tenantId, $financialAccountId, $mappings);
             $apAccId = !empty($mappings['accounts_payable']) ? (int) $mappings['accounts_payable'] : null;

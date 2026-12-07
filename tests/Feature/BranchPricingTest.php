@@ -21,6 +21,15 @@ class BranchPricingTest extends TestCase
 
     public function test_branch_specific_price_overrides_base_price_and_can_reset(): void
     {
+        $featId = DB::table('features')->where('feature_key', 'catalog.branch_pricing')->value('id');
+        if ($featId) {
+            DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                ['tenant_id' => $this->admin->tenant_id, 'feature_id' => $featId, 'target_key' => 'catalog.branch_pricing'],
+                ['override_type' => 'feature_grant', 'reason' => 'Test branch pricing', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
+            \Illuminate\Support\Facades\Cache::flush();
+        }
+
         $variant = DB::table('product_variants as pv')
             ->join('products as p', 'pv.product_id', '=', 'p.id')
             ->where('p.tenant_id', $this->admin->tenant_id)
@@ -44,6 +53,16 @@ class BranchPricingTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+
+        if (DB::table('user_branch_access')->where('tenant_id', $this->admin->tenant_id)->where('user_id', $this->admin->id)->exists()) {
+            DB::table('user_branch_access')->insert([
+                'tenant_id' => $this->admin->tenant_id,
+                'user_id' => $this->admin->id,
+                'branch_id' => $branch2Id,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         // Set harga khusus untuk cabang 2
         $this->actingAs($this->admin, 'sanctum')

@@ -66,10 +66,10 @@ const EXPERIENCE_MODE_OPTIONS: Array<{
   },
 ];
 
-const PLAN_LABELS: Record<'trial' | 'starter' | 'pro', string> = {
-  trial: 'Uji Coba Gratis 14 Hari (Free Trial)',
-  starter: 'Paket Starter (Rp 150.000/bln)',
-  pro: 'Paket Pro Bisnis (Rp 250.000/bln)',
+const PLAN_LABELS: Record<'trial' | 'starter' | 'business', string> = {
+  trial: 'Uji Coba Gratis 30 Hari (Free Trial)',
+  starter: 'Paket Starter (Rp40.000/bulan)',
+  business: 'Paket Business (Rp119.000/bulan)',
 };
 
 export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> = ({
@@ -95,7 +95,7 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
   const [selectedExperienceMode, setSelectedExperienceMode] = useState<ExperienceModeCode>('simple');
 
   // Step 4: Plan
-  const [selectedPlan, setSelectedPlan] = useState<'trial' | 'starter' | 'pro'>('trial');
+  const [selectedPlan, setSelectedPlan] = useState<'trial' | 'starter' | 'business'>('trial');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [registeredResult, setRegisteredResult] = useState<any | null>(null);
 
@@ -555,7 +555,7 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
                   Langkah 4: Pilih Paket Berlangganan
                 </h3>
                 <p className="text-slate-500 text-[11px] mt-0.5">
-                  Anda dapat mencoba gratis 14 hari penuh tanpa kartu kredit, atau langsung mengaktifkan paket resmi.
+                  Anda dapat mencoba gratis 30 hari penuh tanpa kartu kredit, atau memilih paket berbayar resmi (tagihan otomatis dibuat).
                 </p>
               </div>
 
@@ -574,9 +574,9 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
                       <Sparkles className="w-5 h-5" />
                     </div>
                     <div>
-                      <p className="font-black text-slate-800 text-xs">Uji Coba Gratis 14 Hari (Free Trial)</p>
+                      <p className="font-black text-slate-800 text-xs">Uji Coba Gratis 30 Hari (Free Trial)</p>
                       <p className="text-[11px] text-slate-500">
-                        Akses fitur lengkap Pro selama 14 hari tanpa biaya dan tanpa kartu kredit.
+                        Akses penuh fitur Business selama 30 hari tanpa biaya dan tanpa kartu kredit.
                       </p>
                     </div>
                   </div>
@@ -603,14 +603,14 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
                       </p>
                     </div>
                   </div>
-                  <span className="font-black text-slate-900 text-xs shrink-0 tabular-nums">Rp 150.000/bln</span>
+                  <span className="font-black text-slate-900 text-xs shrink-0 tabular-nums">Rp40.000/bulan</span>
                 </div>
 
-                {/* Option 3: Pro */}
+                {/* Option 3: Business */}
                 <div
-                  onClick={() => setSelectedPlan('pro')}
+                  onClick={() => setSelectedPlan('business')}
                   className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-center justify-between gap-2 ${
-                    selectedPlan === 'pro'
+                    selectedPlan === 'business'
                       ? 'border-[#0D9488] bg-teal-50/60 ring-2 ring-teal-500/20'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
@@ -620,13 +620,13 @@ export const NewTenantOnboardingModal: React.FC<NewTenantOnboardingModalProps> =
                       <Zap className="w-5 h-5" />
                     </div>
                     <div>
-                      <p className="font-black text-slate-800 text-xs">Paket Pro Bisnis</p>
+                      <p className="font-black text-slate-800 text-xs">Paket Business</p>
                       <p className="text-[11px] text-slate-500">
                         Hingga 3 Cabang, Multi-gudang, Pelanggan &amp; Limit Tempo.
                       </p>
                     </div>
                   </div>
-                  <span className="font-black text-indigo-900 text-xs shrink-0 tabular-nums">Rp 250.000/bln</span>
+                  <span className="font-black text-indigo-900 text-xs shrink-0 tabular-nums">Rp119.000/bulan</span>
                 </div>
               </div>
 

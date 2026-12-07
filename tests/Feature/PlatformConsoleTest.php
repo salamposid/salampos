@@ -196,10 +196,8 @@ class PlatformConsoleTest extends TestCase
             'trial_days' => 21,
             'grace_period_days' => 7,
             'billing_tiers' => [
-                ['months' => 3, 'discount_type' => 'percent', 'discount_value' => 10, 'is_active' => false],
+                ['months' => 1, 'discount_type' => 'percent', 'discount_value' => 0, 'is_active' => true],
                 ['months' => 12, 'discount_type' => 'fixed_price', 'discount_value' => 2500000, 'is_active' => true],
-                ['months' => 24, 'discount_type' => 'percent', 'discount_value' => 25, 'is_active' => true],
-                ['months' => 36, 'discount_type' => 'percent', 'discount_value' => 30, 'is_active' => true],
             ],
             'module_ids' => $moduleIds,
         ])->assertStatus(201);
@@ -212,14 +210,11 @@ class PlatformConsoleTest extends TestCase
         $this->assertEquals(7, $created['grace_period_days']);
         $this->assertEquals(1000, $created['max_products']);
         $this->assertCount(3, $created['module_ids']);
-        $tier3 = collect($created['billing_tiers'])->firstWhere('months', 3);
+        $tier1 = collect($created['billing_tiers'])->firstWhere('months', 1);
         $tier12 = collect($created['billing_tiers'])->firstWhere('months', 12);
-        $tier24 = collect($created['billing_tiers'])->firstWhere('months', 24);
-        $tier36 = collect($created['billing_tiers'])->firstWhere('months', 36);
-        $this->assertFalse($tier3['is_active']);
-        $this->assertEquals(2500000, $tier12['final_price']);
-        $this->assertTrue($tier24['is_active']);
-        $this->assertTrue($tier36['is_active']);
+        $this->assertTrue($tier1['is_active']);
+        $this->assertEquals(2990000, $tier12['final_price']);
+        $this->assertTrue($tier12['is_active']);
 
         $this->withHeader('X-Tenant-ID', '1')
             ->getJson('/api/v2/saas/entitlements')
@@ -287,7 +282,7 @@ class PlatformConsoleTest extends TestCase
         \Laravel\Sanctum\Sanctum::actingAs($admin);
         $invRes = $this->postJson('/api/v2/saas/invoices', [
             'subscription_plan_id' => $planId,
-            'duration_months' => 3,
+            'duration_months' => 1,
             'payment_mode' => 'manual_transfer',
         ])->assertStatus(201);
 
@@ -408,7 +403,7 @@ class PlatformConsoleTest extends TestCase
 
         $invRes = $this->postJson('/api/v2/saas/invoices', [
             'subscription_plan_id' => $planId,
-            'duration_months' => 3,
+            'duration_months' => 1,
             'payment_mode' => 'manual_transfer',
             'addon_branches' => 1,
             'addon_cashiers' => 2,
@@ -422,7 +417,7 @@ class PlatformConsoleTest extends TestCase
         $this->assertEquals(1, $decoded['addon_extra_branches']);
         $this->assertEquals(2, $decoded['addon_extra_cashiers']);
         $this->assertEquals(500, $decoded['addon_extra_products']);
-        $this->assertEquals((50000 + 50000 + 20000) * 3, $decoded['addon_amount']);
+        $this->assertEquals((50000 + 50000 + 20000) * 1, $decoded['addon_amount']);
 
         DB::table('saas_invoices')->where('id', $invId)->delete();
     }

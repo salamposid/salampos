@@ -151,6 +151,7 @@ export interface ResolvedPricingPlan {
   name: string;
   tagline: string;
   monthlyPrice: number;
+  yearlyPrice: number;
   highlight: boolean;
   limits: {
     branches: string;
@@ -220,6 +221,7 @@ export function getResolvedPricingData(
           name: plan.name,
           tagline,
           monthlyPrice: Number(plan.price_monthly) || 0,
+          yearlyPrice: Number(plan.price_yearly) || 0,
           highlight: typeof mk.highlight === 'boolean' ? mk.highlight : upperCode === 'PRO',
           limits: {
             branches: branchesLabel,
@@ -249,6 +251,7 @@ export function getResolvedPricingData(
       name: p.name[locale],
       tagline: p.tagline[locale],
       monthlyPrice: p.monthlyPrice,
+      yearlyPrice: p.monthlyPrice * 10,
       highlight: Boolean(p.highlight),
       limits: {
         branches: p.limits.branches[locale],

@@ -112,12 +112,8 @@ interface CatalogAddon {
 const fmtIdr = (n: number) => `Rp ${Math.round(n || 0).toLocaleString('id-ID')}`;
 
 const DEFAULT_BILLING_TIERS: BillingTierConfig[] = [
-  { months: 1, label: '1 Bulan', discount_type: 'percent', discount_value: 0, is_active: true },
-  { months: 3, label: '3 Bulan', discount_type: 'percent', discount_value: 5, is_active: true },
-  { months: 6, label: '6 Bulan', discount_type: 'percent', discount_value: 10, is_active: true },
-  { months: 12, label: '1 Tahun', discount_type: 'percent', discount_value: 20, is_active: true },
-  { months: 24, label: '2 Tahun', discount_type: 'percent', discount_value: 25, is_active: true },
-  { months: 36, label: '3 Tahun', discount_type: 'percent', discount_value: 30, is_active: true },
+  { months: 1, label: 'Bulanan (1 Bulan)', discount_type: 'fixed_price', discount_value: 0, is_active: true },
+  { months: 12, label: 'Tahunan (12 Bulan)', discount_type: 'fixed_price', discount_value: 0, is_active: true },
 ];
 
 export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = ({ section }) => {
@@ -806,11 +802,11 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-3">Kode & Nama</th>
-                  <th className="px-4 py-3">Harga Bulanan</th>
-                  <th className="px-4 py-3">Harga Tahunan</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Harga Bulanan</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Harga Tahunan</th>
                   <th className="px-4 py-3">{section === 'functional_addons' ? 'Feature & Dependency' : 'Entitlement & Metering'}</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Aksi</th>
+                  <th className="px-4 py-3 min-w-[140px] whitespace-nowrap">Status</th>
+                  <th className="px-4 py-3 text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -821,8 +817,8 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                       <div className="font-semibold text-slate-900">{a.name}</div>
                       <div className="text-xs text-slate-500">{a.description || '—'}</div>
                     </td>
-                    <td className="px-4 py-3 font-semibold tabular-nums">{fmtIdr(a.price_monthly)}</td>
-                    <td className="px-4 py-3 font-semibold tabular-nums text-teal-700">{fmtIdr(a.price_yearly)}</td>
+                    <td className="px-4 py-3 font-semibold tabular-nums whitespace-nowrap">{fmtIdr(a.price_monthly)}</td>
+                    <td className="px-4 py-3 font-semibold tabular-nums text-teal-700 whitespace-nowrap">{fmtIdr(a.price_yearly)}</td>
                     <td className="px-4 py-3 text-xs space-y-1">
                       {section === 'functional_addons' ? (
                         <>
@@ -848,19 +844,19 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                         </>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-xs space-y-1">
+                    <td className="px-4 py-3 text-xs min-w-[140px] whitespace-nowrap space-y-1.5">
                       <div>
-                        <span className={`px-2 py-0.5 rounded-full font-semibold ${a.is_active ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-semibold whitespace-nowrap ${a.is_active ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>
                           {a.is_active ? 'Aktif' : 'Nonaktif'}
                         </span>
                       </div>
                       <div>
-                        <span className={`px-2 py-0.5 rounded-full font-semibold ${a.is_sellable ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full font-semibold whitespace-nowrap ${a.is_sellable ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
                           {a.is_sellable ? 'Dapat Dijual' : 'Tidak Dijual'}
                         </span>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => {
@@ -1081,57 +1077,10 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                   </div>
                 </div>
 
-                {/* Billing Tiers (Only for paid plans) */}
+                {/* Info Skema Durasi */}
                 {!isZeroPriceSystemPlan && planForm.price_monthly > 0 && (
-                  <div className="border-t border-slate-200 pt-4">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 mb-2.5">
-                      Billing Tiers (1, 3, 6, 12, 24, 36 Bulan)
-                    </h4>
-                    <div className="space-y-2">
-                      {planForm.billing_tiers.map((tier, idx) => (
-                        <div key={tier.months} className="grid grid-cols-12 gap-2 items-center text-xs">
-                          <label className="col-span-4 inline-flex items-center gap-2 font-semibold text-slate-700">
-                            <input
-                              type="checkbox"
-                              disabled={tier.months === 1}
-                              checked={tier.is_active}
-                              onChange={(e) => {
-                                const next = [...planForm.billing_tiers];
-                                next[idx] = { ...tier, is_active: e.target.checked };
-                                setPlanForm({ ...planForm, billing_tiers: next });
-                              }}
-                              className="w-3.5 h-3.5 accent-teal-600"
-                            />
-                            <span>{tier.label}</span>
-                          </label>
-                          <select
-                            disabled={tier.months === 1 || !tier.is_active}
-                            value={tier.discount_type}
-                            onChange={(e) => {
-                              const next = [...planForm.billing_tiers];
-                              next[idx] = { ...tier, discount_type: e.target.value as 'percent' | 'fixed_price' };
-                              setPlanForm({ ...planForm, billing_tiers: next });
-                            }}
-                            className="col-span-4 px-2 py-1 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
-                          >
-                            <option value="percent">Diskon (%)</option>
-                            <option value="fixed_price">Harga Tetap (Rp)</option>
-                          </select>
-                          <input
-                            type="number"
-                            min={0}
-                            disabled={tier.months === 1 || !tier.is_active}
-                            value={tier.discount_value}
-                            onChange={(e) => {
-                              const next = [...planForm.billing_tiers];
-                              next[idx] = { ...tier, discount_value: Number(e.target.value) };
-                              setPlanForm({ ...planForm, billing_tiers: next });
-                            }}
-                            className="col-span-4 px-2 py-1 border border-slate-300 rounded-lg tabular-nums disabled:bg-slate-100"
-                          />
-                        </div>
-                      ))}
-                    </div>
+                  <div className="border-t border-slate-200 pt-3 text-xs text-slate-600 bg-slate-50 rounded-lg p-3">
+                    Durasi langganan resmi hanya <strong>Bulanan (1 Bulan)</strong> dan <strong>Tahunan (12 Bulan)</strong> menggunakan <em>Harga Bulanan</em> dan <em>Harga Tahunan</em> di atas tanpa potongan persen terpisah.
                   </div>
                 )}
 

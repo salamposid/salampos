@@ -171,8 +171,8 @@ class StockOpnameFlowTest extends TestCase
             'items' => [['product_variant_id' => $v1, 'quantity' => 2]],
         ])->assertStatus(422);
 
-        // Valid multi-item transfer from WH 1 -> WH 2
-        $this->postJson('/api/v2/inventory/transfers', [
+        // Valid multi-item transfer from WH 1 -> WH 2 (4-stage workflow: draft -> approve -> ship -> receive)
+        $trRes = $this->postJson('/api/v2/inventory/transfers', [
             'source_warehouse_id' => 1,
             'destination_warehouse_id' => 2,
             'notes' => 'Tes transfer multi-item',
@@ -181,6 +181,11 @@ class StockOpnameFlowTest extends TestCase
                 ['product_variant_id' => $v2, 'quantity' => 2],
             ],
         ])->assertStatus(201)->assertJsonPath('status', 'success');
+
+        $transferId = (int) $trRes->json('data.id');
+        $this->postJson("/api/v2/inventory/transfers/{$transferId}/approve")->assertStatus(200);
+        $this->postJson("/api/v2/inventory/transfers/{$transferId}/ship")->assertStatus(200);
+        $this->postJson("/api/v2/inventory/transfers/{$transferId}/receive")->assertStatus(200);
 
         $srcAfter1 = (float) DB::table('inventory_balances')->where('tenant_id', 1)->where('warehouse_id', 1)->where('product_variant_id', $v1)->value('available_qty');
         $srcAfter2 = (float) DB::table('inventory_balances')->where('tenant_id', 1)->where('warehouse_id', 1)->where('product_variant_id', $v2)->value('available_qty');

@@ -50,6 +50,20 @@ class P0AuditFixesTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $enterprisePlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($enterprisePlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $enterprisePlanId,
+                'billing_cycle' => 'monthly',
+                'status' => 'active',
+                'start_date' => now()->subDay(),
+                'end_date' => now()->addDays(29),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         $branchAId = DB::table('branches')->insertGetId([
             'tenant_id' => $tenantId,
             'name' => "Cabang A {$suffix}",
@@ -92,6 +106,27 @@ class P0AuditFixesTest extends TestCase
             'is_default' => true,
             'created_at' => now(),
             'updated_at' => now(),
+        ]);
+
+        DB::table('branch_warehouse')->insert([
+            [
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchAId,
+                'warehouse_id' => $warehouseAId,
+                'is_default' => true,
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchBId,
+                'warehouse_id' => $warehouseBId,
+                'is_default' => true,
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
         ]);
 
         $terminalAId = DB::table('pos_terminals')->insertGetId([
@@ -254,6 +289,17 @@ class P0AuditFixesTest extends TestCase
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+
+            $whIds = DB::table('branch_warehouse')
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $bId)
+                ->pluck('warehouse_id');
+            foreach ($whIds as $whId) {
+                DB::table('user_warehouse_access')->updateOrInsert(
+                    ['tenant_id' => $tenantId, 'user_id' => $user->id, 'warehouse_id' => $whId],
+                    ['created_at' => now(), 'updated_at' => now()]
+                );
+            }
         }
 
         return $user;

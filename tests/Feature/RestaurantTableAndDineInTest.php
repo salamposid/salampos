@@ -24,6 +24,15 @@ class RestaurantTableAndDineInTest extends TestCase
 
         $this->tenantId = (int) ($user->tenant_id ?? 1);
         $this->token = $user->createToken('test-resto')->plainTextToken;
+
+        $featId = DB::table('features')->where('feature_key', 'pos.fnb_tables')->value('id');
+        if ($featId) {
+            DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                ['tenant_id' => $this->tenantId, 'feature_id' => $featId, 'target_key' => 'pos.fnb_tables'],
+                ['override_type' => 'feature_grant', 'reason' => 'Test FnB tables', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
+            \Illuminate\Support\Facades\Cache::flush();
+        }
     }
 
     /**

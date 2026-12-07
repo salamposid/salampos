@@ -513,7 +513,8 @@ export const StoreSettingsScreen: React.FC = () => {
         { id: 'payments', label: 'Metode Pembayaran', icon: Wallet },
         { id: 'tax', label: 'Pajak Sederhana', icon: Percent },
         { id: 'pos', label: 'Stok & Kasir', icon: ShoppingBag },
-        { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers }
+        { id: 'experience', label: 'Tampilan Aplikasi', icon: Layers },
+        { id: 'subscription', label: 'Langganan & Add-on', icon: CreditCard }
       );
       return simpleTabs;
     }

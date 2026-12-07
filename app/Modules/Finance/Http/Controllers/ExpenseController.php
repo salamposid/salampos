@@ -24,7 +24,10 @@ class ExpenseController extends Controller
     public function expenses(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $search = $request->query('q');
 
         $query = Expense::withoutGlobalScopes()
@@ -52,7 +55,10 @@ class ExpenseController extends Controller
     public function storeExpense(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
         $branchId = (int) ($request->header('X-Branch-ID') ?? $user?->branch_id ?? 1);
 
         $validated = $request->validate([
@@ -87,7 +93,10 @@ class ExpenseController extends Controller
     public function categories(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
 
         $this->expenseService->ensureDefaultCategories($tenantId);
 
@@ -106,7 +115,10 @@ class ExpenseController extends Controller
     public function reconciliations(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
 
         $recs = FinancialReconciliation::withoutGlobalScopes()
             ->with(['account', 'user'])
@@ -124,7 +136,10 @@ class ExpenseController extends Controller
     public function storeReconciliation(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
 
         $validated = $request->validate([
             'financial_account_id' => 'required|integer',
@@ -143,5 +158,65 @@ class ExpenseController extends Controller
         );
 
         return ApiResponse::success($rec, 'Rekonsiliasi bank berhasil disimpan.', 201);
+    }
+
+    /**
+     * Setujui Voucher Biaya Operasional (BF-PROC-001)
+     * POST /api/v2/finance/expenses/{id}/approve
+     */
+    public function approveExpense(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        try {
+            $expense = $this->expenseService->approveExpenseVoucher($tenantId, $id, (int) $user->id);
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Menyetujui Voucher Biaya', $e->getMessage(), 422, 'ERR_EXPENSE_APPROVE_FAILED');
+        }
+
+        return ApiResponse::success($expense, 'Voucher biaya berhasil disetujui dan dibukukan.');
+    }
+
+    /**
+     * Tolak Voucher Biaya Operasional (BF-PROC-001)
+     * POST /api/v2/finance/expenses/{id}/reject
+     */
+    public function rejectExpense(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $expense = Expense::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$expense) {
+            return ApiResponse::error('Tidak Ditemukan', 'Voucher biaya tidak ditemukan.', 404, 'ERR_EXPENSE_NOT_FOUND');
+        }
+
+        if (!in_array($expense->status, ['draft', 'pending_approval'], true)) {
+            return ApiResponse::error('Tidak Dapat Ditolak', "Voucher biaya berstatus '{$expense->status}' tidak dapat ditolak.", 422, 'ERR_EXPENSE_REJECT_FAILED');
+        }
+
+        $expense->update([
+            'status' => 'rejected',
+            'notes' => !empty($validated['reason'])
+                ? trim(($expense->notes ? $expense->notes . ' | ' : '') . "Ditolak: {$validated['reason']}")
+                : $expense->notes,
+        ]);
+
+        return ApiResponse::success($expense->fresh(), 'Voucher biaya berhasil ditolak.');
     }
 }

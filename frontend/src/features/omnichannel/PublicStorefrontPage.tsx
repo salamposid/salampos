@@ -17,10 +17,28 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const cartStorageKey = `salampos_storefront_cart_${storeSlug}`;
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
-  const [cart, setCart] = useState<StorefrontCartItem[]>([]);
+  const [cart, setCart] = useState<StorefrontCartItem[]>(() => {
+    try {
+      const saved = window.localStorage.getItem(`salampos_storefront_cart_${storeSlug}`);
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [isCartOpen, setIsCartOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(cartStorageKey, JSON.stringify(cart));
+    } catch {
+      // Abaikan jika storage penuh / private browsing
+    }
+  }, [cart, cartStorageKey]);
 
   // Checkout form state (Storefront Business Engine)
   const [customerName, setCustomerName] = useState('');

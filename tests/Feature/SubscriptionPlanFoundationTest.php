@@ -259,8 +259,8 @@ class SubscriptionPlanFoundationTest extends TestCase
 
     public function test_10_unavailable_for_new_plan_is_hidden_for_new_buyers_but_valid_for_existing_tenants(): void
     {
-        $proPlan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
-        $existingTenantId = $this->createTenantWithSubscription('PRO');
+        $proPlan = SubscriptionPlan::where('code', 'ENTERPRISE')->firstOrFail();
+        $existingTenantId = $this->createTenantWithSubscription('ENTERPRISE');
         $newTenantId = $this->createTenantWithSubscription('FREE', ['end_date' => null]);
 
         $superAdmin = $this->createUserWithRole('super_admin');
@@ -276,14 +276,14 @@ class SubscriptionPlanFoundationTest extends TestCase
         // Tenant lama yang sudah di PRO tetap berstatus active dan memiliki fitur PRO
         $existingEntitlements = $this->entitlementService->getEffectiveEntitlements($existingTenantId);
         $this->assertSame('active', $existingEntitlements['lifecycle_state']);
-        $this->assertSame('PRO', $existingEntitlements['plan']['code']);
+        $this->assertSame('ENTERPRISE', $existingEntitlements['plan']['code']);
 
         // Tenant baru tidak melihat PRO di daftar paket pembelian & ditolak saat createSubscriptionInvoice
         $newAdmin = $this->createUserWithRole('admin', $newTenantId);
         Sanctum::actingAs($newAdmin);
         $plansRes = $this->getJson('/api/v2/saas/subscription-plans')->assertStatus(200);
         $codes = array_column($plansRes->json('data.plans') ?? [], 'code');
-        $this->assertNotContains('PRO', $codes);
+        $this->assertNotContains('ENTERPRISE', $codes);
 
         $this->expectException(ValidationException::class);
         $this->billingService->createSubscriptionInvoice($newTenantId, $proPlan->id, 1);
@@ -307,14 +307,14 @@ class SubscriptionPlanFoundationTest extends TestCase
 
     public function test_12_historical_invoices_remain_unchanged_after_trial_to_free_transition(): void
     {
-        $proPlan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
+        $starterPlan = SubscriptionPlan::where('code', 'STARTER')->firstOrFail();
         $tenantId = $this->createTenantWithSubscription('TRIAL', [
             'start_date' => now()->subDays(45),
             'end_date' => now()->subDays(10),
         ]);
 
         // Buat invoice historis berstatus paid
-        $invoice = $this->billingService->createSubscriptionInvoice($tenantId, $proPlan->id, 1);
+        $invoice = $this->billingService->createSubscriptionInvoice($tenantId, $starterPlan->id, 1);
         DB::table('saas_invoices')->where('id', $invoice->id)->update(['status' => 'paid', 'paid_at' => now()->subDays(12)]);
         $snapshotBefore = DB::table('saas_invoice_items')->where('saas_invoice_id', $invoice->id)->first();
 
@@ -328,14 +328,14 @@ class SubscriptionPlanFoundationTest extends TestCase
 
     public function test_13_pending_invoice_delays_trial_to_free_while_expired_cancelled_rejected_do_not(): void
     {
-        $proPlan = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
+        $starterPlan = SubscriptionPlan::where('code', 'STARTER')->firstOrFail();
 
         // A. Invoice unpaid masih berlaku (due_date >= now) menunda transisi Trial -> Free
         $tenantPending = $this->createTenantWithSubscription('TRIAL', [
             'start_date' => now()->subDays(45),
             'end_date' => now()->subDays(10),
         ]);
-        $invA = $this->billingService->createSubscriptionInvoice($tenantPending, $proPlan->id, 1);
+        $invA = $this->billingService->createSubscriptionInvoice($tenantPending, $starterPlan->id, 1);
         DB::table('saas_invoices')->where('id', $invA->id)->update(['due_date' => now()->addDays(2)]);
 
         $this->billingService->processExpirations();
@@ -358,7 +358,7 @@ class SubscriptionPlanFoundationTest extends TestCase
             'start_date' => now()->subDays(45),
             'end_date' => now()->subDays(10),
         ]);
-        $invB = $this->billingService->createSubscriptionInvoice($tenantVerifying, $proPlan->id, 1);
+        $invB = $this->billingService->createSubscriptionInvoice($tenantVerifying, $starterPlan->id, 1);
         DB::table('saas_invoices')->where('id', $invB->id)->update([
             'status' => 'pending_verification',
             'proof_path' => 'proofs/valid.jpg',
@@ -373,7 +373,7 @@ class SubscriptionPlanFoundationTest extends TestCase
             'start_date' => now()->subDays(45),
             'end_date' => now()->subDays(10),
         ]);
-        $invC = $this->billingService->createSubscriptionInvoice($tenantExpiredInv, $proPlan->id, 1);
+        $invC = $this->billingService->createSubscriptionInvoice($tenantExpiredInv, $starterPlan->id, 1);
         DB::table('saas_invoices')->where('id', $invC->id)->update([
             'status' => 'unpaid',
             'proof_path' => null,

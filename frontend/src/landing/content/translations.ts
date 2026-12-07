@@ -134,7 +134,7 @@ export const PLAN_SCHEMAS: PlanSchema[] = [
       id: 'Dirancang untuk toko ritel, warung modern, dan kedai F&B yang butuh operasional harian rapi.',
       en: 'Built for retail stores, modern shops, and F&B counters needing crisp daily operations.',
     },
-    monthlyPrice: 150000,
+    monthlyPrice: 40000,
     limits: {
       branches: { id: '1 Cabang + 1 Gudang', en: '1 Branch + 1 Warehouse' },
       cashiers: { id: '2 Kasir Aktif', en: '2 Active Cashiers' },
@@ -193,10 +193,8 @@ export const PLAN_SCHEMAS: PlanSchema[] = [
 ];
 
 export const BILLING_TIERS = [
-  { months: 1, discountPct: 0, label: { id: '1 Bulan', en: '1 Month' } },
-  { months: 3, discountPct: 5, label: { id: '3 Bulan', en: '3 Months' } },
-  { months: 6, discountPct: 10, label: { id: '6 Bulan', en: '6 Months' } },
-  { months: 12, discountPct: 20, label: { id: '1 Tahun', en: '1 Year' } },
+  { months: 1, discountPct: 0, label: { id: 'Bulanan', en: 'Monthly' } },
+  { months: 12, discountPct: 0, label: { id: 'Tahunan', en: 'Yearly' } },
 ];
 
 export const ADDON_RATES = {
@@ -407,7 +405,7 @@ export const TRANSLATIONS = {
     },
     pricing: {
       eyebrow: 'Skema Paket & Add-On Resmi',
-      title: 'Harga transparan, hemat hingga 20% untuk langganan tahunan.',
+      title: 'Harga transparan, pilih langganan bulanan atau tahunan.',
       subtitle:
         'Mulai dari uji coba gratis 30 hari. Tambah cabang, kasir, atau kapasitas produk kapan saja tanpa harus langsung naik paket.',
       popularTag: 'Paling Populer untuk UMKM',

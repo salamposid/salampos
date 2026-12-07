@@ -120,6 +120,7 @@ class SalesReturnAndRefundTest extends TestCase
                 'sale_id' => $saleId,
                 'refund_method' => 'cash',
                 'reason' => 'Barang kemasan penyok',
+                'supervisor_pin' => 'password123',
                 'items' => [
                     [
                         'sale_item_id' => $saleItemId,
@@ -168,6 +169,7 @@ class SalesReturnAndRefundTest extends TestCase
                 'sale_id' => $saleId,
                 'refund_method' => 'cash',
                 'reason' => 'Tes kelebihan retur',
+                'supervisor_pin' => 'password123',
                 'items' => [
                     [
                         'sale_item_id' => $saleItemId,

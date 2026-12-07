@@ -19,6 +19,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -366,7 +367,15 @@ class ProductCatalogController
 
         $productCode = !empty($validated['product_code']) ? trim((string) $validated['product_code']) : ('PRD-' . strtoupper(Str::random(6)));
         $sku = !empty($validated['sku']) ? trim((string) $validated['sku']) : ('SKU-' . strtoupper(Str::random(8)));
+        $barcodeValue = !empty($validated['barcode']) ? trim((string) $validated['barcode']) : null;
         $productType = !empty($validated['product_type']) ? (string) $validated['product_type'] : 'goods';
+
+        $this->assertUniqueCatalogIdentifiers(
+            tenantId: $tenantId,
+            productCode: $productCode,
+            sku: $sku,
+            barcode: $barcodeValue
+        );
 
         $rawCost = $request->input('cost_price');
         $costPrice = ($rawCost !== null && $rawCost !== '' && (float) $rawCost > 0)
@@ -476,9 +485,19 @@ class ProductCatalogController
                 ]);
 
                 if ($request->hasFile('image')) {
+                    $entitlements = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class);
+                    if (!$entitlements->hasFeature($tenantId, 'catalog.product_images')) {
+                        throw new \Illuminate\Http\Exceptions\HttpResponseException(ApiResponse::error(
+                            title: 'Fitur Foto Produk Tidak Tersedia',
+                            message: 'Paket langganan Anda belum mencakup fitur unggah foto produk.',
+                            statusCode: Response::HTTP_FORBIDDEN,
+                            errorCode: 'FEATURE_NOT_AVAILABLE',
+                            errors: ['feature_keys' => ['catalog.product_images']]
+                        ));
+                    }
+
                     $metering = app(\App\Modules\SaaS\Application\Services\CapacityMeteringService::class);
-                    $maxStorageGb = (float) app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
-                        ->getQuota($tenantId, 'max_storage_gb');
+                    $maxStorageGb = (float) $entitlements->getQuota($tenantId, 'max_storage_gb');
                     $imgSize = (int) ($request->file('image')->getSize() ?? 0);
                     if ($storageErr = $metering->checkStorageQuota($tenantId, $imgSize, $maxStorageGb)) {
                         throw \Illuminate\Validation\ValidationException::withMessages([
@@ -583,7 +602,7 @@ class ProductCatalogController
             );
 
             return ApiResponse::success($result, 'Master produk berhasil disimpan.', Response::HTTP_CREATED);
-        } catch (HttpExceptionInterface|ValidationException $e) {
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException|HttpExceptionInterface|ValidationException $e) {
             if ($storedImagePath && Storage::disk('public')->exists($storedImagePath)) {
                 Storage::disk('public')->delete($storedImagePath);
             }
@@ -768,6 +787,20 @@ class ProductCatalogController
             ->where('tenant_id', $tenantId)
             ->where('id', $branchId)
             ->first();
+
+        if (!$branch) {
+            return ApiResponse::error(
+                title: 'Cabang Tidak Ditemukan',
+                message: 'Cabang tujuan tidak ditemukan pada toko Anda.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_BRANCH_NOT_FOUND'
+            );
+        }
+
+        $authUser = $request->user();
+        if ($authUser instanceof \App\Models\User && !$authUser->canAccessBranch($branchId, $tenantId)) {
+            abort(403, 'Anda tidak memiliki hak akses untuk mengubah harga pada cabang ini.');
+        }
 
         $code = "BRANCH-{$branchId}";
         $priceListId = DB::table('price_lists')
@@ -1048,5 +1081,875 @@ class ProductCatalogController
         }
 
         return [$branch, $warehouse];
+    }
+
+    /**
+     * Detail lengkap produk beserta varian, barcode, harga default, dan konversi satuan
+     * GET /api/v2/catalog/products/{id}
+     */
+    public function show(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $product = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$product) {
+            return ApiResponse::error('Produk Tidak Ditemukan', 'Produk tidak ditemukan pada tenant ini.', 404, 'ERR_PRODUCT_NOT_FOUND');
+        }
+
+        $variants = ProductVariant::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $product->id)
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->get();
+
+        $variantIds = $variants->pluck('id')->all();
+
+        $barcodesByVariant = DB::table('product_barcodes')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('product_variant_id', $variantIds ?: [0])
+            ->get()
+            ->groupBy('product_variant_id');
+
+        $defaultPriceListId = DB::table('price_lists')
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('id')
+            ->value('id');
+
+        $pricesByVariant = $defaultPriceListId
+            ? DB::table('price_list_items')
+                ->where('tenant_id', $tenantId)
+                ->where('price_list_id', $defaultPriceListId)
+                ->whereIn('product_variant_id', $variantIds ?: [0])
+                ->orderBy('min_quantity')
+                ->get()
+                ->groupBy('product_variant_id')
+            : collect();
+
+        $conversionsByVariant = DB::table('product_unit_conversions as puc')
+            ->join('units as u', 'u.id', '=', 'puc.unit_id')
+            ->where('puc.tenant_id', $tenantId)
+            ->whereIn('puc.product_variant_id', $variantIds ?: [0])
+            ->select('puc.*', 'u.unit_name', 'u.unit_symbol')
+            ->get()
+            ->groupBy('product_variant_id');
+
+        $formattedVariants = $variants->map(function ($v) use ($barcodesByVariant, $pricesByVariant, $conversionsByVariant) {
+            $barcodes = $barcodesByVariant->get($v->id, collect());
+            $primaryBarcode = $barcodes->firstWhere('is_primary', true) ?? $barcodes->first();
+            $defaultPrice = $pricesByVariant->get($v->id, collect())->first();
+
+            return [
+                'id' => (int) $v->id,
+                'variant_name' => $v->variant_name,
+                'sku' => $v->sku,
+                'base_unit_id' => (int) $v->base_unit_id,
+                'barcode' => $primaryBarcode?->barcode,
+                'selling_price' => $defaultPrice ? (float) $defaultPrice->unit_price : 0.0,
+                'is_default' => (bool) $v->is_default,
+                'is_active' => (bool) $v->is_active,
+                'unit_conversions' => $conversionsByVariant->get($v->id, collect())->values(),
+            ];
+        })->values();
+
+        return ApiResponse::success([
+            'id' => (int) $product->id,
+            'product_code' => $product->product_code,
+            'product_name' => $product->product_name,
+            'slug' => $product->slug,
+            'product_category_id' => $product->product_category_id ? (int) $product->product_category_id : null,
+            'brand_id' => $product->brand_id ? (int) $product->brand_id : null,
+            'product_type' => $product->product_type,
+            'description' => $product->description,
+            'image_url' => $product->image_url,
+            'has_variants' => (bool) $product->has_variants,
+            'is_active' => (bool) $product->is_active,
+            'variants' => $formattedVariants,
+        ], 'Detail produk berhasil diambil.');
+    }
+
+    /**
+     * Edit Master Produk & Varian Default
+     * PUT /api/v2/catalog/products/{id}
+     */
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $product = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$product) {
+            return ApiResponse::error('Produk Tidak Ditemukan', 'Produk tidak ditemukan pada tenant ini.', 404, 'ERR_PRODUCT_NOT_FOUND');
+        }
+
+        $validated = $request->validate([
+            'product_name' => ['sometimes', 'required', 'string', 'max:200'],
+            'product_code' => ['sometimes', 'required', 'string', 'max:50'],
+            'product_category_id' => ['sometimes', 'nullable', 'integer'],
+            'brand_id' => ['sometimes', 'nullable', 'integer'],
+            'product_type' => ['sometimes', 'in:goods,service,raw_material,package'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'is_active' => ['sometimes', 'boolean'],
+            'sku' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'barcode' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'base_unit_id' => ['sometimes', 'nullable', 'integer'],
+            'selling_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+        ]);
+
+        $defaultVariant = ProductVariant::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $product->id)
+            ->orderByDesc('is_default')
+            ->orderBy('id')
+            ->first();
+
+        $newProductCode = array_key_exists('product_code', $validated) ? trim((string) $validated['product_code']) : null;
+        $newSku = array_key_exists('sku', $validated) && $validated['sku'] !== null && trim((string) $validated['sku']) !== ''
+            ? trim((string) $validated['sku'])
+            : null;
+        $newBarcode = array_key_exists('barcode', $validated) && $validated['barcode'] !== null && trim((string) $validated['barcode']) !== ''
+            ? trim((string) $validated['barcode'])
+            : null;
+
+        $this->assertUniqueCatalogIdentifiers(
+            tenantId: $tenantId,
+            productCode: $newProductCode,
+            sku: $newSku,
+            barcode: $newBarcode,
+            ignoreProductId: (int) $product->id,
+            ignoreVariantId: $defaultVariant ? (int) $defaultVariant->id : null
+        );
+
+        DB::transaction(function () use ($request, $tenantId, $product, $defaultVariant, $validated, $newProductCode, $newSku, $newBarcode, $user) {
+            $productUpdates = [];
+            if (array_key_exists('product_name', $validated)) {
+                $productUpdates['product_name'] = trim((string) $validated['product_name']);
+            }
+            if ($newProductCode !== null) {
+                $productUpdates['product_code'] = $newProductCode;
+            }
+            if (array_key_exists('product_category_id', $validated) && !empty($validated['product_category_id'])) {
+                $catValid = DB::table('product_categories')
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', (int) $validated['product_category_id'])
+                    ->exists();
+                if ($catValid) {
+                    $productUpdates['product_category_id'] = (int) $validated['product_category_id'];
+                }
+            }
+            if (array_key_exists('brand_id', $validated)) {
+                $productUpdates['brand_id'] = $validated['brand_id'];
+            }
+            if (array_key_exists('product_type', $validated)) {
+                $productUpdates['product_type'] = $validated['product_type'];
+            }
+            if (array_key_exists('description', $validated)) {
+                $productUpdates['description'] = $validated['description'] !== null ? trim((string) $validated['description']) : null;
+            }
+            if (array_key_exists('is_active', $validated)) {
+                $productUpdates['is_active'] = (bool) $validated['is_active'];
+            }
+
+            if (!empty($productUpdates)) {
+                $product->update($productUpdates);
+            }
+
+            if ($defaultVariant) {
+                $variantUpdates = [];
+                if ($newSku !== null) {
+                    $variantUpdates['sku'] = $newSku;
+                }
+                if (array_key_exists('base_unit_id', $validated) && !empty($validated['base_unit_id'])) {
+                    $unitValid = DB::table('units')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', (int) $validated['base_unit_id'])
+                        ->exists();
+                    if ($unitValid) {
+                        $variantUpdates['base_unit_id'] = (int) $validated['base_unit_id'];
+                    }
+                }
+                if (array_key_exists('is_active', $validated)) {
+                    $variantUpdates['is_active'] = (bool) $validated['is_active'];
+                }
+                if (!empty($variantUpdates)) {
+                    $defaultVariant->update($variantUpdates);
+                }
+
+                if (array_key_exists('barcode', $validated)) {
+                    DB::table('product_barcodes')
+                        ->where('tenant_id', $tenantId)
+                        ->where('product_variant_id', $defaultVariant->id)
+                        ->where('is_primary', true)
+                        ->delete();
+
+                    if ($newBarcode !== null) {
+                        ProductBarcode::withoutGlobalScopes()->create([
+                            'tenant_id' => $tenantId,
+                            'product_variant_id' => $defaultVariant->id,
+                            'unit_id' => $defaultVariant->base_unit_id,
+                            'barcode' => $newBarcode,
+                            'barcode_type' => 'EAN13',
+                            'is_primary' => true,
+                        ]);
+                    }
+                }
+
+                if (array_key_exists('selling_price', $validated) && $validated['selling_price'] !== null) {
+                    $priceListId = DB::table('price_lists')
+                        ->where('tenant_id', $tenantId)
+                        ->where('is_active', true)
+                        ->orderBy('id')
+                        ->value('id');
+                    if (!$priceListId) {
+                        $priceListId = DB::table('price_lists')->insertGetId([
+                            'tenant_id' => $tenantId,
+                            'code' => 'PL-RETAIL',
+                            'name' => 'Harga Retail Toko',
+                            'currency' => 'IDR',
+                            'is_active' => true,
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
+
+                    $existingPrice = DB::table('price_list_items')
+                        ->where('tenant_id', $tenantId)
+                        ->where('price_list_id', $priceListId)
+                        ->where('product_variant_id', $defaultVariant->id)
+                        ->where('min_quantity', 1)
+                        ->first();
+
+                    if ($existingPrice) {
+                        DB::table('price_list_items')
+                            ->where('id', $existingPrice->id)
+                            ->update([
+                                'unit_id' => $defaultVariant->base_unit_id,
+                                'unit_price' => (float) $validated['selling_price'],
+                                'updated_at' => now(),
+                            ]);
+                    } else {
+                        DB::table('price_list_items')->insert([
+                            'tenant_id' => $tenantId,
+                            'price_list_id' => $priceListId,
+                            'product_variant_id' => $defaultVariant->id,
+                            'unit_id' => $defaultVariant->base_unit_id,
+                            'min_quantity' => 1,
+                            'unit_price' => (float) $validated['selling_price'],
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                }
+            }
+
+            TenantAuditLogger::logInternal(
+                request: $request,
+                tenantId: $tenantId,
+                module: 'catalog',
+                action: 'PRODUCT_UPDATED',
+                description: "Memperbarui produk {$product->product_name}",
+                subjectType: 'product',
+                subjectId: (int) $product->id,
+                newValues: ['product_name' => $product->product_name, 'is_active' => (bool) $product->is_active]
+            );
+        });
+
+        return $this->show($request, $id);
+    }
+
+    /**
+     * Aktifkan / Nonaktifkan Produk
+     * PATCH /api/v2/catalog/products/{id}/status
+     */
+    public function toggleStatus(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $product = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$product) {
+            return ApiResponse::error('Produk Tidak Ditemukan', 'Produk tidak ditemukan pada tenant ini.', 404, 'ERR_PRODUCT_NOT_FOUND');
+        }
+
+        $validated = $request->validate([
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $newStatus = array_key_exists('is_active', $validated)
+            ? (bool) $validated['is_active']
+            : !$product->is_active;
+
+        DB::transaction(function () use ($request, $tenantId, $product, $newStatus, $user) {
+            $oldStatus = (bool) $product->is_active;
+            $product->update(['is_active' => $newStatus]);
+
+            DB::table('product_variants')
+                ->where('tenant_id', $tenantId)
+                ->where('product_id', $product->id)
+                ->update(['is_active' => $newStatus, 'updated_at' => now()]);
+
+            TenantAuditLogger::logInternal(
+                request: $request,
+                tenantId: $tenantId,
+                module: 'catalog',
+                action: 'PRODUCT_STATUS_TOGGLED',
+                description: ($newStatus ? 'Mengaktifkan' : 'Menonaktifkan') . " produk {$product->product_name}",
+                subjectType: 'product',
+                subjectId: (int) $product->id,
+                oldValues: ['is_active' => $oldStatus],
+                newValues: ['is_active' => $newStatus]
+            );
+        });
+
+        return ApiResponse::success([
+            'id' => (int) $product->id,
+            'is_active' => $newStatus,
+        ], $newStatus ? 'Produk berhasil diaktifkan.' : 'Produk berhasil dinonaktifkan.');
+    }
+
+    /**
+     * Hapus Aman Produk (blokir jika sudah memiliki histori transaksi/stok)
+     * DELETE /api/v2/catalog/products/{id}
+     */
+    public function destroy(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $product = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$product) {
+            return ApiResponse::error('Produk Tidak Ditemukan', 'Produk tidak ditemukan pada tenant ini.', 404, 'ERR_PRODUCT_NOT_FOUND');
+        }
+
+        $variantIds = DB::table('product_variants')
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $product->id)
+            ->pluck('id')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        if ($this->variantsHaveTransactionHistory($tenantId, $variantIds)) {
+            return ApiResponse::error(
+                title: 'Produk Tidak Dapat Dihapus',
+                message: 'Produk sudah memiliki riwayat transaksi, pembelian, atau mutasi stok. Gunakan fitur Nonaktifkan Produk agar laporan historis tetap utuh.',
+                statusCode: 409,
+                errorCode: 'ERR_PRODUCT_IN_USE'
+            );
+        }
+
+        DB::transaction(function () use ($request, $tenantId, $product, $variantIds, $user) {
+            if (!empty($variantIds)) {
+                DB::table('product_unit_conversions')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
+                DB::table('product_barcodes')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
+                DB::table('price_list_items')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
+                DB::table('inventory_balances')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
+                DB::table('inventory_cost_balances')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
+                DB::table('product_variants')->where('tenant_id', $tenantId)->whereIn('id', $variantIds)->delete();
+            }
+
+            $productName = $product->product_name;
+            $productId = (int) $product->id;
+            $product->delete();
+
+            TenantAuditLogger::logInternal(
+                request: $request,
+                tenantId: $tenantId,
+                module: 'catalog',
+                action: 'PRODUCT_DELETED',
+                description: "Menghapus produk {$productName}",
+                severity: 'important',
+                subjectType: 'product',
+                subjectId: $productId,
+                oldValues: ['product_name' => $productName]
+            );
+        });
+
+        return ApiResponse::success(['deleted_id' => $id], 'Produk berhasil dihapus.');
+    }
+
+    /**
+     * Tambah Varian Produk (Multi-Varian)
+     * POST /api/v2/catalog/products/{id}/variants
+     */
+    public function storeVariant(Request $request, int $id): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $product = Product::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$product) {
+            return ApiResponse::error('Produk Tidak Ditemukan', 'Produk tidak ditemukan pada tenant ini.', 404, 'ERR_PRODUCT_NOT_FOUND');
+        }
+
+        $validated = $request->validate([
+            'variant_name' => ['required', 'string', 'max:150'],
+            'sku' => ['nullable', 'string', 'max:100'],
+            'barcode' => ['nullable', 'string', 'max:100'],
+            'base_unit_id' => ['nullable', 'integer'],
+            'selling_price' => ['required', 'numeric', 'min:0'],
+        ]);
+
+        $sku = !empty($validated['sku']) ? trim((string) $validated['sku']) : ('SKU-' . strtoupper(Str::random(8)));
+        $barcode = !empty($validated['barcode']) ? trim((string) $validated['barcode']) : null;
+
+        $this->assertUniqueCatalogIdentifiers(tenantId: $tenantId, sku: $sku, barcode: $barcode);
+
+        $unitId = !empty($validated['base_unit_id']) && DB::table('units')->where('tenant_id', $tenantId)->where('id', (int) $validated['base_unit_id'])->exists()
+            ? (int) $validated['base_unit_id']
+            : $this->ensureTenantDefaultUnit($tenantId);
+
+        $variant = DB::transaction(function () use ($tenantId, $product, $validated, $sku, $barcode, $unitId) {
+            $variant = ProductVariant::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'product_id' => $product->id,
+                'variant_name' => trim((string) $validated['variant_name']),
+                'sku' => $sku,
+                'base_unit_id' => $unitId,
+                'cost_method' => 'moving_average',
+                'is_default' => false,
+                'is_active' => true,
+            ]);
+
+            if ($barcode !== null) {
+                ProductBarcode::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'product_variant_id' => $variant->id,
+                    'unit_id' => $unitId,
+                    'barcode' => $barcode,
+                    'barcode_type' => 'EAN13',
+                    'is_primary' => true,
+                ]);
+            }
+
+            $priceListId = DB::table('price_lists')->where('tenant_id', $tenantId)->where('is_active', true)->orderBy('id')->value('id');
+            if ($priceListId) {
+                DB::table('price_list_items')->insert([
+                    'tenant_id' => $tenantId,
+                    'price_list_id' => $priceListId,
+                    'product_variant_id' => $variant->id,
+                    'unit_id' => $unitId,
+                    'min_quantity' => 1,
+                    'unit_price' => (float) $validated['selling_price'],
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            if (!$product->has_variants) {
+                $product->update(['has_variants' => true]);
+            }
+
+            return $variant;
+        });
+
+        return ApiResponse::success([
+            'id' => (int) $variant->id,
+            'product_id' => (int) $product->id,
+            'variant_name' => $variant->variant_name,
+            'sku' => $variant->sku,
+            'barcode' => $barcode,
+            'selling_price' => (float) $validated['selling_price'],
+        ], 'Varian produk berhasil ditambahkan.', 201);
+    }
+
+    /**
+     * Edit Varian Produk
+     * PUT /api/v2/catalog/products/{id}/variants/{variantId}
+     */
+    public function updateVariant(Request $request, int $id, int $variantId): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $variant = ProductVariant::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $id)
+            ->where('id', $variantId)
+            ->first();
+
+        if (!$variant) {
+            return ApiResponse::error('Varian Tidak Ditemukan', 'Varian produk tidak ditemukan.', 404, 'ERR_VARIANT_NOT_FOUND');
+        }
+
+        $validated = $request->validate([
+            'variant_name' => ['sometimes', 'required', 'string', 'max:150'],
+            'sku' => ['sometimes', 'required', 'string', 'max:100'],
+            'barcode' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'selling_price' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'is_active' => ['sometimes', 'boolean'],
+        ]);
+
+        $newSku = array_key_exists('sku', $validated) ? trim((string) $validated['sku']) : null;
+        $newBarcode = array_key_exists('barcode', $validated) && $validated['barcode'] !== null && trim((string) $validated['barcode']) !== ''
+            ? trim((string) $validated['barcode'])
+            : null;
+
+        $this->assertUniqueCatalogIdentifiers(
+            tenantId: $tenantId,
+            sku: $newSku,
+            barcode: $newBarcode,
+            ignoreVariantId: (int) $variant->id
+        );
+
+        DB::transaction(function () use ($tenantId, $variant, $validated, $newSku, $newBarcode) {
+            $updates = [];
+            if (array_key_exists('variant_name', $validated)) {
+                $updates['variant_name'] = trim((string) $validated['variant_name']);
+            }
+            if ($newSku !== null) {
+                $updates['sku'] = $newSku;
+            }
+            if (array_key_exists('is_active', $validated)) {
+                $updates['is_active'] = (bool) $validated['is_active'];
+            }
+            if (!empty($updates)) {
+                $variant->update($updates);
+            }
+
+            if (array_key_exists('barcode', $validated)) {
+                DB::table('product_barcodes')
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_variant_id', $variant->id)
+                    ->where('is_primary', true)
+                    ->delete();
+                if ($newBarcode !== null) {
+                    ProductBarcode::withoutGlobalScopes()->create([
+                        'tenant_id' => $tenantId,
+                        'product_variant_id' => $variant->id,
+                        'unit_id' => $variant->base_unit_id,
+                        'barcode' => $newBarcode,
+                        'barcode_type' => 'EAN13',
+                        'is_primary' => true,
+                    ]);
+                }
+            }
+
+            if (array_key_exists('selling_price', $validated) && $validated['selling_price'] !== null) {
+                $priceListId = DB::table('price_lists')->where('tenant_id', $tenantId)->where('is_active', true)->orderBy('id')->value('id');
+                if ($priceListId) {
+                    $existing = DB::table('price_list_items')
+                        ->where('tenant_id', $tenantId)
+                        ->where('price_list_id', $priceListId)
+                        ->where('product_variant_id', $variant->id)
+                        ->where('min_quantity', 1)
+                        ->first();
+                    if ($existing) {
+                        DB::table('price_list_items')->where('id', $existing->id)->update(['unit_price' => (float) $validated['selling_price'], 'updated_at' => now()]);
+                    } else {
+                        DB::table('price_list_items')->insert([
+                            'tenant_id' => $tenantId,
+                            'price_list_id' => $priceListId,
+                            'product_variant_id' => $variant->id,
+                            'unit_id' => $variant->base_unit_id,
+                            'min_quantity' => 1,
+                            'unit_price' => (float) $validated['selling_price'],
+                            'created_at' => now(),
+                            'updated_at' => now(),
+                        ]);
+                    }
+                }
+            }
+        });
+
+        return ApiResponse::success($variant->fresh(), 'Varian produk berhasil diperbarui.');
+    }
+
+    /**
+     * Hapus Aman Varian Produk
+     * DELETE /api/v2/catalog/products/{id}/variants/{variantId}
+     */
+    public function destroyVariant(Request $request, int $id, int $variantId): JsonResponse
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $variant = ProductVariant::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $id)
+            ->where('id', $variantId)
+            ->first();
+
+        if (!$variant) {
+            return ApiResponse::error('Varian Tidak Ditemukan', 'Varian produk tidak ditemukan.', 404, 'ERR_VARIANT_NOT_FOUND');
+        }
+
+        $totalVariants = DB::table('product_variants')->where('tenant_id', $tenantId)->where('product_id', $id)->count();
+        if ($totalVariants <= 1) {
+            return ApiResponse::error('Tidak Dapat Dihapus', 'Produk harus memiliki minimal satu varian.', 422, 'ERR_LAST_VARIANT');
+        }
+
+        if ($this->variantsHaveTransactionHistory($tenantId, [(int) $variant->id])) {
+            return ApiResponse::error('Varian Sudah Terpakai', 'Varian memiliki riwayat transaksi/stok. Nonaktifkan varian sebagai gantinya.', 409, 'ERR_VARIANT_IN_USE');
+        }
+
+        DB::transaction(function () use ($tenantId, $variant, $id) {
+            DB::table('product_unit_conversions')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            DB::table('product_barcodes')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            DB::table('price_list_items')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            DB::table('inventory_balances')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            DB::table('inventory_cost_balances')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            $variant->delete();
+
+            $remaining = DB::table('product_variants')->where('tenant_id', $tenantId)->where('product_id', $id)->count();
+            if ($remaining <= 1) {
+                DB::table('products')->where('tenant_id', $tenantId)->where('id', $id)->update(['has_variants' => false, 'updated_at' => now()]);
+            }
+        });
+
+        return ApiResponse::success(['deleted_variant_id' => $variantId], 'Varian produk berhasil dihapus.');
+    }
+
+    /**
+     * Daftar Konversi Satuan Produk
+     * GET /api/v2/catalog/products/{id}/unit-conversions
+     */
+    public function indexUnitConversions(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $variantIds = DB::table('product_variants')
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $id)
+            ->pluck('id')
+            ->all();
+
+        $rows = DB::table('product_unit_conversions as puc')
+            ->join('units as u', 'u.id', '=', 'puc.unit_id')
+            ->where('puc.tenant_id', $tenantId)
+            ->whereIn('puc.product_variant_id', $variantIds ?: [0])
+            ->select('puc.*', 'u.unit_name', 'u.unit_symbol')
+            ->orderBy('puc.conversion_factor')
+            ->get();
+
+        return ApiResponse::success($rows, 'Daftar konversi satuan berhasil diambil.');
+    }
+
+    /**
+     * Tambah / Perbarui Konversi Satuan Produk
+     * POST /api/v2/catalog/products/{id}/unit-conversions
+     */
+    public function storeUnitConversion(Request $request, int $id): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $validated = $request->validate([
+            'product_variant_id' => ['nullable', 'integer'],
+            'unit_id' => ['required', 'integer'],
+            'conversion_factor' => ['required', 'numeric', 'gt:0'],
+            'is_purchase_unit' => ['sometimes', 'boolean'],
+            'is_sales_unit' => ['sometimes', 'boolean'],
+        ]);
+
+        $variantQuery = DB::table('product_variants')
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $id);
+        if (!empty($validated['product_variant_id'])) {
+            $variantQuery->where('id', (int) $validated['product_variant_id']);
+        } else {
+            $variantQuery->orderByDesc('is_default')->orderBy('id');
+        }
+        $variant = $variantQuery->first();
+
+        if (!$variant) {
+            return ApiResponse::error('Varian Tidak Ditemukan', 'Varian produk tidak ditemukan.', 404, 'ERR_VARIANT_NOT_FOUND');
+        }
+
+        $unitExists = DB::table('units')->where('tenant_id', $tenantId)->where('id', (int) $validated['unit_id'])->exists();
+        if (!$unitExists) {
+            return ApiResponse::error('Satuan Tidak Valid', 'Satuan tidak ditemukan pada tenant ini.', 422, 'ERR_UNIT_NOT_FOUND');
+        }
+
+        $existing = DB::table('product_unit_conversions')
+            ->where('tenant_id', $tenantId)
+            ->where('product_variant_id', $variant->id)
+            ->where('unit_id', (int) $validated['unit_id'])
+            ->first();
+
+        if ($existing) {
+            DB::table('product_unit_conversions')
+                ->where('id', $existing->id)
+                ->update([
+                    'conversion_factor' => (float) $validated['conversion_factor'],
+                    'is_purchase_unit' => (bool) ($validated['is_purchase_unit'] ?? true),
+                    'is_sales_unit' => (bool) ($validated['is_sales_unit'] ?? true),
+                    'updated_at' => now(),
+                ]);
+            $conversionId = (int) $existing->id;
+        } else {
+            $conversionId = DB::table('product_unit_conversions')->insertGetId([
+                'tenant_id' => $tenantId,
+                'product_variant_id' => $variant->id,
+                'unit_id' => (int) $validated['unit_id'],
+                'conversion_factor' => (float) $validated['conversion_factor'],
+                'is_purchase_unit' => (bool) ($validated['is_purchase_unit'] ?? true),
+                'is_sales_unit' => (bool) ($validated['is_sales_unit'] ?? true),
+                'is_default_purchase' => false,
+                'is_default_sales' => false,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $row = DB::table('product_unit_conversions')->where('id', $conversionId)->first();
+        return ApiResponse::success($row, 'Konversi satuan berhasil disimpan.', $existing ? 200 : 201);
+    }
+
+    /**
+     * Hapus Konversi Satuan Produk
+     * DELETE /api/v2/catalog/products/{id}/unit-conversions/{conversionId}
+     */
+    public function destroyUnitConversion(Request $request, int $id, int $conversionId): JsonResponse
+    {
+        $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(400, 'Tenant tidak teridentifikasi.');
+        }
+
+        $variantIds = DB::table('product_variants')
+            ->where('tenant_id', $tenantId)
+            ->where('product_id', $id)
+            ->pluck('id')
+            ->all();
+
+        $deleted = DB::table('product_unit_conversions')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('product_variant_id', $variantIds ?: [0])
+            ->where('id', $conversionId)
+            ->delete();
+
+        if (!$deleted) {
+            return ApiResponse::error('Tidak Ditemukan', 'Konversi satuan tidak ditemukan.', 404, 'ERR_UNIT_CONVERSION_NOT_FOUND');
+        }
+
+        return ApiResponse::success(['deleted_id' => $conversionId], 'Konversi satuan berhasil dihapus.');
+    }
+
+    /**
+     * Validasi unik product_code, SKU, dan barcode per tenant agar tidak memicu HTTP 500 SQL 1062.
+     */
+    private function assertUniqueCatalogIdentifiers(
+        int $tenantId,
+        ?string $productCode = null,
+        ?string $sku = null,
+        ?string $barcode = null,
+        ?int $ignoreProductId = null,
+        ?int $ignoreVariantId = null
+    ): void {
+        $errors = [];
+
+        if ($productCode !== null && $productCode !== '') {
+            $q = DB::table('products')
+                ->where('tenant_id', $tenantId)
+                ->where('product_code', $productCode);
+            if ($ignoreProductId !== null) {
+                $q->where('id', '!=', $ignoreProductId);
+            }
+            if ($q->exists()) {
+                $errors['product_code'] = ['Kode produk sudah digunakan pada toko ini.'];
+            }
+        }
+
+        if ($sku !== null && $sku !== '') {
+            $q = DB::table('product_variants')
+                ->where('tenant_id', $tenantId)
+                ->where('sku', $sku);
+            if ($ignoreVariantId !== null) {
+                $q->where('id', '!=', $ignoreVariantId);
+            }
+            if ($q->exists()) {
+                $errors['sku'] = ['SKU sudah digunakan oleh produk/varian lain pada toko ini.'];
+            }
+        }
+
+        if ($barcode !== null && $barcode !== '') {
+            $q = DB::table('product_barcodes')
+                ->where('tenant_id', $tenantId)
+                ->where('barcode', $barcode);
+            if ($ignoreVariantId !== null) {
+                $q->where('product_variant_id', '!=', $ignoreVariantId);
+            }
+            if ($q->exists()) {
+                $errors['barcode'] = ['Barcode sudah terdaftar pada produk lain di toko ini.'];
+            }
+        }
+
+        if (!empty($errors)) {
+            throw ValidationException::withMessages($errors);
+        }
+    }
+
+    /**
+     * Periksa apakah varian produk sudah pernah dipakai di transaksi penjualan, pembelian, atau mutasi stok.
+     */
+    private function variantsHaveTransactionHistory(int $tenantId, array $variantIds): bool
+    {
+        if (empty($variantIds)) {
+            return false;
+        }
+
+        $tables = [
+            'sale_items',
+            'inventory_transaction_items',
+            'purchase_order_items',
+            'goods_receipt_items',
+            'sales_order_items',
+        ];
+
+        foreach ($tables as $table) {
+            if (DB::table($table)->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->exists()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

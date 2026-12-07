@@ -14,14 +14,23 @@ class ReportStreamingExporterTest extends TestCase
     {
         parent::setUp();
 
-        // Autentikasi kasir / tenant user
+        // Autentikasi owner (ekspor CSV dibatasi ke owner/admin/supervisor — BF-AUTH-001)
         $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'kasir@salampos.id',
+            'email' => 'owner@salampos.id',
             'password' => 'password123',
         ]);
 
         $response->assertStatus(200);
         $this->token = $response->json('data.token');
+
+        $featId = DB::table('features')->where('feature_key', 'reporting.export_csv')->value('id');
+        if ($featId) {
+            DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                ['tenant_id' => 1, 'feature_id' => $featId, 'target_key' => 'reporting.export_csv'],
+                ['override_type' => 'feature_grant', 'reason' => 'Test CSV export', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
+            \Illuminate\Support\Facades\Cache::flush();
+        }
     }
 
     /**

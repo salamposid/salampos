@@ -479,54 +479,24 @@ class PlatformCommercialController extends Controller
 
     private function normalizeCommercialBillingTiers(float $priceMonthly, float $priceYearly, ?array $rawTiers): array
     {
-        $defaults = [
-            1 => ['months' => 1, 'label' => '1 Bulan', 'discount_type' => 'percent', 'discount_value' => 0, 'is_active' => true],
-            3 => ['months' => 3, 'label' => '3 Bulan', 'discount_type' => 'percent', 'discount_value' => 5, 'is_active' => true],
-            6 => ['months' => 6, 'label' => '6 Bulan', 'discount_type' => 'percent', 'discount_value' => 10, 'is_active' => true],
-            12 => [
-                'months' => 12,
-                'label' => '1 Tahun',
-                'discount_type' => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? 'fixed_price' : 'percent',
-                'discount_value' => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? round($priceYearly) : 20,
+        $yearlyFinal = $priceYearly > 0 ? round($priceYearly) : round($priceMonthly * 12);
+
+        return [
+            [
+                'months' => 1,
+                'label' => 'Bulanan (1 Bulan)',
+                'discount_type' => 'fixed_price',
+                'discount_value' => round($priceMonthly),
                 'is_active' => true,
             ],
-            24 => ['months' => 24, 'label' => '2 Tahun', 'discount_type' => 'percent', 'discount_value' => 25, 'is_active' => true],
-            36 => ['months' => 36, 'label' => '3 Tahun', 'discount_type' => 'percent', 'discount_value' => 30, 'is_active' => true],
+            [
+                'months' => 12,
+                'label' => 'Tahunan (12 Bulan)',
+                'discount_type' => 'fixed_price',
+                'discount_value' => $yearlyFinal,
+                'is_active' => true,
+            ],
         ];
-
-        $byMonths = [];
-        if ($rawTiers) {
-            foreach ($rawTiers as $t) {
-                if (is_array($t) && array_is_list($t) && count($t) >= 3) {
-                    $m = (int) $t[0];
-                    $type = $t[1] === 'f' ? 'fixed_price' : 'percent';
-                    $val = max(0, (float) $t[2]);
-                    $active = isset($t[3]) ? (bool) $t[3] : true;
-                } else {
-                    $m = (int) ($t['months'] ?? 0);
-                    $type = in_array($t['discount_type'] ?? '', ['percent', 'fixed_price'], true) ? $t['discount_type'] : 'percent';
-                    $val = max(0, (float) ($t['discount_value'] ?? 0));
-                    $active = array_key_exists('is_active', $t) ? (bool) $t['is_active'] : true;
-                }
-
-                if (in_array($m, [1, 3, 6, 12, 24, 36], true)) {
-                    $byMonths[$m] = [
-                        'months' => $m,
-                        'label' => $defaults[$m]['label'],
-                        'discount_type' => $type,
-                        'discount_value' => $type === 'percent' ? min(90, $val) : $val,
-                        'is_active' => $m === 1 ? true : $active,
-                    ];
-                }
-            }
-        }
-
-        $result = [];
-        foreach ([1, 3, 6, 12, 24, 36] as $m) {
-            $result[] = $byMonths[$m] ?? $defaults[$m];
-        }
-
-        return $result;
     }
 
     private function encodeCommercialBillingTiers(array $tiers): string

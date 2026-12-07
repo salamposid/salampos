@@ -198,9 +198,13 @@ class PosSalesService
                     }
                 }
 
-                $catalogPrice = $this->resolveAuthoritativeUnitPrice($tenantId, $branchId, $variantId, $qty, $unitId);
+                $catalogPrice = $this->resolveAuthoritativeUnitPrice($tenantId, $branchId, $variantId, $qty, $unitId, $customerId);
                 if ($catalogPrice !== null) {
                     $itemRow['unit_price'] = $catalogPrice;
+                } elseif ((float) ($itemRow['unit_price'] ?? 0) <= 0) {
+                    throw ValidationException::withMessages([
+                        'items' => ['Harga jual produk tidak valid (harus lebih besar dari 0).'],
+                    ]);
                 }
             }
         }
@@ -217,6 +221,44 @@ class PosSalesService
             paymentMethod: $isCashPayment ? 'cash' : 'card',
             disableRounding: !empty($payload['disable_rounding'])
         );
+
+        // 2b. Enforcement aturan persetujuan diskon (DiscountApprovalService) di sisi server
+        $consumedApprovalId = null;
+        $manualDiscountAmount = max(0.0, round((float) ($calcResult['discount_total'] ?? 0.0) - $pointDiscountAmount, 2));
+        if ($manualDiscountAmount > 0 && !$this->isShiftSupervisorAuthorized($tenantId, $branchId, $userId)) {
+            $approvalEval = app(DiscountApprovalService::class)->checkRequiresApproval(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                discountType: 'amount',
+                discountValue: $manualDiscountAmount,
+                subtotal: (float) ($calcResult['subtotal'] ?? 0.0)
+            );
+
+            if (!empty($approvalEval['requires_approval'])) {
+                $approvalNumber = trim((string) ($payload['approval_request_number'] ?? ''));
+                $approvalRecord = $approvalNumber !== ''
+                    ? DB::table('approval_requests')
+                        ->where('tenant_id', $tenantId)
+                        ->where('request_number', $approvalNumber)
+                        ->where('action_requested', 'manual_discount')
+                        ->where('status', 'approved')
+                        ->whereNull('source_id')
+                        ->where('created_at', '>=', Carbon::now()->subHour())
+                        ->first()
+                    : null;
+
+                if (!$approvalRecord) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Persetujuan Diskon Diperlukan',
+                        message: $approvalEval['message'] ?? 'Diskon melebihi batas wewenang kasir dan memerlukan otorisasi PIN Supervisor.',
+                        statusCode: HttpResponse::HTTP_FORBIDDEN,
+                        errorCode: 'DISCOUNT_APPROVAL_REQUIRED'
+                    ));
+                }
+
+                $consumedApprovalId = (int) $approvalRecord->id;
+            }
+        }
 
         $executeTransaction = function () use (
             $tenantId,
@@ -236,7 +278,8 @@ class PosSalesService
             $recipientId,
             $recipientName,
             $payload,
-            $entitlementService
+            $entitlementService,
+            $consumedApprovalId
         ) {
             // 0. Idempotency lock di dalam transaksi DB untuk mencegah race condition klik ganda
             if (!empty($offlineSaleUuid)) {
@@ -263,11 +306,11 @@ class PosSalesService
                 }
             }
 
-            // Validasi shift kasir secara menyeluruh jika cashier_shift_id diberikan,
-            // atau tolak bila toko mewajibkan shift terbuka (require_open_shift = true) untuk transaksi POS online.
+            // Validasi shift kasir secara menyeluruh untuk seluruh order kasir (pos, dine_in, takeaway, delivery) — BF-POS-003
             $shift = null;
             $isOnlineCheckout = !empty($payload['is_online_checkout']);
-            if (!$cashierShiftId && $orderType === 'pos' && ($isOnlineCheckout || empty($offlineSaleUuid))) {
+            $isPosOrderType = in_array($orderType, ['pos', 'dine_in', 'takeaway', 'delivery'], true);
+            if (!$cashierShiftId && $isPosOrderType && ($isOnlineCheckout || empty($offlineSaleUuid))) {
                 $shiftSettingRow = DB::table('tenant_settings')
                     ->where('tenant_id', $tenantId)
                     ->where('setting_key', 'store_shift_settings')
@@ -356,7 +399,27 @@ class PosSalesService
             }
 
             $grandTotal = (float) $calcResult['grand_total'];
-            $changeAmount = max(0.0, $totalTender - $grandTotal);
+            $hasCashPayment = false;
+            foreach ($nonTempoPayments as $pCheck) {
+                $pmCheck = $this->resolveTenantPaymentMethod($tenantId, (int) ($pCheck['payment_method_id'] ?? 0));
+                if (!$pmCheck) {
+                    throw ValidationException::withMessages([
+                        'payments' => ['Metode pembayaran tidak valid atau tidak aktif untuk toko ini.'],
+                    ]);
+                }
+                if ($pmCheck->is_cash) {
+                    $hasCashPayment = true;
+                }
+            }
+
+            // Tolak lebih bayar pada transaksi murni non-tunai (Transfer/QRIS tidak memiliki uang kembalian) — BF-PAY-001
+            if (!$hasCashPayment && $totalTender > ($grandTotal + 0.009)) {
+                throw ValidationException::withMessages([
+                    'payments' => ['Nominal pembayaran non-tunai tidak boleh melebihi total tagihan.'],
+                ]);
+            }
+
+            $changeAmount = $hasCashPayment ? max(0.0, $totalTender - $grandTotal) : 0.0;
             $paidAmount = min($totalTender, $grandTotal);
             $unpaidAmount = max(0.0, $grandTotal - $paidAmount);
 
@@ -429,6 +492,17 @@ class PosSalesService
                 'receipt_snapshot' => $receiptSnapshot,
             ]);
 
+            if ($consumedApprovalId) {
+                DB::table('approval_requests')
+                    ->where('id', $consumedApprovalId)
+                    ->where('tenant_id', $tenantId)
+                    ->update([
+                        'source_type' => 'sale',
+                        'source_id' => $sale->id,
+                        'updated_at' => Carbon::now(),
+                    ]);
+            }
+
             // 6. Simpan Detail Item (SaleItem) & Potong Stok Fisik via Modul 4
             foreach ($calcResult['items'] as $calcItem) {
                 $variantId = (int) $calcItem['product_variant_id'];
@@ -448,12 +522,26 @@ class PosSalesService
                 $posSettingsArr = is_string($posSettingsJson) ? (json_decode($posSettingsJson, true) ?: []) : [];
                 $allowNegativeStock = (bool) ($posSettingsArr['allow_negative_stock'] ?? false);
 
-                // Potong stok fisik gudang melalui InventoryService (Modul 4)
+                // Simpan unit_id aktual yang dijual (fallback ke base_unit_id) — BF-POS-004
+                $soldUnitId = !empty($calcItem['unit_id']) ? (int) $calcItem['unit_id'] : (int) $variant->base_unit_id;
+                $baseQtyToDeduct = $qty;
+                if ($soldUnitId !== (int) $variant->base_unit_id) {
+                    $convFactor = (float) (DB::table('product_unit_conversions')
+                        ->where('tenant_id', $tenantId)
+                        ->where('product_variant_id', $variantId)
+                        ->where('unit_id', $soldUnitId)
+                        ->value('conversion_factor') ?? 0);
+                    if ($convFactor > 0) {
+                        $baseQtyToDeduct = round($qty * $convFactor, 6);
+                    }
+                }
+
+                // Potong stok fisik gudang melalui InventoryService dalam satuan dasar (Modul 4)
                 $stockOutResult = $this->inventoryService->recordStockOut(
                     tenantId: $tenantId,
                     warehouseId: $warehouseId,
                     productVariantId: $variantId,
-                    quantity: $qty,
+                    quantity: $baseQtyToDeduct,
                     transactionType: 'pos_sale',
                     referenceType: 'Sale',
                     referenceId: $sale->id,
@@ -470,7 +558,7 @@ class PosSalesService
                     'tenant_id' => $tenantId,
                     'sale_id' => $sale->id,
                     'product_variant_id' => $variantId,
-                    'unit_id' => $variant->base_unit_id,
+                    'unit_id' => $soldUnitId,
                     'product_name' => $productName,
                     'variant_name' => $variant->variant_name,
                     'sku' => $variant->sku,
@@ -555,7 +643,32 @@ class PosSalesService
                         $shift->save();
                     }
                 }
+
+                // Catat arus kas masuk ke Buku Kas Terpadu (financial_transactions) — BF-POS-001
+                if ($allocAmount > 0.0001) {
+                    $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+                    $finAccountId = $glService->resolveDefaultFinancialAccountId(
+                        tenantId: $tenantId,
+                        isCash: (bool) $paymentMethod->is_cash,
+                        branchId: $branchId
+                    );
+                    $glService->recordFinancialTransaction(
+                        tenantId: $tenantId,
+                        financialAccountId: $finAccountId,
+                        direction: 'in',
+                        amount: $allocAmount,
+                        sourceType: 'sale',
+                        sourceId: (int) $sale->id,
+                        paymentId: (int) $payment->id,
+                        notes: "Penjualan POS {$invoiceNumber}",
+                        userId: $userId
+                    );
+                }
             }
+
+            // 7b. Auto-Journaling SAK EMKM untuk Penjualan POS (sebelum createFromSale agar tidak ganda) — BF-POS-001
+            app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class)
+                ->createSaleJournal($sale->load('items'));
 
             // 8. Proses Piutang Usaha (Accounts Receivable) jika ada pembayaran Tempo
             $createdReceivable = null;
@@ -688,11 +801,7 @@ class PosSalesService
             }
         }
 
-        return PaymentMethod::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->orderBy('sort_order')
-            ->first();
+        return null;
     }
 
     /**
@@ -703,63 +812,20 @@ class PosSalesService
         int $branchId,
         int $variantId,
         float $qty,
-        ?int $unitId = null
+        ?int $unitId = null,
+        ?int $customerId = null
     ): ?float {
-        $branchPriceListId = DB::table('price_list_assignments')
-            ->where('tenant_id', $tenantId)
-            ->where('branch_id', $branchId)
-            ->orderBy('id')
-            ->value('price_list_id');
+        $resolved = app(\App\Modules\Catalog\Application\Services\PricingEngineService::class)->resolvePrice(
+            tenantId: $tenantId,
+            productVariantId: $variantId,
+            quantity: max(1.0, $qty),
+            unitId: $unitId,
+            branchId: $branchId,
+            customerId: $customerId
+        );
 
-        if (!$branchPriceListId) {
-            $branchPriceListId = DB::table('price_lists')
-                ->where('tenant_id', $tenantId)
-                ->where('code', "BRANCH-{$branchId}")
-                ->where('is_active', true)
-                ->value('id');
-        }
-
-        if ($branchPriceListId) {
-            $branchPrice = DB::table('price_list_items')
-                ->where('tenant_id', $tenantId)
-                ->where('price_list_id', $branchPriceListId)
-                ->where('product_variant_id', $variantId)
-                ->when($unitId, fn ($q) => $q->where('unit_id', $unitId))
-                ->where('min_quantity', '<=', max(1.0, $qty))
-                ->orderByDesc('min_quantity')
-                ->value('unit_price');
-
-            if ($branchPrice !== null) {
-                return (float) $branchPrice;
-            }
-        }
-
-        $assignedBranchPriceListIds = DB::table('price_list_assignments')
-            ->where('tenant_id', $tenantId)
-            ->whereNotNull('branch_id')
-            ->pluck('price_list_id')
-            ->toArray();
-
-        $defaultPriceListId = DB::table('price_lists')
-            ->where('tenant_id', $tenantId)
-            ->where('is_active', true)
-            ->when(!empty($assignedBranchPriceListIds), fn ($q) => $q->whereNotIn('id', $assignedBranchPriceListIds))
-            ->orderBy('id')
-            ->value('id');
-
-        if ($defaultPriceListId) {
-            $basePrice = DB::table('price_list_items')
-                ->where('tenant_id', $tenantId)
-                ->where('price_list_id', $defaultPriceListId)
-                ->where('product_variant_id', $variantId)
-                ->when($unitId, fn ($q) => $q->where('unit_id', $unitId))
-                ->where('min_quantity', '<=', max(1.0, $qty))
-                ->orderByDesc('min_quantity')
-                ->value('unit_price');
-
-            if ($basePrice !== null) {
-                return (float) $basePrice;
-            }
+        if (!empty($resolved['price_list_id']) && isset($resolved['unit_price'])) {
+            return (float) $resolved['unit_price'];
         }
 
         return null;
@@ -792,7 +858,7 @@ class PosSalesService
                 $q->whereNull('user_role_assignments.branch_id')
                     ->orWhere('user_role_assignments.branch_id', $branchId);
             })
-            ->whereIn('roles.slug', ['owner', 'admin', 'supervisor', 'manager'])
+            ->whereIn('roles.name', ['owner', 'admin', 'supervisor', 'manager'])
             ->exists();
     }
 
@@ -837,5 +903,160 @@ class PosSalesService
             'template_type' => $hasReceiptCustomization ? 'custom' : 'salampos_standard',
             'captured_at' => Carbon::now()->toIso8601String(),
         ];
+    }
+
+    /**
+     * Pembatalan Penuh Transaksi Penjualan Selesai (Void Sale) secara Atomik — BF-RET-001
+     */
+    public function voidSale(int $tenantId, int $saleId, int $userId, string $reason): Sale
+    {
+        return DB::transaction(function () use ($tenantId, $saleId, $userId, $reason) {
+            $sale = Sale::withoutGlobalScopes()
+                ->with(['items'])
+                ->where('tenant_id', $tenantId)
+                ->where('id', $saleId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$sale) {
+                throw new RuntimeException('Transaksi penjualan tidak ditemukan.');
+            }
+
+            if ($sale->status !== 'completed') {
+                throw new RuntimeException("Hanya transaksi berstatus 'completed' yang dapat di-void (status saat ini: {$sale->status}).");
+            }
+
+            $user = \App\Models\User::findOrFail($userId);
+            if (!$user->canAccessBranch((int) $sale->branch_id, $tenantId)) {
+                throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                    'Anda tidak memiliki akses ke cabang transaksi ini.'
+                );
+            }
+
+            $hasReturns = DB::table('sales_returns')
+                ->where('tenant_id', $tenantId)
+                ->where('sale_id', $sale->id)
+                ->where('status', '!=', 'cancelled')
+                ->exists();
+
+            if ($hasReturns) {
+                throw new RuntimeException('Transaksi sudah memiliki retur penjualan aktif sehingga tidak dapat di-void.');
+            }
+
+            // 1. Kembalikan stok fisik setiap item ke gudang asal dengan HPP historis
+            foreach ($sale->items as $item) {
+                $unitCost = (float) ($item->unit_cost ?? 0);
+                $this->inventoryService->recordStockIn(
+                    tenantId: $tenantId,
+                    warehouseId: (int) $sale->warehouse_id,
+                    productVariantId: (int) $item->product_variant_id,
+                    quantity: (float) $item->quantity,
+                    unitCost: $unitCost > 0 ? $unitCost : null,
+                    transactionType: 'sale_void',
+                    referenceType: 'sale',
+                    referenceId: (int) $sale->id,
+                    userId: $userId,
+                    notes: "Restorasi stok Void {$sale->invoice_number}: {$reason}"
+                );
+            }
+
+            // 2. Batalkan pembayaran & catat arus keluar pembalik pada Buku Kas + Shift Kasir
+            $allocations = DB::table('payment_allocations as pa')
+                ->join('payments as p', 'p.id', '=', 'pa.payment_id')
+                ->join('payment_methods as pm', 'pm.id', '=', 'p.payment_method_id')
+                ->where('pa.tenant_id', $tenantId)
+                ->where('pa.allocatable_type', 'sale')
+                ->where('pa.allocatable_id', $sale->id)
+                ->where('p.status', 'completed')
+                ->select('p.id as payment_id', 'pa.amount', 'pm.is_cash')
+                ->get();
+
+            $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+            $cashToReverse = 0.0;
+
+            foreach ($allocations as $alloc) {
+                DB::table('payments')
+                    ->where('id', $alloc->payment_id)
+                    ->where('tenant_id', $tenantId)
+                    ->update(['status' => 'voided', 'updated_at' => Carbon::now()]);
+
+                $amount = (float) $alloc->amount;
+                if ($amount > 0.0001) {
+                    $finAccountId = $glService->resolveDefaultFinancialAccountId(
+                        tenantId: $tenantId,
+                        isCash: (bool) $alloc->is_cash,
+                        branchId: (int) $sale->branch_id
+                    );
+                    $glService->recordFinancialTransaction(
+                        tenantId: $tenantId,
+                        financialAccountId: $finAccountId,
+                        direction: 'out',
+                        amount: $amount,
+                        sourceType: 'sale_void',
+                        sourceId: (int) $sale->id,
+                        paymentId: (int) $alloc->payment_id,
+                        notes: "Pembalikan Void Penjualan {$sale->invoice_number}",
+                        userId: $userId
+                    );
+
+                    if ((bool) $alloc->is_cash) {
+                        $cashToReverse += $amount;
+                    }
+                }
+            }
+
+            if ($cashToReverse > 0.0001 && $sale->cashier_shift_id) {
+                $shift = CashierShift::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $sale->cashier_shift_id)
+                    ->where('status', 'open')
+                    ->lockForUpdate()
+                    ->first();
+                if ($shift) {
+                    $shift->total_sales_amount = max(0.0, (float) $shift->total_sales_amount - $cashToReverse);
+                    $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashToReverse);
+                    $shift->save();
+                }
+            }
+
+            // 3. Batalkan piutang terbuka (jika penjualan tempo)
+            DB::table('receivables')
+                ->where('tenant_id', $tenantId)
+                ->where('sale_id', $sale->id)
+                ->whereNotIn('status', ['paid', 'voided'])
+                ->update([
+                    'remaining_amount' => 0.0,
+                    'status' => 'voided',
+                    'updated_at' => Carbon::now(),
+                ]);
+
+            // 4. Posting Jurnal Pembalik GL SAK EMKM
+            $glService->createVoidSaleJournal($sale, $userId);
+
+            // 5. Tandai transaksi sebagai voided
+            $voidNote = trim(($sale->notes ? $sale->notes . ' | ' : '') . "VOID: {$reason}");
+            $sale->update([
+                'status' => 'voided',
+                'payment_status' => 'voided',
+                'notes' => $voidNote,
+            ]);
+
+            // 6. Catat Audit Log
+            \App\Modules\SaaS\Application\Services\TenantAuditLogger::logInternal(
+                request: request(),
+                tenantId: $tenantId,
+                module: 'sales',
+                action: 'SALE_VOIDED',
+                description: "Membatalkan (void) transaksi {$sale->invoice_number}: {$reason}",
+                severity: 'critical',
+                subjectType: 'sale',
+                subjectId: (int) $sale->id,
+                oldValues: ['status' => 'completed', 'grand_total' => (float) $sale->grand_total],
+                newValues: ['status' => 'voided', 'reason' => $reason],
+                branchId: (int) $sale->branch_id
+            );
+
+            return $sale->fresh(['items', 'receivable']);
+        });
     }
 }

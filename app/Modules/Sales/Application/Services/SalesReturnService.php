@@ -87,6 +87,7 @@ class SalesReturnService
         $saleId = (int) $payload['sale_id'];
         $refundMethod = $payload['refund_method'] ?? 'cash';
         $reason = $payload['reason'] ?? 'Retur barang rusak / komplain pelanggan';
+        $supervisorPin = isset($payload['supervisor_pin']) ? trim((string) $payload['supervisor_pin']) : '';
         $itemsToReturn = $payload['items'] ?? [];
 
         if (empty($itemsToReturn)) {
@@ -100,6 +101,9 @@ class SalesReturnService
         foreach ($itemsToReturn as $retItem) {
             $saleItemId = (int) $retItem['sale_item_id'];
             $qty = (float) $retItem['quantity'];
+            $condition = in_array(($retItem['condition'] ?? 'good'), ['good', 'damaged'], true)
+                ? (string) ($retItem['condition'] ?? 'good')
+                : 'good';
             if ($qty <= 0) {
                 continue;
             }
@@ -107,10 +111,14 @@ class SalesReturnService
                 $aggregatedItems[$saleItemId] = [
                     'sale_item_id' => $saleItemId,
                     'quantity' => 0.0,
+                    'condition' => $condition,
                     'return_reason' => $retItem['return_reason'] ?? $reason,
                 ];
             }
             $aggregatedItems[$saleItemId]['quantity'] += $qty;
+            if ($condition === 'damaged') {
+                $aggregatedItems[$saleItemId]['condition'] = 'damaged';
+            }
         }
 
         if (empty($aggregatedItems)) {
@@ -124,6 +132,7 @@ class SalesReturnService
             $saleId,
             $refundMethod,
             $reason,
+            $supervisorPin,
             $aggregatedItems,
             $userId
         ) {
@@ -132,6 +141,12 @@ class SalesReturnService
                 ->where('id', $saleId)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($sale->status === 'voided') {
+                throw ValidationException::withMessages([
+                    'sale_id' => 'Transaksi yang sudah dibatalkan (void) tidak dapat diretur.',
+                ]);
+            }
 
             // Tahap 4: branch_id & warehouse_id retur WAJIB berasal dari transaksi penjualan asli
             $branchId = (int) $sale->branch_id;
@@ -148,6 +163,23 @@ class SalesReturnService
                 throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
                     'Anda tidak memiliki akses ke cabang transaksi penjualan ini.'
                 );
+            }
+
+            // Otorisasi Supervisor / Non-Self-Approval untuk Kasir (BF-RET-002)
+            $approvedByUserId = $userId;
+            if (!$this->canProcessHistoricalReturn($user, $tenantId, $branchId)) {
+                if ($supervisorPin === '') {
+                    throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                        'Retur penjualan dan pengembalian dana memerlukan otorisasi PIN Supervisor/Owner.'
+                    );
+                }
+                $authCheck = app(DiscountApprovalService::class)->verifySupervisorAuth($tenantId, $supervisorPin);
+                if (empty($authCheck['authorized'])) {
+                    throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                        $authCheck['message'] ?? 'PIN Supervisor tidak valid untuk mengesahkan retur.'
+                    );
+                }
+                $approvedByUserId = (int) $authCheck['supervisor_id'];
             }
 
             $isActiveMapping = DB::table('branch_warehouse as bw')
@@ -196,10 +228,13 @@ class SalesReturnService
             ]);
 
             $totalRefund = 0.0;
+            $totalRestockedCogs = 0.0;
+            $totalReturnTax = 0.0;
 
             foreach ($aggregatedItems as $retItem) {
                 $saleItemId = (int) $retItem['sale_item_id'];
                 $returnQty = (float) $retItem['quantity'];
+                $condition = (string) ($retItem['condition'] ?? 'good');
 
                 if ($returnQty <= 0) {
                     continue;
@@ -211,7 +246,7 @@ class SalesReturnService
                     ->firstOrFail();
 
                 // Validasi batas maksimum kuantitas yang bisa diretur (kecualikan retur yang dibatalkan)
-                $alreadyReturned = (float) \Illuminate\Support\Facades\DB::table('sales_return_items as sri')
+                $alreadyReturned = (float) DB::table('sales_return_items as sri')
                     ->join('sales_returns as sr', 'sr.id', '=', 'sri.sales_return_id')
                     ->where('sri.tenant_id', $tenantId)
                     ->where('sri.sale_item_id', $saleItemId)
@@ -234,8 +269,11 @@ class SalesReturnService
                 $itemSubtotal = round($returnQty * $unitPrice, 4);
                 $totalRefund += $itemSubtotal;
 
+                $itemTaxPerUnit = ((float) ($saleItem->tax_amount ?? 0)) / $soldQty;
+                $totalReturnTax += round($returnQty * $itemTaxPerUnit, 4);
+
                 // Simpan item retur
-                SalesReturnItem::withoutGlobalScopes()->create([
+                $returnItemModel = SalesReturnItem::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
                     'sales_return_id' => $salesReturn->id,
                     'sale_item_id' => $saleItemId,
@@ -246,59 +284,183 @@ class SalesReturnService
                     'return_reason' => $retItem['return_reason'] ?? $reason,
                 ]);
 
+                // Catat inspeksi kondisi barang (good vs damaged) — BF-RET-002
+                DB::table('sales_return_inspections')->insert([
+                    'tenant_id' => $tenantId,
+                    'sales_return_item_id' => $returnItemModel->id,
+                    'condition_status' => $condition,
+                    'action_taken' => $condition === 'good' ? 'restock' : 'scrap',
+                    'notes' => $retItem['return_reason'] ?? $reason,
+                    'inspected_by_user_id' => $userId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
                 // Gunakan HPP historis saat terjual atau Moving Average berjalan (jangan 0)
                 $restoreUnitCost = (float) ($saleItem->unit_cost ?? 0);
                 if ($restoreUnitCost <= 0) {
-                    $restoreUnitCost = (float) (\Illuminate\Support\Facades\DB::table('inventory_cost_balances')
+                    $restoreUnitCost = (float) (DB::table('inventory_cost_balances')
                         ->where('tenant_id', $tenantId)
                         ->where('warehouse_id', $sale->warehouse_id)
                         ->where('product_variant_id', $saleItem->product_variant_id)
                         ->value('moving_average_cost') ?? 0);
                 }
 
-                // Restorasi stok fisik ke gudang persediaan
-                $this->inventoryService->recordStockIn(
-                    tenantId: $tenantId,
-                    warehouseId: $sale->warehouse_id,
-                    productVariantId: $saleItem->product_variant_id,
-                    quantity: $returnQty,
-                    unitCost: $restoreUnitCost,
-                    transactionType: 'sales_return',
-                    referenceType: 'sales_returns',
-                    referenceId: $salesReturn->id,
-                    userId: $userId,
-                    notes: "Restorasi stok dari retur penjualan {$returnNumber}"
-                );
+                // HANYA barang layak jual ('good') yang direstorasi ke stok jual gudang; barang rusak ('damaged') tidak masuk stok jual!
+                if ($condition === 'good') {
+                    $this->inventoryService->recordStockIn(
+                        tenantId: $tenantId,
+                        warehouseId: $sale->warehouse_id,
+                        productVariantId: $saleItem->product_variant_id,
+                        quantity: $returnQty,
+                        unitCost: $restoreUnitCost > 0 ? $restoreUnitCost : null,
+                        transactionType: 'sales_return',
+                        referenceType: 'sales_returns',
+                        referenceId: $salesReturn->id,
+                        userId: $userId,
+                        notes: "Restorasi stok layak jual dari retur {$returnNumber}"
+                    );
+                    $totalRestockedCogs += round($returnQty * $restoreUnitCost, 4);
+                }
             }
 
-            // Batasi total refund agar tidak melebihi nominal yang benar-benar dibayar pelanggan
+            // 1. Jika transaksi memiliki piutang terbuka (Tempo), kurangi piutang terlebih dahulu — BF-RET-002
+            $arReduction = 0.0;
+            $openReceivable = \App\Modules\Finance\Domain\Models\Receivable::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sale_id', $sale->id)
+                ->whereNotIn('status', ['paid', 'written_off', 'voided'])
+                ->lockForUpdate()
+                ->first();
+
+            if ($openReceivable && (float) $openReceivable->remaining_amount > 0.0001) {
+                $arReduction = min($totalRefund, (float) $openReceivable->remaining_amount);
+                $newArRemaining = max(0.0, round((float) $openReceivable->remaining_amount - $arReduction, 4));
+                $openReceivable->remaining_amount = $newArRemaining;
+                $openReceivable->status = $newArRemaining <= 0.0001 ? 'paid' : 'partially_paid';
+                $openReceivable->notes = trim(($openReceivable->notes ? $openReceivable->notes . ' | ' : '') . "Potong Retur {$returnNumber}: Rp " . number_format($arReduction, 0, ',', '.'));
+                $openReceivable->save();
+            }
+
+            // 2. Sisa nilai retur setelah pemotongan piutang dikembalikan sebagai refund tunai/bank
             $previousRefunded = (float) PaymentRefund::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->where('sale_id', $sale->id)
                 ->where('status', 'completed')
                 ->sum('refund_amount');
             $maxRefundable = max(0.0, (float) $sale->paid_amount - $previousRefunded);
-            $effectiveRefund = min($totalRefund, $maxRefundable);
+            $cashRefund = min(max(0.0, round($totalRefund - $arReduction, 4)), $maxRefundable);
+            $effectiveTotalCredit = round($arReduction + $cashRefund, 4);
 
-            // Perbarui total pengembalian dana
+            // Perbarui total nilai retur
             $salesReturn->update([
-                'total_refund_amount' => $effectiveRefund,
+                'total_refund_amount' => $effectiveTotalCredit,
             ]);
 
-            // Buat catatan Payment Refund
-            $refundNumber = sprintf('REF-%s-%04d', $dateStr, $countToday);
-            PaymentRefund::withoutGlobalScopes()->create([
-                'tenant_id' => $tenantId,
-                'sale_id' => $sale->id,
-                'payment_id' => null,
-                'refund_number' => $refundNumber,
-                'refund_amount' => $effectiveRefund,
-                'refund_method' => $refundMethod,
-                'reason' => $reason,
-                'status' => 'completed',
-                'approved_by_user_id' => $userId,
-                'created_by_user_id' => $userId,
-            ]);
+            // Buat catatan Payment Refund jika ada dana tunai/bank yang dikembalikan
+            if ($cashRefund > 0.0001) {
+                $refundNumber = sprintf('REF-%s-%04d', $dateStr, $countToday);
+                PaymentRefund::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'sale_id' => $sale->id,
+                    'payment_id' => null,
+                    'refund_number' => $refundNumber,
+                    'refund_amount' => $cashRefund,
+                    'refund_method' => $refundMethod,
+                    'reason' => $reason,
+                    'status' => 'completed',
+                    'approved_by_user_id' => $approvedByUserId,
+                    'created_by_user_id' => $userId,
+                ]);
+
+                // Catat arus keluar di Buku Kas Terpadu
+                $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+                $finAccountId = $glService->resolveDefaultFinancialAccountId(
+                    tenantId: $tenantId,
+                    isCash: $refundMethod === 'cash',
+                    branchId: $branchId
+                );
+                $glService->recordFinancialTransaction(
+                    tenantId: $tenantId,
+                    financialAccountId: $finAccountId,
+                    direction: 'out',
+                    amount: $cashRefund,
+                    sourceType: 'sales_return',
+                    sourceId: (int) $salesReturn->id,
+                    notes: "Refund Retur Penjualan {$returnNumber}",
+                    userId: $userId
+                );
+
+                // Jika refund tunai pada shift yang masih terbuka, kurangi expected_cash shift
+                if ($refundMethod === 'cash' && $sale->cashier_shift_id) {
+                    $shift = \App\Modules\Sales\Domain\Models\CashierShift::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $sale->cashier_shift_id)
+                        ->where('status', 'open')
+                        ->lockForUpdate()
+                        ->first();
+                    if ($shift) {
+                        $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashRefund);
+                        $shift->save();
+                    }
+                }
+            }
+
+            // 3. Posting Jurnal Pembalik Retur Penjualan SAK EMKM (BF-RET-002)
+            $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+            if ($totalReturnTax <= 0.0001 && (float) $sale->grand_total > 0.0001 && (float) $sale->tax_amount > 0.0001) {
+                $totalReturnTax = round($effectiveTotalCredit * ((float) $sale->tax_amount / (float) $sale->grand_total), 4);
+            }
+            $glService->createSalesReturnJournal(
+                tenantId: $tenantId,
+                returnId: (int) $salesReturn->id,
+                returnNumber: $returnNumber,
+                netRefundRevenue: max(0.0, round($effectiveTotalCredit - $totalReturnTax, 4)),
+                taxRefund: $totalReturnTax,
+                totalRefundAmount: $effectiveTotalCredit,
+                restockedCogs: $totalRestockedCogs,
+                reducesReceivable: $arReduction > 0.0001 && $cashRefund <= 0.0001,
+                branchId: $branchId,
+                userId: $userId
+            );
+
+            // 4. Perbarui status Sale ('returned' vs 'partially_returned')
+            $totalSoldQty = (float) DB::table('sale_items')
+                ->where('tenant_id', $tenantId)
+                ->where('sale_id', $sale->id)
+                ->sum('quantity');
+            $totalReturnedQtyAll = (float) DB::table('sales_return_items as sri')
+                ->join('sales_returns as sr', 'sr.id', '=', 'sri.sales_return_id')
+                ->where('sri.tenant_id', $tenantId)
+                ->where('sr.sale_id', $sale->id)
+                ->where('sr.status', '!=', 'cancelled')
+                ->sum('sri.quantity');
+
+            $newSaleStatus = ($totalSoldQty > 0 && $totalReturnedQtyAll >= ($totalSoldQty - 0.0001))
+                ? 'returned'
+                : 'partially_returned';
+            $sale->update(['status' => $newSaleStatus]);
+
+            // 5. Catat Audit Log
+            \App\Modules\SaaS\Application\Services\TenantAuditLogger::logInternal(
+                request: request(),
+                tenantId: $tenantId,
+                module: 'sales',
+                action: 'SALES_RETURN_PROCESSED',
+                description: "Memproses retur penjualan {$returnNumber} untuk faktur {$sale->invoice_number}",
+                severity: 'important',
+                subjectType: 'sales_return',
+                subjectId: (int) $salesReturn->id,
+                newValues: [
+                    'return_number' => $returnNumber,
+                    'sale_id' => (int) $sale->id,
+                    'total_refund' => $effectiveTotalCredit,
+                    'ar_reduction' => $arReduction,
+                    'cash_refund' => $cashRefund,
+                    'approved_by_user_id' => $approvedByUserId,
+                ],
+                branchId: $branchId
+            );
 
             return $salesReturn->load(['sale', 'items.variant.product', 'processedBy']);
         });

@@ -232,4 +232,39 @@ class AccountingController extends Controller
             'rounding_transactions_count' => (int) ($agg->rounding_transactions_count ?? 0),
         ], 'Rekap pajak dan pembulatan/donasi berhasil diambil.');
     }
+
+    /**
+     * Tutup Periode Akuntansi & Opsional Jurnal Penutup Tahun Buku (BF-FIN-001)
+     * POST /api/v2/finance/periods/close
+     */
+    public function closePeriod(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'period_name' => ['required', 'string', 'max:100'],
+            'start_date' => ['required', 'date'],
+            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
+            'post_closing_journal' => ['sometimes', 'boolean'],
+        ]);
+
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error('Tenant Tidak Valid', 'Tenant tidak teridentifikasi.', 400, 'ERR_TENANT_REQUIRED');
+        }
+
+        try {
+            $result = $this->glService->closeAccountingPeriod(
+                tenantId: $tenantId,
+                periodName: (string) $validated['period_name'],
+                startDate: (string) $validated['start_date'],
+                endDate: (string) $validated['end_date'],
+                userId: $user?->id,
+                postClosingJournal: (bool) ($validated['post_closing_journal'] ?? false)
+            );
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return ApiResponse::error('Gagal Menutup Periode', $e->getMessage(), 422, 'ERR_PERIOD_CLOSE_FAILED');
+        }
+
+        return ApiResponse::success($result, 'Periode akuntansi berhasil ditutup.');
+    }
 }

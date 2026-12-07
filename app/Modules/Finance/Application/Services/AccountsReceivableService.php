@@ -81,6 +81,10 @@ class AccountsReceivableService
                 ->pluck('account_id', 'event_type')
                 ->toArray();
 
+            if (empty($mappings['accounts_receivable']) || (empty($mappings['cash_account']) && empty($mappings['bank_account']))) {
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
+            }
+
             $arAccId = $mappings['accounts_receivable'] ?? null;
             $salesAccId = $mappings['sales_revenue'] ?? null;
 
@@ -182,6 +186,28 @@ class AccountsReceivableService
             $receivable->status = $newStatus;
             $receivable->save();
 
+            // Sinkronkan paid_amount & payment_status pada transaksi penjualan terkait (BF-PAY-002)
+            $linkedSaleId = $receivable->sale_id ?: ($receivable->source_type === 'sale' ? $receivable->source_id : null);
+            if ($linkedSaleId) {
+                $saleRow = Sale::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $linkedSaleId)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($saleRow) {
+                    $saleGrandTotal = (float) $saleRow->grand_total;
+                    $saleNewPaid = min($saleGrandTotal, round((float) $saleRow->paid_amount + $amount, 4));
+                    $salePaymentStatus = ($saleNewPaid >= ($saleGrandTotal - 0.009) || $newStatus === 'paid')
+                        ? 'paid'
+                        : ($saleNewPaid > 0.0001 ? 'partially_paid' : 'unpaid');
+
+                    $saleRow->paid_amount = $saleNewPaid;
+                    $saleRow->payment_status = $salePaymentStatus;
+                    $saleRow->save();
+                }
+            }
+
             // 1. Catat ke Tabel Payments & Allocations
             $dateStr = Carbon::now()->format('Ymd');
             $countToday = Payment::withoutGlobalScopes()
@@ -234,6 +260,10 @@ class AccountsReceivableService
                 ->where('tenant_id', $tenantId)
                 ->pluck('account_id', 'event_type')
                 ->toArray();
+
+            if (empty($mappings['accounts_receivable']) || (empty($mappings['cash_account']) && empty($mappings['bank_account']))) {
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
+            }
 
             $settlementAccId = $this->glService->resolveSettlementCoaId($tenantId, $financialAccountId, $mappings);
             $arAccId = !empty($mappings['accounts_receivable']) ? (int) $mappings['accounts_receivable'] : null;

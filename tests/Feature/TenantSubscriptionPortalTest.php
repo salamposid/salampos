@@ -124,7 +124,7 @@ class TenantSubscriptionPortalTest extends TestCase
         Sanctum::actingAs($owner, ['*']);
 
         // 5 & 6. Add-on tidak aktif / belum siap tidak dapat dibeli
-        foreach (['ADD-AUTO', 'ADD-API', 'CAP-STAFF', 'CAP-STORAGE', 'CAP-API', 'CAP-TRANSACTION'] as $code) {
+        foreach (['ADD-AUTO', 'ADD-API', 'ADD-MKT'] as $code) {
             $this->postJson('/api/v2/saas/invoices/addons', [
                 'payment_mode' => 'manual_transfer',
                 'items' => [['addon_code' => $code, 'quantity' => 1]],

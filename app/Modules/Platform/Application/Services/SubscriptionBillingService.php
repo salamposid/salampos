@@ -785,36 +785,22 @@ class SubscriptionBillingService
                 continue;
             }
 
-            $graceDays = max(0, (int) ($sub->grace_days ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS));
+            $isTrialSub = $sub->status === 'trial' || $planCode === 'TRIAL';
+
+            // TRIAL berlangsung tepat sesuai durasi trial (30 hari) tanpa tambahan grace period 7 hari (BF-SAAS-008)
+            $graceDays = $isTrialSub
+                ? 0
+                : max(0, (int) ($sub->grace_days ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS));
             $graceEnd = Carbon::parse($sub->end_date)->addDays($graceDays);
             if (!$now->gt($graceEnd)) {
                 continue;
             }
 
-            $isTrialSub = $sub->status === 'trial' || $planCode === 'TRIAL';
-
             if ($isTrialSub) {
-                // Jangan pindahkan ke FREE jika tenant memiliki invoice upgrade/pembayaran yang masih diproses
-                $hasInProgressPayment = Schema::hasTable('saas_invoices') && DB::table('saas_invoices')
-                    ->where('tenant_id', $sub->tenant_id)
-                    ->where(function ($q) use ($now) {
-                        $q->where('status', 'pending_verification')
-                            ->orWhere(function ($q2) use ($now) {
-                                $q2->whereIn('status', ['unpaid', 'pending', 'waiting_verification'])
-                                    ->where(function ($q3) use ($now) {
-                                        $q3->whereNotNull('proof_path')
-                                            ->orWhereNull('due_date')
-                                            ->orWhere('due_date', '>=', $now);
-                                    });
-                            });
-                    })
-                    ->exists();
-
-                if ($hasInProgressPayment) {
-                    continue;
-                }
-
                 DB::transaction(function () use ($sub, $freePlan, $now, &$expiredSubscriptions, &$trialTransitionedToFree) {
+                    // Kunci baris tenant terlebih dahulu untuk mencegah race condition dengan upgrade pembayaran paralel (BF-SAAS-008)
+                    DB::table('tenants')->where('id', $sub->tenant_id)->lockForUpdate()->first();
+
                     $locked = DB::table('tenant_subscriptions')
                         ->where('id', $sub->id)
                         ->whereIn('status', ['active', 'trial'])
@@ -822,6 +808,39 @@ class SubscriptionBillingService
                         ->first();
 
                     if (!$locked) {
+                        return;
+                    }
+
+                    // Jangan pindahkan ke FREE jika sudah ada langganan berbayar aktif yang lebih baru
+                    $hasNewerPaidActive = DB::table('tenant_subscriptions as ts')
+                        ->join('subscription_plans as sp', 'sp.id', '=', 'ts.subscription_plan_id')
+                        ->where('ts.tenant_id', $sub->tenant_id)
+                        ->where('ts.id', '>', $sub->id)
+                        ->where('ts.status', 'active')
+                        ->whereNotIn('sp.code', ['FREE', 'TRIAL'])
+                        ->exists();
+
+                    if ($hasNewerPaidActive) {
+                        return;
+                    }
+
+                    // Jangan pindahkan ke FREE jika tenant memiliki invoice upgrade/pembayaran yang masih diproses
+                    $hasInProgressPayment = Schema::hasTable('saas_invoices') && DB::table('saas_invoices')
+                        ->where('tenant_id', $sub->tenant_id)
+                        ->where(function ($q) use ($now) {
+                            $q->where('status', 'pending_verification')
+                                ->orWhere(function ($q2) use ($now) {
+                                    $q2->whereIn('status', ['unpaid', 'pending', 'waiting_verification'])
+                                        ->where(function ($q3) use ($now) {
+                                            $q3->whereNotNull('proof_path')
+                                                ->orWhereNull('due_date')
+                                                ->orWhere('due_date', '>=', $now);
+                                        });
+                                });
+                        })
+                        ->exists();
+
+                    if ($hasInProgressPayment) {
                         return;
                     }
 
@@ -885,43 +904,13 @@ class SubscriptionBillingService
         ];
     }
 
-    public function calculateTierPrice(float $priceMonthly, float $priceYearly, int $months, ?string $rawTiersJson): float
+    public function calculateTierPrice(float $priceMonthly, float $priceYearly, int $months, ?string $rawTiersJson = null): float
     {
-        $normal = round($priceMonthly * $months);
-        if ($months === 1) {
-            return $normal;
+        if ($months === 12) {
+            return $priceYearly > 0 ? round($priceYearly) : round($priceMonthly * 12);
         }
 
-        $tiers = $rawTiersJson ? json_decode($rawTiersJson, true) : null;
-        if (is_array($tiers)) {
-            foreach ($tiers as $t) {
-                $m = (int) ($t[0] ?? $t['months'] ?? 0);
-                if ($m === $months) {
-                    $type = isset($t[1]) ? ($t[1] === 'f' ? 'fixed_price' : 'percent') : ($t['discount_type'] ?? 'percent');
-                    $val = (float) ($t[2] ?? $t['discount_value'] ?? 0);
-                    if ($type === 'fixed_price') {
-                        return $normal > 0 ? min($normal, round($val)) : round($val);
-                    }
-
-                    return round($normal * (1 - min(100, max(0, $val)) / 100));
-                }
-            }
-        }
-
-        $defaultPct = match ($months) {
-            3 => 5,
-            6 => 10,
-            12 => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? null : 20,
-            24 => 25,
-            36 => 30,
-            default => 0,
-        };
-
-        if ($months === 12 && $defaultPct === null) {
-            return round($priceYearly);
-        }
-
-        return round($normal * (1 - ($defaultPct ?? 0) / 100));
+        return round($priceMonthly * max(1, $months));
     }
 
     private function resolveAddonCyclePrice(object $addon, string $cycle, int $months): float

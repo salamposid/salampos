@@ -43,6 +43,19 @@ class BranchAndWarehouseCriticalSecurityTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenant1Id,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $branch1A = DB::table('branches')->insertGetId([
             'tenant_id' => $tenant1Id,
@@ -112,6 +125,18 @@ class BranchAndWarehouseCriticalSecurityTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenant2Id,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $branch2A = DB::table('branches')->insertGetId([
             'tenant_id' => $tenant2Id,

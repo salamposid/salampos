@@ -21,7 +21,28 @@ import {
 
 type PortalTab = 'overview' | 'my_plan' | 'browse_addons' | 'active_addons' | 'invoices';
 
-const fmtRp = (v: number) => `Rp ${Math.round(v || 0).toLocaleString('id-ID')}`;
+const fmtRp = (v: number) => `Rp${Math.round(v || 0).toLocaleString('id-ID')}`;
+
+const fmtCapacityUnit = (unit?: string | null): string => {
+  switch (unit) {
+    case 'branch':
+      return 'cabang';
+    case 'warehouse':
+      return 'gudang';
+    case 'cashier':
+      return 'kasir';
+    case 'staff':
+      return 'staf non-kasir';
+    case 'product':
+      return 'produk';
+    case 'transaction':
+      return 'transaksi';
+    case 'request':
+      return 'request API';
+    default:
+      return unit || 'unit';
+  }
+};
 const fmtDate = (d: string | null | undefined) => (d ? String(d).slice(0, 10) : '—');
 
 export const TenantSubscriptionTab: React.FC = () => {
@@ -190,6 +211,12 @@ export const TenantSubscriptionTab: React.FC = () => {
   const counts = overview?.summary_counts ?? { active_functional_addons: 0, active_capacity_addons: 0, unpaid_invoices: 0 };
   const warnings: any[] = overview?.warnings ?? [];
   const currentPlan = plans.find((p) => p.code === effective?.plan?.code) ?? null;
+  const purchasablePlans = plans.filter(
+    (p) => p.code !== 'FREE' && p.code !== 'TRIAL' && Number(p.price_monthly || 0) > 0
+  );
+  const isFreePlan = effective?.plan?.code === 'FREE';
+  const isTrialPlan = effective?.plan?.code === 'TRIAL';
+  const canRenewCurrentPlan = Boolean(currentPlan && !isFreePlan && !isTrialPlan && Number(currentPlan.price_monthly || 0) > 0);
 
   const tabs: Array<{ id: PortalTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Ringkasan', icon: <Sparkles className="w-4 h-4" /> },
@@ -282,12 +309,23 @@ export const TenantSubscriptionTab: React.FC = () => {
 
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm tabular-nums">
               <div className="text-xs text-slate-500">Masa Berlaku</div>
-              <div className="text-sm font-semibold text-slate-800 mt-1">
-                {fmtDate(effective.plan?.start_date)} s/d {fmtDate(effective.plan?.end_date)}
-              </div>
-              <div className="text-xs text-slate-500 mt-2">
-                Sisa waktu: <span className="font-bold text-slate-900">{effective.days_remaining ?? '—'} hari</span> · Masa tenggang: {effective.grace_period_days} hari
-              </div>
+              {isFreePlan ? (
+                <>
+                  <div className="text-sm font-semibold text-teal-700 mt-1">Permanen (Aktif Selamanya)</div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    Paket Free tidak memiliki masa kedaluwarsa. Upgrade kapan saja sesuai kebutuhan.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-sm font-semibold text-slate-800 mt-1">
+                    {fmtDate(effective.plan?.start_date)} s/d {fmtDate(effective.plan?.end_date)}
+                  </div>
+                  <div className="text-xs text-slate-500 mt-2">
+                    Sisa waktu: <span className="font-bold text-slate-900">{effective.days_remaining ?? '—'} hari</span> · Masa tenggang: {effective.grace_period_days} hari
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm tabular-nums">
@@ -316,7 +354,7 @@ export const TenantSubscriptionTab: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-3">
-            {currentPlan && (
+            {canRenewCurrentPlan ? (
               <button
                 type="button"
                 onClick={() => {
@@ -326,6 +364,14 @@ export const TenantSubscriptionTab: React.FC = () => {
                 className="px-4 py-2.5 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
               >
                 Perpanjang Paket Sekarang
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveTab('my_plan')}
+                className="px-4 py-2.5 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
+              >
+                Upgrade Paket Berbayar
               </button>
             )}
             <button
@@ -351,20 +397,24 @@ export const TenantSubscriptionTab: React.FC = () => {
                   <p className="text-sm text-slate-500">{currentPlan.description}</p>
                 </div>
                 <div className="text-left sm:text-right tabular-nums">
-                  <div className="text-xl font-bold text-teal-700">{fmtRp(currentPlan.price_monthly)} / bulan</div>
-                  {currentPlan.price_yearly > 0 && (
-                    <div className="text-xs text-slate-500">atau {fmtRp(currentPlan.price_yearly)} / tahun</div>
+                  <div className="text-xl font-bold text-teal-700">
+                    {isFreePlan ? 'Gratis Permanen' : isTrialPlan ? 'Gratis 30 Hari' : `${fmtRp(currentPlan.price_monthly)}/bulan`}
+                  </div>
+                  {!isFreePlan && !isTrialPlan && currentPlan.price_yearly > 0 && (
+                    <div className="text-xs text-slate-500">atau {fmtRp(currentPlan.price_yearly)}/tahun</div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPlanModal(currentPlan);
-                      setPlanMonths(1);
-                    }}
-                    className="mt-3 px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
-                  >
-                    Perpanjang Paket
-                  </button>
+                  {canRenewCurrentPlan && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlanModal(currentPlan);
+                        setPlanMonths(1);
+                      }}
+                      className="mt-3 px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700"
+                    >
+                      Perpanjang Paket
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -392,8 +442,8 @@ export const TenantSubscriptionTab: React.FC = () => {
 
           <div>
             <h3 className="text-base font-bold text-slate-900 mb-3">Perbandingan & Pilihan Paket</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {plans.map((p) => {
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {purchasablePlans.map((p) => {
                 const isCurrent = p.code === effective?.plan?.code;
                 return (
                   <div key={p.id} className={`bg-white rounded-xl border p-5 flex flex-col justify-between space-y-4 ${isCurrent ? 'border-teal-500 ring-1 ring-teal-500' : 'border-slate-200'}`}>
@@ -403,7 +453,7 @@ export const TenantSubscriptionTab: React.FC = () => {
                         {isCurrent && <span className="text-xs font-semibold px-2 py-0.5 rounded bg-teal-100 text-teal-800">Aktif</span>}
                       </div>
                       <h4 className="text-lg font-bold text-slate-900 mt-1">{p.name}</h4>
-                      <div className="text-lg font-bold text-teal-700 tabular-nums mt-2">{fmtRp(p.price_monthly)}<span className="text-xs font-normal text-slate-500">/bln</span></div>
+                      <div className="text-lg font-bold text-teal-700 tabular-nums mt-2">{fmtRp(p.price_monthly)}<span className="text-xs font-normal text-slate-500">/bulan</span></div>
                       <ul className="mt-4 space-y-1.5 text-xs text-slate-600">
                         {(p.mapped_features ?? p.module_names ?? []).slice(0, 8).map((fname: string, idx: number) => (
                           <li key={idx} className="flex items-start gap-1.5">
@@ -468,7 +518,7 @@ export const TenantSubscriptionTab: React.FC = () => {
                     <h4 className="text-base font-bold text-slate-900 mt-1">{a.name}</h4>
                     <p className="text-xs text-slate-500 mt-1">{a.description}</p>
                     <div className="mt-3 text-sm font-bold text-slate-900 tabular-nums">
-                      {a.is_sellable ? `${fmtRp(a.price_monthly)} / bln` : 'Belum tersedia untuk dibeli'}
+                      {a.is_sellable ? `${fmtRp(a.price_monthly)}/bulan` : 'Belum tersedia untuk dibeli'}
                     </div>
                     {a.required_addons?.length > 0 && (
                       <div className="mt-2 text-xs text-amber-700 font-medium">
@@ -529,10 +579,12 @@ export const TenantSubscriptionTab: React.FC = () => {
                     </div>
                     <h4 className="text-base font-bold text-slate-900 mt-1">{a.name}</h4>
                     <div className="text-xs text-slate-600 mt-1">
-                      +{a.capacity_increment ?? 1} {a.unit} per unit pembelian
+                      +{Math.round(a.capacity_increment ?? 1).toLocaleString('id-ID')} {fmtCapacityUnit(a.unit)} per unit pembelian
                     </div>
                     <div className="mt-3 text-sm font-bold text-slate-900 tabular-nums">
-                      {a.can_purchase ? `${fmtRp(a.price_monthly)} / bln` : 'Belum tersedia'}
+                      {a.can_purchase
+                        ? `${fmtRp(a.price_monthly)} per ${Math.round(a.capacity_increment ?? 1).toLocaleString('id-ID')} ${fmtCapacityUnit(a.unit)}/bulan`
+                        : 'Belum tersedia untuk dibeli'}
                     </div>
                   </div>
                   <div className="flex gap-2">
@@ -569,24 +621,31 @@ export const TenantSubscriptionTab: React.FC = () => {
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { label: 'Cabang', max: effective.quotas.max_branches, used: effective.quotas.used_branches, extra: effective.quotas.addon_extra_branches, qkey: 'max_branches' },
-              { label: 'Gudang', max: effective.quotas.max_warehouses, used: effective.quotas.used_warehouses, extra: effective.quotas.addon_extra_warehouses, qkey: 'max_warehouses' },
-              { label: 'Kasir', max: effective.quotas.max_cashiers, used: effective.quotas.used_cashiers, extra: effective.quotas.addon_extra_cashiers, qkey: 'max_cashiers' },
-              { label: 'Produk', max: effective.quotas.max_products, used: effective.quotas.used_products, extra: effective.quotas.addon_extra_products, qkey: 'max_products' },
+              { label: 'Cabang', qkey: 'max_branches', fallbackMax: effective.quotas?.max_branches ?? 0, fallbackUsed: effective.quotas?.used_branches ?? 0, suffix: '' },
+              { label: 'Gudang', qkey: 'max_warehouses', fallbackMax: effective.quotas?.max_warehouses ?? 0, fallbackUsed: effective.quotas?.used_warehouses ?? 0, suffix: '' },
+              { label: 'Kasir', qkey: 'max_cashiers', fallbackMax: effective.quotas?.max_cashiers ?? 0, fallbackUsed: effective.quotas?.used_cashiers ?? 0, suffix: '' },
+              { label: 'Staf Non-Kasir', qkey: 'max_staff', fallbackMax: effective.quotas?.max_staff ?? 0, fallbackUsed: effective.quotas?.used_staff ?? 0, suffix: '' },
+              { label: 'Produk', qkey: 'max_products', fallbackMax: effective.quotas?.max_products ?? 0, fallbackUsed: effective.quotas?.used_products ?? 0, suffix: '' },
+              { label: 'Storage', qkey: 'max_storage_gb', fallbackMax: 0, fallbackUsed: 0, suffix: ' GB' },
+              { label: 'Transaksi/Bulan', qkey: 'max_transactions', fallbackMax: 0, fallbackUsed: 0, suffix: '' },
             ].map((item) => {
               const qDetail = details?.quotas?.[item.qkey];
-              const baseVal = qDetail?.base_plan ?? item.max;
-              const addonVal = (qDetail?.capacity_addons ?? 0) + (qDetail?.legacy_settings_extra ?? 0);
-              const available = item.max > 0 ? Math.max(0, item.max - item.used) : 'Unlimited';
+              const maxVal = Number(qDetail?.effective ?? item.fallbackMax ?? 0);
+              const usedVal = Number(qDetail?.used ?? item.fallbackUsed ?? 0);
+              const baseVal = Number(qDetail?.base_plan ?? maxVal);
+              const addonVal = Number(qDetail?.capacity_addons ?? 0) + Number(qDetail?.legacy_settings_extra ?? 0);
+              const isUnlimited = qDetail?.is_unlimited ?? maxVal <= 0;
+              const available = !isUnlimited && maxVal > 0 ? Math.max(0, Number((maxVal - usedVal).toFixed(2))) : 'Unlimited';
+              const fmtVal = (n: number) => `${n.toLocaleString('id-ID')}${item.suffix}`;
               return (
                 <div key={item.label} className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-2 tabular-nums">
                   <div className="font-bold text-slate-900">{item.label}</div>
                   <div className="text-xs text-slate-600 space-y-1">
-                    <div className="flex justify-between"><span>Kuota Paket</span><span>{baseVal}</span></div>
-                    <div className="flex justify-between"><span>Tambahan Add-on</span><span className="text-teal-700 font-semibold">+{addonVal}</span></div>
-                    <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-900"><span>Total Kuota</span><span>{item.max || 'Unlimited'}</span></div>
-                    <div className="flex justify-between"><span>Terpakai</span><span>{item.used}</span></div>
-                    <div className="flex justify-between"><span>Tersedia</span><span className="font-semibold text-emerald-700">{available}</span></div>
+                    <div className="flex justify-between"><span>Kuota Paket</span><span>{baseVal > 0 ? fmtVal(baseVal) : 'Unlimited'}</span></div>
+                    <div className="flex justify-between"><span>Tambahan Add-on</span><span className="text-teal-700 font-semibold">+{fmtVal(addonVal)}</span></div>
+                    <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-900"><span>Total Kuota</span><span>{!isUnlimited && maxVal > 0 ? fmtVal(maxVal) : 'Unlimited'}</span></div>
+                    <div className="flex justify-between"><span>Terpakai</span><span>{fmtVal(usedVal)}</span></div>
+                    <div className="flex justify-between"><span>Tersedia</span><span className="font-semibold text-emerald-700">{typeof available === 'number' ? fmtVal(available) : available}</span></div>
                   </div>
                 </div>
               );
@@ -703,8 +762,8 @@ export const TenantSubscriptionTab: React.FC = () => {
             <p className="text-sm text-slate-600">{detailAddon.description}</p>
             <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
               <div><strong>Jenis:</strong> {detailAddon.addon_type === 'capacity' ? 'Add-on Kapasitas (hanya menambah batas jumlah, tidak membuka fitur baru)' : 'Add-on Fitur (membuka kemampuan bisnis baru)'}</div>
-              <div><strong>Harga Bulanan:</strong> {fmtRp(detailAddon.price_monthly)}</div>
-              <div><strong>Harga Tahunan:</strong> {fmtRp(detailAddon.price_yearly)}</div>
+              <div><strong>Harga Bulanan:</strong> {detailAddon.is_sellable ? `${fmtRp(detailAddon.price_monthly)}/bulan` : 'Belum tersedia untuk dibeli'}</div>
+              <div><strong>Harga Tahunan:</strong> {detailAddon.is_sellable ? `${fmtRp(detailAddon.price_yearly)}/tahun` : 'Belum tersedia untuk dibeli'}</div>
               <div><strong>Masa Berlaku:</strong> Diselaraskan dengan tanggal berakhir paket utama Anda (dihitung prorata bila dibeli di tengah periode).</div>
             </div>
             {detailAddon.features?.length > 0 && (

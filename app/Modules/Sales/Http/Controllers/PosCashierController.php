@@ -58,15 +58,24 @@ class PosCashierController extends Controller
         }
         $cashRegisterId = $register ? (int) $register->id : $requestedRegisterId;
 
-        $shift = $this->shiftService->openShift(
-            tenantId: $tenantId,
-            branchId: $branchId,
-            cashRegisterId: $cashRegisterId,
-            userId: $user->id,
-            terminalId: !empty($validated['pos_terminal_id']) ? (int) $validated['pos_terminal_id'] : null,
-            openingCash: (float) $validated['opening_cash'],
-            notes: $validated['notes'] ?? null
-        );
+        try {
+            $shift = $this->shiftService->openShift(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                cashRegisterId: $cashRegisterId,
+                userId: $user->id,
+                terminalId: !empty($validated['pos_terminal_id']) ? (int) $validated['pos_terminal_id'] : null,
+                openingCash: (float) $validated['opening_cash'],
+                notes: $validated['notes'] ?? null
+            );
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error(
+                title: 'Gagal Membuka Shift Kasir',
+                message: $e->getMessage(),
+                statusCode: 422,
+                errorCode: 'ERR_SHIFT_OPEN_CONFLICT'
+            );
+        }
 
         return ApiResponse::success($shift, 'Shift kasir berhasil dibuka.', 201);
     }
@@ -98,15 +107,19 @@ class PosCashierController extends Controller
         $shiftId = (int) ($validated['cashier_shift_id'] ?? $validated['shift_id'] ?? 0);
         $tenantId = $this->resolveTenantId($request);
 
-        $movement = $this->shiftService->recordCashMovement(
-            tenantId: $tenantId,
-            shiftId: $shiftId,
-            userId: $user->id,
-            type: $validated['type'],
-            amount: (float) $validated['amount'],
-            reason: $validated['reason'],
-            notes: $validated['notes'] ?? null
-        );
+        try {
+            $movement = $this->shiftService->recordCashMovement(
+                tenantId: $tenantId,
+                shiftId: $shiftId,
+                userId: $user->id,
+                type: $validated['type'],
+                amount: (float) $validated['amount'],
+                reason: $validated['reason'],
+                notes: $validated['notes'] ?? null
+            );
+        } catch (\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException $e) {
+            return ApiResponse::error('Akses Shift Ditolak', $e->getMessage(), 403, 'ERR_FORBIDDEN_SHIFT_ACCESS');
+        }
 
         return ApiResponse::success($movement, 'Mutasi kas berhasil dicatat.', 201);
     }
@@ -129,12 +142,17 @@ class PosCashierController extends Controller
         $notes = $validated['closing_notes'] ?? $validated['notes'] ?? null;
         $tenantId = $this->resolveTenantId($request);
 
-        $shift = $this->shiftService->closeShift(
-            tenantId: $tenantId,
-            shiftId: $shiftId,
-            actualCash: (float) $validated['actual_cash'],
-            notes: $notes
-        );
+        try {
+            $shift = $this->shiftService->closeShift(
+                tenantId: $tenantId,
+                shiftId: $shiftId,
+                actualCash: (float) $validated['actual_cash'],
+                notes: $notes,
+                actorUserId: (int) $user->id
+            );
+        } catch (\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException $e) {
+            return ApiResponse::error('Akses Shift Ditolak', $e->getMessage(), 403, 'ERR_FORBIDDEN_SHIFT_ACCESS');
+        }
 
         return ApiResponse::success($shift, 'Shift kasir berhasil ditutup.');
     }
@@ -261,6 +279,7 @@ class PosCashierController extends Controller
             'items.*.discount_amount' => 'sometimes|numeric|min:0',
             'transaction_discount_percent' => 'sometimes|numeric|min:0',
             'transaction_discount_amount' => 'sometimes|numeric|min:0',
+            'approval_request_number' => 'sometimes|nullable|string|max:100',
             'additional_charges' => 'sometimes|array',
             'payments' => 'required|array|min:1',
             'payments.*.payment_method_id' => 'required|integer',
@@ -607,5 +626,52 @@ class PosCashierController extends Controller
         }
 
         return $branchId;
+    }
+
+    /**
+     * Pembatalan Penuh Transaksi Penjualan Selesai (Void Sale) — BF-RET-001
+     * POST /api/v2/pos/sales/{id}/void
+     */
+    public function voidSale(Request $request, int $id): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'max:255'],
+        ]);
+
+        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
+
+        try {
+            $sale = $this->posSalesService->voidSale(
+                tenantId: $tenantId,
+                saleId: $id,
+                userId: (int) $user->id,
+                reason: (string) $validated['reason']
+            );
+        } catch (\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException $e) {
+            return ApiResponse::error('Akses Ditolak', $e->getMessage(), 403, 'ERR_FORBIDDEN_VOID_SALE');
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Membatalkan Transaksi', $e->getMessage(), 422, 'ERR_VOID_SALE_FAILED');
+        }
+
+        return ApiResponse::success($sale, 'Transaksi penjualan berhasil dibatalkan (void).');
+    }
+
+    /**
+     * Daftar Laci/Register Kasir Aktif pada Cabang (BF-SHIFT-001)
+     * GET /api/v2/pos/registers
+     */
+    public function registers(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId, $request->query('branch_id') ? (int) $request->query('branch_id') : null);
+
+        $registers = DB::table('cash_registers')
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->orderBy('id')
+            ->get();
+
+        return ApiResponse::success($registers, 'Daftar laci kasir cabang berhasil diambil.');
     }
 }

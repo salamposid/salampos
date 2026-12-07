@@ -16,7 +16,7 @@ class StockOpnameAndVarianceAdjustmentTest extends TestCase
         parent::setUp();
 
         $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'kasir@salampos.id',
+            'email' => 'owner@salampos.id',
             'password' => 'password123',
         ]);
 

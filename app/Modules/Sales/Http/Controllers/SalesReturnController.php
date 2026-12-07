@@ -69,9 +69,11 @@ class SalesReturnController
             'sale_id' => ['required', 'integer'],
             'refund_method' => ['required', 'in:cash,bank_transfer,store_credit,original_payment'],
             'reason' => ['required', 'string', 'max:255'],
+            'supervisor_pin' => ['sometimes', 'nullable', 'string', 'max:100'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.sale_item_id' => ['required', 'integer'],
             'items.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'items.*.condition' => ['sometimes', 'in:good,damaged'],
             'items.*.return_reason' => ['nullable', 'string', 'max:255'],
         ]);
 

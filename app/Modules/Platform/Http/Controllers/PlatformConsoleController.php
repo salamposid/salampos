@@ -271,6 +271,20 @@ class PlatformConsoleController extends Controller
             'updated_at' => now(),
         ]);
 
+        // Cabut seluruh token Sanctum pengguna tenant saat disuspend agar sesi aktif langsung terputus (BF-SAAS-004)
+        if ($newStatus === 'suspended') {
+            $tenantUserIds = DB::table('tenant_users')
+                ->where('tenant_id', $id)
+                ->pluck('user_id')
+                ->all();
+            if (!empty($tenantUserIds)) {
+                DB::table('personal_access_tokens')
+                    ->where('tokenable_type', \App\Models\User::class)
+                    ->whereIn('tokenable_id', $tenantUserIds)
+                    ->delete();
+            }
+        }
+
         $this->recordPlatformActivity(
             $request,
             $newStatus === 'suspended' ? 'TENANT_SUSPENDED' : 'TENANT_ACTIVATED',
@@ -426,80 +440,34 @@ class PlatformConsoleController extends Controller
 
     private function normalizeBillingTiers(float $priceMonthly, float $priceYearly, ?array $rawTiers): array
     {
-        $defaults = [
-            1 => ['months' => 1, 'label' => '1 Bulan', 'discount_type' => 'percent', 'discount_value' => 0, 'is_active' => true],
-            3 => ['months' => 3, 'label' => '3 Bulan', 'discount_type' => 'percent', 'discount_value' => 5, 'is_active' => true],
-            6 => ['months' => 6, 'label' => '6 Bulan', 'discount_type' => 'percent', 'discount_value' => 10, 'is_active' => true],
-            12 => [
-                'months' => 12,
-                'label' => '1 Tahun',
-                'discount_type' => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? 'fixed_price' : 'percent',
-                'discount_value' => ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? round($priceYearly) : 20,
+        $monthlyFinal = round($priceMonthly);
+        $yearlyNormal = round($priceMonthly * 12);
+        $yearlyFinal = $priceYearly > 0 ? round($priceYearly) : $yearlyNormal;
+
+        return [
+            [
+                'months' => 1,
+                'label' => 'Bulanan (1 Bulan)',
+                'discount_type' => 'fixed_price',
+                'discount_value' => $monthlyFinal,
                 'is_active' => true,
+                'normal_price' => $monthlyFinal,
+                'final_price' => $monthlyFinal,
+                'savings_amount' => 0,
+                'savings_percent' => 0,
             ],
-            24 => ['months' => 24, 'label' => '2 Tahun', 'discount_type' => 'percent', 'discount_value' => 25, 'is_active' => true],
-            36 => ['months' => 36, 'label' => '3 Tahun', 'discount_type' => 'percent', 'discount_value' => 30, 'is_active' => true],
+            [
+                'months' => 12,
+                'label' => 'Tahunan (12 Bulan)',
+                'discount_type' => 'fixed_price',
+                'discount_value' => $yearlyFinal,
+                'is_active' => true,
+                'normal_price' => $yearlyNormal,
+                'final_price' => $yearlyFinal,
+                'savings_amount' => 0,
+                'savings_percent' => 0,
+            ],
         ];
-
-        $byMonths = [];
-        if ($rawTiers) {
-            foreach ($rawTiers as $t) {
-                if (is_array($t) && array_is_list($t) && count($t) >= 3) {
-                    $m = (int) $t[0];
-                    $type = $t[1] === 'f' ? 'fixed_price' : 'percent';
-                    $val = max(0, (float) $t[2]);
-                    $active = isset($t[3]) ? (bool) $t[3] : true;
-                } else {
-                    $m = (int) ($t['months'] ?? 0);
-                    $type = in_array($t['discount_type'] ?? '', ['percent', 'fixed_price'], true) ? $t['discount_type'] : 'percent';
-                    $val = max(0, (float) ($t['discount_value'] ?? 0));
-                    $active = array_key_exists('is_active', $t) ? (bool) $t['is_active'] : true;
-                }
-
-                if (in_array($m, [1, 3, 6, 12, 24, 36], true)) {
-                    $byMonths[$m] = [
-                        'months' => $m,
-                        'label' => $defaults[$m]['label'],
-                        'discount_type' => $type,
-                        'discount_value' => $val,
-                        'is_active' => $m === 1 ? true : $active,
-                    ];
-                }
-            }
-        }
-
-        $result = [];
-        foreach ([1, 3, 6, 12, 24, 36] as $m) {
-            $tier = $byMonths[$m] ?? $defaults[$m];
-            $normal = round($priceMonthly * $m);
-            if ($m === 1) {
-                $final = $normal;
-                $tier['discount_type'] = 'percent';
-                $tier['discount_value'] = 0;
-                $tier['is_active'] = true;
-            } elseif ($tier['discount_type'] === 'fixed_price') {
-                $final = $normal > 0 ? min($normal, round($tier['discount_value'])) : round($tier['discount_value']);
-            } else {
-                $pct = min(100, max(0, $tier['discount_value']));
-                $final = round($normal * (1 - $pct / 100));
-            }
-            $savings = max(0, $normal - $final);
-            $savingsPct = $normal > 0 ? round(($savings / $normal) * 100, 1) : 0;
-
-            $result[] = [
-                'months' => $m,
-                'label' => $tier['label'],
-                'discount_type' => $tier['discount_type'],
-                'discount_value' => $tier['discount_value'],
-                'is_active' => (bool) $tier['is_active'],
-                'normal_price' => $normal,
-                'final_price' => $final,
-                'savings_amount' => $savings,
-                'savings_percent' => $savingsPct,
-            ];
-        }
-
-        return $result;
     }
 
     private function encodeCompactTiers(array $tiers): string
@@ -1318,7 +1286,7 @@ class PlatformConsoleController extends Controller
         $validated = $request->validate([
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
             'billing_cycle' => ['nullable', 'in:monthly,yearly'],
-            'duration_months' => ['nullable', 'integer', 'in:1,3,6,12,24,36'],
+            'duration_months' => ['nullable', 'integer', 'in:1,12'],
             'trial_days' => ['nullable', 'integer', 'min:1', 'max:365'],
             'custom_end_date' => ['nullable', 'date'],
             'status' => ['required', 'in:trial,active,past_due,suspended'],
@@ -2047,18 +2015,22 @@ class PlatformConsoleController extends Controller
             }
         }
 
+        // Nonaktifkan akun operator platform & cabut token (jangan hard-delete agar audit_logs & verified_by_user_id tetap utuh — BF-INT-001)
         DB::table('personal_access_tokens')->where('tokenable_id', $id)->delete();
-        DB::table('users')->where('id', $id)->delete();
+        DB::table('users')->where('id', $id)->update([
+            'status' => 'inactive',
+            'updated_at' => now(),
+        ]);
 
         $this->recordPlatformActivity(
             $request,
-            'PLATFORM_STAFF_DELETED',
-            "Menghapus operator platform \"{$target->name}\" ({$target->email}).",
+            'PLATFORM_STAFF_DEACTIVATED',
+            "Menonaktifkan operator platform \"{$target->name}\" ({$target->email}).",
             'User',
             $id
         );
 
-        return ApiResponse::success(['deleted' => true], 'Operator platform berhasil dihapus.');
+        return ApiResponse::success(['deleted' => true, 'deactivated' => true, 'status' => 'inactive'], 'Operator platform berhasil dinonaktifkan.');
     }
 
     public function health(Request $request): JsonResponse

@@ -270,11 +270,15 @@ class GeneralLedgerService
         $tenantId = $sale->tenant_id;
         $branchId = $sale->branch_id;
 
-        // Ambil mapping akun
+        // Ambil mapping akun (auto-inisialisasi SAK EMKM standar jika tenant baru belum memilikinya)
         $mappings = AccountMapping::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
             ->pluck('account_id', 'event_type')
             ->toArray();
+
+        if (empty($mappings['sales_revenue']) || empty($mappings['inventory_cogs']) || empty($mappings['inventory_asset'])) {
+            $mappings = $this->ensureDefaultAccountMappings($tenantId);
+        }
 
         $revenueAccId = $mappings['sales_revenue'] ?? null;
         $cogsAccId = $mappings['inventory_cogs'] ?? null;
@@ -542,5 +546,458 @@ class GeneralLedgerService
         );
 
         return (int) $coa->id;
+    }
+
+    /**
+     * Pastikan COA standar SAK EMKM dan AccountMapping inti tersedia untuk tenant.
+     *
+     * @return array<string, int>
+     */
+    public function ensureDefaultAccountMappings(int $tenantId): array
+    {
+        $standardAccounts = [
+            'cash_account' => ['1-1100', 'Kas Utama', 'asset', 'debit'],
+            'bank_account' => ['1-1200', 'Bank Operasional', 'asset', 'debit'],
+            'accounts_receivable' => ['1-1300', 'Piutang Usaha', 'asset', 'debit'],
+            'inventory_asset' => ['1-1400', 'Persediaan Barang Dagang', 'asset', 'debit'],
+            'accounts_payable' => ['2-1100', 'Utang Usaha', 'liability', 'credit'],
+            'tax_payable' => ['2-1200', 'Utang PPN Keluaran', 'liability', 'credit'],
+            'retained_earnings' => ['3-1200', 'Laba Ditahan', 'equity', 'credit'],
+            'sales_revenue' => ['4-1100', 'Pendapatan Penjualan', 'revenue', 'credit'],
+            'sales_return' => ['4-1200', 'Retur Penjualan', 'revenue', 'debit'],
+            'inventory_cogs' => ['5-1100', 'Beban Pokok Penjualan (HPP)', 'expense', 'debit'],
+            'inventory_adjustment' => ['5-2900', 'Selisih Penyesuaian Persediaan', 'expense', 'debit'],
+        ];
+
+        $existingMappings = AccountMapping::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->pluck('account_id', 'event_type')
+            ->toArray();
+
+        foreach ($standardAccounts as $eventType => [$code, $name, $type, $normalBalance]) {
+            if (!empty($existingMappings[$eventType])) {
+                continue;
+            }
+
+            $coa = ChartOfAccount::withoutGlobalScopes()->firstOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'account_code' => $code,
+                ],
+                [
+                    'account_name' => $name,
+                    'type' => $type,
+                    'normal_balance' => $normalBalance,
+                    'is_system' => true,
+                    'is_active' => true,
+                ]
+            );
+
+            AccountMapping::withoutGlobalScopes()->updateOrCreate(
+                [
+                    'tenant_id' => $tenantId,
+                    'event_type' => $eventType,
+                ],
+                [
+                    'account_id' => $coa->id,
+                    'description' => "Pemetaan otomatis {$eventType} ({$code})",
+                ]
+            );
+
+            $existingMappings[$eventType] = (int) $coa->id;
+        }
+
+        return $existingMappings;
+    }
+
+    /**
+     * Resolusi FinancialAccount kas/bank default tenant untuk pencatatan buku kas (financial_transactions).
+     */
+    public function resolveDefaultFinancialAccountId(int $tenantId, bool $isCash = true, ?int $branchId = null): int
+    {
+        $preferredTypes = $isCash ? ['cash'] : ['bank', 'ewallet', 'clearing'];
+
+        $account = FinancialAccount::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->whereIn('account_type', $preferredTypes)
+            ->orderBy('id')
+            ->first();
+
+        if (!$account) {
+            $account = FinancialAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('is_active', true)
+                ->orderBy('id')
+                ->first();
+        }
+
+        if ($account) {
+            return (int) $account->id;
+        }
+
+        $created = FinancialAccount::withoutGlobalScopes()->create([
+            'tenant_id' => $tenantId,
+            'branch_id' => $branchId,
+            'account_code' => $isCash ? 'KAS-01' : 'BANK-01',
+            'account_name' => $isCash ? 'Kas Utama Toko' : 'Rekening Bank Operasional',
+            'account_type' => $isCash ? 'cash' : 'bank',
+            'currency_code' => 'IDR',
+            'current_balance' => 0.0,
+            'is_active' => true,
+        ]);
+
+        return (int) $created->id;
+    }
+
+    /**
+     * Jurnal Pembalik Penuh untuk Pembatalan (Void) Transaksi Penjualan.
+     */
+    public function createVoidSaleJournal(Sale $sale, ?int $userId = null): ?JournalEntry
+    {
+        $tenantId = (int) $sale->tenant_id;
+        $original = JournalEntry::withoutGlobalScopes()
+            ->with('lines')
+            ->where('tenant_id', $tenantId)
+            ->where('source_type', 'sale')
+            ->where('source_id', $sale->id)
+            ->where('status', 'posted')
+            ->first();
+
+        if (!$original || $original->lines->isEmpty()) {
+            return null;
+        }
+
+        $reversalLines = [];
+        foreach ($original->lines as $line) {
+            $origDebit = round((float) $line->debit, 4);
+            $origCredit = round((float) $line->credit, 4);
+            if ($origDebit <= 0.0001 && $origCredit <= 0.0001) {
+                continue;
+            }
+            $reversalLines[] = [
+                'account_id' => (int) $line->account_id,
+                'debit' => $origCredit,
+                'credit' => $origDebit,
+                'description' => "Void {$sale->invoice_number}: {$line->description}",
+                'branch_id' => $line->branch_id ? (int) $line->branch_id : (int) $sale->branch_id,
+            ];
+        }
+
+        if (empty($reversalLines)) {
+            return null;
+        }
+
+        return $this->postJournal(
+            tenantId: $tenantId,
+            lines: $reversalLines,
+            entryType: 'auto',
+            sourceType: 'sale_void',
+            sourceId: (int) $sale->id,
+            referenceNumber: "VOID-{$sale->invoice_number}",
+            description: "Jurnal Pembalik Void Penjualan {$sale->invoice_number}",
+            branchId: (int) $sale->branch_id,
+            userId: $userId ?? $sale->user_id
+        );
+    }
+
+    /**
+     * Jurnal Otomatis Retur Penjualan (Dr Retur Penjualan + Dr PPN / Cr Kas atau Piutang; + Dr Persediaan / Cr HPP jika layak jual).
+     */
+    public function createSalesReturnJournal(
+        int $tenantId,
+        int $returnId,
+        string $returnNumber,
+        float $netRefundRevenue,
+        float $taxRefund,
+        float $totalRefundAmount,
+        float $restockedCogs = 0.0,
+        bool $reducesReceivable = false,
+        ?int $branchId = null,
+        ?int $userId = null
+    ): ?JournalEntry {
+        $totalRefundAmount = round($totalRefundAmount, 4);
+        $taxRefund = round(max(0.0, $taxRefund), 4);
+        $netRefundRevenue = round(max(0.0, $netRefundRevenue), 4);
+        $restockedCogs = round(max(0.0, $restockedCogs), 4);
+
+        if ($totalRefundAmount <= 0.0001 && $restockedCogs <= 0.0001) {
+            return null;
+        }
+
+        $mappings = $this->ensureDefaultAccountMappings($tenantId);
+        $returnAccId = $mappings['sales_return'] ?? $mappings['sales_revenue'];
+        $taxAccId = $mappings['tax_payable'] ?? null;
+        $settlementAccId = $reducesReceivable
+            ? ($mappings['accounts_receivable'] ?? $mappings['cash_account'])
+            : ($mappings['cash_account'] ?? $mappings['bank_account']);
+        $invAccId = $mappings['inventory_asset'];
+        $cogsAccId = $mappings['inventory_cogs'];
+
+        $lines = [];
+
+        if ($totalRefundAmount > 0.0001) {
+            $postedTax = ($taxRefund > 0.0001 && $taxAccId) ? min($taxRefund, $totalRefundAmount) : 0.0;
+            $postedNet = round($totalRefundAmount - $postedTax, 4);
+
+            if ($postedNet > 0.0001) {
+                $lines[] = [
+                    'account_id' => $returnAccId,
+                    'debit' => $postedNet,
+                    'credit' => 0.0,
+                    'description' => "Retur Penjualan {$returnNumber}",
+                ];
+            }
+
+            if ($postedTax > 0.0001) {
+                $lines[] = [
+                    'account_id' => $taxAccId,
+                    'debit' => $postedTax,
+                    'credit' => 0.0,
+                    'description' => "Pembalikan PPN Keluaran Retur {$returnNumber}",
+                ];
+            }
+
+            $lines[] = [
+                'account_id' => $settlementAccId,
+                'debit' => 0.0,
+                'credit' => $totalRefundAmount,
+                'description' => $reducesReceivable
+                    ? "Pengurangan Piutang Retur {$returnNumber}"
+                    : "Pengembalian Dana Retur {$returnNumber}",
+            ];
+        }
+
+        if ($restockedCogs > 0.0001) {
+            $lines[] = [
+                'account_id' => $invAccId,
+                'debit' => $restockedCogs,
+                'credit' => 0.0,
+                'description' => "Pengembalian Persediaan Layak Jual Retur {$returnNumber}",
+            ];
+            $lines[] = [
+                'account_id' => $cogsAccId,
+                'debit' => 0.0,
+                'credit' => $restockedCogs,
+                'description' => "Pembalikan HPP Retur {$returnNumber}",
+            ];
+        }
+
+        if (empty($lines)) {
+            return null;
+        }
+
+        return $this->postJournal(
+            tenantId: $tenantId,
+            lines: $lines,
+            entryType: 'auto',
+            sourceType: 'sales_return',
+            sourceId: $returnId,
+            referenceNumber: $returnNumber,
+            description: "Jurnal Otomatis Retur Penjualan {$returnNumber}",
+            branchId: $branchId,
+            userId: $userId
+        );
+    }
+
+    /**
+     * Jurnal Otomatis Penyesuaian Stok Manual (/inventory/adjust).
+     */
+    public function createInventoryAdjustmentJournal(
+        int $tenantId,
+        int $transactionId,
+        string $referenceNumber,
+        float $costDelta,
+        ?int $branchId = null,
+        ?int $userId = null,
+        ?string $notes = null
+    ): ?JournalEntry {
+        $absCost = round(abs($costDelta), 4);
+        if ($absCost <= 0.0001) {
+            return null;
+        }
+
+        $mappings = $this->ensureDefaultAccountMappings($tenantId);
+        $invAccId = $mappings['inventory_asset'];
+        $adjAccId = $mappings['inventory_adjustment'];
+
+        $lines = $costDelta > 0
+            ? [
+                [
+                    'account_id' => $invAccId,
+                    'debit' => $absCost,
+                    'credit' => 0.0,
+                    'description' => "Penambahan Persediaan Manual ({$referenceNumber})",
+                ],
+                [
+                    'account_id' => $adjAccId,
+                    'debit' => 0.0,
+                    'credit' => $absCost,
+                    'description' => "Selisih Penyesuaian Stok Masuk ({$referenceNumber})",
+                ],
+            ]
+            : [
+                [
+                    'account_id' => $adjAccId,
+                    'debit' => $absCost,
+                    'credit' => 0.0,
+                    'description' => "Beban Selisih Penyesuaian Stok Keluar ({$referenceNumber})",
+                ],
+                [
+                    'account_id' => $invAccId,
+                    'debit' => 0.0,
+                    'credit' => $absCost,
+                    'description' => "Pengurangan Persediaan Manual ({$referenceNumber})",
+                ],
+            ];
+
+        return $this->postJournal(
+            tenantId: $tenantId,
+            lines: $lines,
+            entryType: 'adjusting',
+            sourceType: 'inventory_adjustment',
+            sourceId: $transactionId,
+            referenceNumber: $referenceNumber,
+            description: $notes ?: "Jurnal Penyesuaian Stok {$referenceNumber}",
+            branchId: $branchId,
+            userId: $userId
+        );
+    }
+
+    /**
+     * Tutup Periode Akuntansi (Period Close) & Opsional Jurnal Penutup Tahun Buku ke Laba Ditahan (3-1200).
+     */
+    public function closeAccountingPeriod(
+        int $tenantId,
+        string $periodName,
+        string $startDate,
+        string $endDate,
+        ?int $userId = null,
+        bool $postClosingJournal = false
+    ): array {
+        $start = Carbon::parse($startDate)->toDateString();
+        $end = Carbon::parse($endDate)->toDateString();
+        if ($start > $end) {
+            throw new InvalidArgumentException('Tanggal mulai periode tidak boleh melebihi tanggal akhir.');
+        }
+
+        return DB::transaction(function () use ($tenantId, $periodName, $start, $end, $userId, $postClosingJournal) {
+            $period = AccountingPeriod::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('start_date', $start)
+                ->where('end_date', $end)
+                ->lockForUpdate()
+                ->first();
+
+            if ($period && $period->status === 'closed') {
+                throw new RuntimeException("Periode akuntansi '{$period->period_name}' sudah ditutup.");
+            }
+
+            if (!$period) {
+                $period = AccountingPeriod::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'period_name' => $periodName,
+                    'start_date' => $start,
+                    'end_date' => $end,
+                    'status' => 'open',
+                ]);
+            }
+
+            $closingJournal = null;
+            if ($postClosingJournal) {
+                $mappings = $this->ensureDefaultAccountMappings($tenantId);
+                $retainedAccId = $mappings['retained_earnings'];
+
+                $revExpAccounts = ChartOfAccount::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('type', ['revenue', 'expense'])
+                    ->where('is_active', true)
+                    ->get();
+
+                $lines = [];
+                $netIncome = 0.0;
+
+                foreach ($revExpAccounts as $acc) {
+                    $debit = (float) JournalEntryLine::withoutGlobalScopes()
+                        ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
+                        ->where('journal_entry_lines.tenant_id', $tenantId)
+                        ->where('journal_entry_lines.account_id', $acc->id)
+                        ->where('journal_entries.status', 'posted')
+                        ->whereBetween('journal_entries.entry_date', [$start, $end])
+                        ->sum('journal_entry_lines.debit');
+
+                    $credit = (float) JournalEntryLine::withoutGlobalScopes()
+                        ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
+                        ->where('journal_entry_lines.tenant_id', $tenantId)
+                        ->where('journal_entry_lines.account_id', $acc->id)
+                        ->where('journal_entries.status', 'posted')
+                        ->whereBetween('journal_entries.entry_date', [$start, $end])
+                        ->sum('journal_entry_lines.credit');
+
+                    $netCredit = round($credit - $debit, 4);
+                    if (abs($netCredit) <= 0.0001) {
+                        continue;
+                    }
+
+                    $netIncome += $netCredit;
+
+                    if ($netCredit > 0) {
+                        $lines[] = [
+                            'account_id' => (int) $acc->id,
+                            'debit' => $netCredit,
+                            'credit' => 0.0,
+                            'description' => "Penutupan {$acc->account_name} ({$periodName})",
+                        ];
+                    } else {
+                        $lines[] = [
+                            'account_id' => (int) $acc->id,
+                            'debit' => 0.0,
+                            'credit' => abs($netCredit),
+                            'description' => "Penutupan {$acc->account_name} ({$periodName})",
+                        ];
+                    }
+                }
+
+                $netIncome = round($netIncome, 4);
+                if (!empty($lines) && abs($netIncome) > 0.0001) {
+                    $lines[] = $netIncome > 0
+                        ? [
+                            'account_id' => $retainedAccId,
+                            'debit' => 0.0,
+                            'credit' => $netIncome,
+                            'description' => "Transfer Laba Bersih {$periodName} ke Laba Ditahan",
+                        ]
+                        : [
+                            'account_id' => $retainedAccId,
+                            'debit' => abs($netIncome),
+                            'credit' => 0.0,
+                            'description' => "Transfer Rugi Bersih {$periodName} ke Laba Ditahan",
+                        ];
+
+                    $closingJournal = $this->postJournal(
+                        tenantId: $tenantId,
+                        lines: $lines,
+                        entryType: 'closing',
+                        sourceType: 'period_close',
+                        sourceId: (int) $period->id,
+                        referenceNumber: "CLOSE-{$end}",
+                        description: "Jurnal Penutup Periode {$periodName}",
+                        userId: $userId,
+                        entryDate: $end
+                    );
+                }
+            }
+
+            $period->update([
+                'status' => 'closed',
+                'closed_at' => Carbon::now(),
+                'closed_by_user_id' => $userId,
+            ]);
+
+            return [
+                'period' => $period->fresh(),
+                'closing_journal' => $closingJournal,
+            ];
+        });
     }
 }

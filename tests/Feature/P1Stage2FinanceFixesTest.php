@@ -161,6 +161,11 @@ class P1Stage2FinanceFixesTest extends TestCase
             'status' => 'unpaid',
         ]);
 
+        // Pastikan ensureDefaultAccountMappings tidak auto-seed COA pada skenario uji COA hilang ini
+        $this->partialMock(\App\Modules\Finance\Application\Services\GeneralLedgerService::class, function ($mock) {
+            $mock->shouldReceive('ensureDefaultAccountMappings')->andReturn([]);
+        });
+
         // AR gagal & rollback
         $arThrown = false;
         try {

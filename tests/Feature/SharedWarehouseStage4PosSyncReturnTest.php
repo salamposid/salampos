@@ -42,6 +42,19 @@ class SharedWarehouseStage4PosSyncReturnTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         // Branches: A, B, and C (no warehouse mapped)
         $branchA = DB::table('branches')->insertGetId([
@@ -516,6 +529,7 @@ class SharedWarehouseStage4PosSyncReturnTest extends TestCase
                 'branch_id' => $ctx['branchB'], // ignored!
                 'refund_method' => 'cash',
                 'reason' => 'Barang rusak sebagian',
+                'supervisor_pin' => 'password',
                 'items' => [['sale_item_id' => $saleItemId, 'quantity' => 2]],
             ])
             ->assertStatus(201)
@@ -534,6 +548,7 @@ class SharedWarehouseStage4PosSyncReturnTest extends TestCase
                 'sale_id' => $saleId,
                 'refund_method' => 'cash',
                 'reason' => 'Retur berlebih',
+                'supervisor_pin' => 'password',
                 'items' => [['sale_item_id' => $saleItemId, 'quantity' => 3]],
             ])
             ->assertStatus(422);
@@ -607,6 +622,19 @@ class SharedWarehouseStage4PosSyncReturnTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $otherTenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         $this->actingAs($otherOwner, 'sanctum')
             ->withHeader('X-Tenant-ID', (string) $otherTenantId)

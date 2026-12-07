@@ -716,17 +716,13 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
                       {(
                         data.available_plans
                           .find((p) => String(p.id) === planIdInput)
-                          ?.billing_tiers?.filter((tier) => tier.is_active !== false) ?? [
-                          { months: 1, label: '1 Bulan' },
-                          { months: 3, label: '3 Bulan' },
-                          { months: 6, label: '6 Bulan' },
-                          { months: 12, label: '1 Tahun' },
-                          { months: 24, label: '2 Tahun' },
-                          { months: 36, label: '3 Tahun' },
+                          ?.billing_tiers?.filter((tier) => (tier.months === 1 || tier.months === 12) && tier.is_active !== false) ?? [
+                          { months: 1, label: 'Bulanan' },
+                          { months: 12, label: 'Tahunan' },
                         ]
                       ).map((tier) => (
                         <option key={tier.months} value={tier.months}>
-                          {tier.label} ({tier.months} Bulan)
+                          {tier.months === 12 ? 'Tahunan (12 Bulan)' : 'Bulanan (1 Bulan)'}
                         </option>
                       ))}
                     </select>

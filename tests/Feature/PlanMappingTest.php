@@ -25,40 +25,29 @@ class PlanMappingTest extends TestCase
 
         // 1. Seeder idempoten dijalankan dua kali tanpa duplikasi
         $this->seed(PlanFeatureMappingSeeder::class);
-        $plansFirst = SubscriptionPlan::whereIn('code', ['STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'])->count();
+        $plansFirst = SubscriptionPlan::whereIn('code', ['STARTER', 'BUSINESS', 'ENTERPRISE'])->count();
         $pfFirst = PlanFeature::count();
 
         $this->seed(PlanFeatureMappingSeeder::class);
-        $this->assertSame(4, $plansFirst);
-        $this->assertSame(4, SubscriptionPlan::whereIn('code', ['STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'])->count());
+        $this->assertSame(3, $plansFirst);
+        $this->assertSame(3, SubscriptionPlan::whereIn('code', ['STARTER', 'BUSINESS', 'ENTERPRISE'])->count());
         $this->assertSame($pfFirst, PlanFeature::count());
-
-        // 2. Harga & nama paket PRO lama tidak berubah
-        $proAfter = DB::table('subscription_plans')->where('code', 'PRO')->first();
-        if ($proBefore) {
-            $this->assertEquals($proBefore->price_monthly, $proAfter->price_monthly);
-            $this->assertSame($proBefore->name, $proAfter->name);
-        }
 
         // 3. Relasi Plan <-> Feature dan hirarki paket
         $starter = SubscriptionPlan::where('code', 'STARTER')->firstOrFail();
-        $pro = SubscriptionPlan::where('code', 'PRO')->firstOrFail();
         $business = SubscriptionPlan::where('code', 'BUSINESS')->firstOrFail();
         $enterprise = SubscriptionPlan::where('code', 'ENTERPRISE')->firstOrFail();
 
         $starterKeys = $starter->features()->pluck('features.feature_key')->all();
-        $proKeys = $pro->features()->pluck('features.feature_key')->all();
         $businessKeys = $business->features()->pluck('features.feature_key')->all();
         $enterpriseKeys = $enterprise->features()->pluck('features.feature_key')->all();
 
         $this->assertContains('pos.cashier_checkout', $starterKeys);
         $this->assertNotContains('accounting.general_ledger', $starterKeys);
-        $this->assertContains('procurement.purchase_order', $proKeys);
         $this->assertContains('inventory.multi_warehouse', $businessKeys);
         $this->assertContains('accounting.general_ledger', $enterpriseKeys);
 
-        $this->assertLessThan(count($proKeys), count($starterKeys));
-        $this->assertLessThan(count($businessKeys), count($proKeys));
+        $this->assertLessThan(count($businessKeys), count($starterKeys));
         $this->assertLessThan(count($enterpriseKeys), count($businessKeys));
 
         // 4. Feature future / inactive tidak masuk ke paket mana pun

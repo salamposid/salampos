@@ -320,10 +320,10 @@ class AnalyticsAggregationService
             }
         }
 
-        // 2. Ambil KPI Penjualan langsung dari transaksi completed pada rentang tanggal
+        // 2. Ambil KPI Penjualan langsung dari transaksi valid (net terhadap retur — BF-RPT-001)
         $salesRangeQuery = Sale::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->where('status', 'completed');
+            ->whereIn('status', ['completed', 'partially_returned', 'returned']);
         $this->applySaleDateBounds($salesRangeQuery, $startBound, $exclusiveEndBound);
 
         if ($effectiveBranchIds !== null) {
@@ -333,7 +333,21 @@ class AnalyticsAggregationService
         $totalOrders = (int) (clone $salesRangeQuery)->count();
         $grossSales = (float) (clone $salesRangeQuery)->sum('subtotal');
         $discounts = (float) (clone $salesRangeQuery)->sum('discount_amount');
-        $netSales = max(0.0, $grossSales - $discounts);
+
+        // Potong total retur penjualan pada rentang tanggal yang sama (BF-RPT-001)
+        $returnsQuery = DB::table('sales_returns')
+            ->where('tenant_id', $tenantId)
+            ->whereNull('deleted_at')
+            ->where('status', '!=', 'cancelled')
+            ->where('return_date', '>=', $startBound)
+            ->where('return_date', '<', $exclusiveEndBound);
+        if ($effectiveBranchIds !== null) {
+            $returnsQuery->whereIn('branch_id', $effectiveBranchIds);
+        }
+        $totalReturnsAmount = (float) (clone $returnsQuery)->sum('total_refund_amount');
+        $returnIds = (clone $returnsQuery)->pluck('id')->all();
+
+        $netSales = max(0.0, $grossSales - $discounts - $totalReturnsAmount);
 
         $saleIds = (clone $salesRangeQuery)->pluck('id')->toArray();
         $cogs = 0.0;
@@ -346,6 +360,20 @@ class AnalyticsAggregationService
                 ->first();
             $totalUnitsSold = (float) ($itemTotals->total_units_sold ?? 0.0);
             $cogs = (float) ($itemTotals->total_cogs ?? 0.0);
+        }
+        if (!empty($returnIds)) {
+            $returnedCogs = (float) DB::table('sales_return_items as sri')
+                ->join('sale_items as si', 'si.id', '=', 'sri.sale_item_id')
+                ->leftJoin('sales_return_inspections as ins', 'ins.sales_return_item_id', '=', 'sri.id')
+                ->where('sri.tenant_id', $tenantId)
+                ->whereIn('sri.sales_return_id', $returnIds)
+                ->where(function ($q) {
+                    $q->whereNull('ins.condition_status')
+                        ->orWhere('ins.condition_status', 'good');
+                })
+                ->selectRaw('COALESCE(SUM(sri.quantity * si.unit_cost), 0) as returned_cogs')
+                ->value('returned_cogs');
+            $cogs = max(0.0, $cogs - $returnedCogs);
         }
         $grossProfit = $netSales - $cogs;
         $aov = $totalOrders > 0 ? round($netSales / $totalOrders, 2) : 0.0;

@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class ComprehensiveSystemAuditTest extends TestCase
 {
+    use DatabaseTransactions;
     protected string $token;
     protected int $tenantId = 1;
     protected int $branchId = 1;
@@ -119,6 +122,7 @@ class ComprehensiveSystemAuditTest extends TestCase
             ->value('id');
         $this->assertGreaterThan(0, $variantId);
 
+        app('auth')->forgetGuards();
         $adjRes = $this->withHeader('Authorization', "Bearer {$ownerToken}")
             ->postJson('/api/v2/inventory/adjust', [
                 'warehouse_id' => $this->warehouseId,
@@ -162,6 +166,18 @@ class ComprehensiveSystemAuditTest extends TestCase
      */
     public function test_finance_sak_emkm_reports(): void
     {
+        foreach (['accounting.profit_loss', 'accounting.balance_sheet'] as $code) {
+            $featureId = DB::table('features')->where('feature_key', $code)->value('id');
+            if ($featureId) {
+                DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                    ['tenant_id' => $this->tenantId, 'override_type' => 'feature_grant', 'target_key' => $code],
+                    ['feature_id' => $featureId, 'is_active' => true, 'reason' => 'Test override', 'updated_at' => now(), 'created_at' => now()]
+                );
+            }
+        }
+        Cache::flush();
+
+        app('auth')->forgetGuards();
         $admin = \App\Models\User::where('email', 'admin@salampos.id')->firstOrFail();
 
         // Laba Rugi SAK EMKM

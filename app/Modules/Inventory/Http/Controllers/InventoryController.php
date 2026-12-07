@@ -101,59 +101,111 @@ class InventoryController
         $effectiveDirection = $validated['direction'];
         $effectiveQty = (float) $validated['quantity'];
 
-        if ($adjType === 'set') {
-            $currentQty = (float) (DB::table('inventory_balances')
-                ->where('tenant_id', $tenantId)
-                ->where('warehouse_id', $warehouseId)
-                ->where('product_variant_id', $variantId)
-                ->value('available_qty') ?? 0);
+        $result = DB::transaction(function () use (
+            $request,
+            $validated,
+            $adjType,
+            $tenantId,
+            $warehouseId,
+            $variantId,
+            $user,
+            $effectiveDirection,
+            $effectiveQty
+        ) {
+            if ($adjType === 'set') {
+                // Kunci baris saldo untuk mencegah race condition TOCTOU & baca on_hand_qty (bukan available_qty) — BF-INV-002
+                $balanceRow = DB::table('inventory_balances')
+                    ->where('tenant_id', $tenantId)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('product_variant_id', $variantId)
+                    ->lockForUpdate()
+                    ->first();
 
-            $diff = round($effectiveQty - $currentQty, 6);
-            if (abs($diff) < 0.0001) {
-                return ApiResponse::success([
-                    'unchanged' => true,
-                    'available_qty' => $currentQty,
-                ], 'Stok sistem sudah sesuai dengan nilai absolut yang dimasukkan (selisih 0).');
+                $currentQty = (float) ($balanceRow->on_hand_qty ?? 0);
+                $diff = round($effectiveQty - $currentQty, 6);
+                if (abs($diff) < 0.0001) {
+                    return [
+                        'unchanged' => true,
+                        'on_hand_qty' => $currentQty,
+                        'available_qty' => (float) ($balanceRow->available_qty ?? 0),
+                    ];
+                }
+
+                $effectiveDirection = $diff > 0 ? 'in' : 'out';
+                $effectiveQty = abs($diff);
             }
 
-            $effectiveDirection = $diff > 0 ? 'in' : 'out';
-            $effectiveQty = abs($diff);
-        }
+            if ($effectiveDirection === 'in') {
+                $rawCost = $request->input('unit_cost');
+                $unitCost = ($rawCost !== null && $rawCost !== '' && (float) $rawCost > 0)
+                    ? (float) $rawCost
+                    : null;
 
-        if ($effectiveDirection === 'in') {
-            // Bedakan tegas antara harga modal yang diisi user vs dikosongkan (null):
-            // Jika dikosongkan, teruskan null agar MovingAverageCostService menyelesaikan
-            // referensi HPP gudang secara atomik di dalam transaksi & lockForUpdate.
-            $rawCost = $request->input('unit_cost');
-            $unitCost = ($rawCost !== null && $rawCost !== '' && (float) $rawCost > 0)
-                ? (float) $rawCost
-                : null;
+                $txType = $validated['transaction_type'] ?? 'adjustment';
+                $defaultNotes = $adjType === 'set'
+                    ? 'Set Nilai Absolut Stok'
+                    : ($txType === 'direct_restock' ? 'Tambah Stok Langsung' : 'Manual Stock Adjustment In');
 
-            $txType = $validated['transaction_type'] ?? 'adjustment';
-            $defaultNotes = $adjType === 'set'
-                ? 'Set Nilai Absolut Stok'
-                : ($txType === 'direct_restock' ? 'Tambah Stok Langsung' : 'Manual Stock Adjustment In');
+                $txResult = $this->inventoryService->recordStockIn(
+                    tenantId: $tenantId,
+                    warehouseId: $warehouseId,
+                    productVariantId: $variantId,
+                    quantity: $effectiveQty,
+                    unitCost: $unitCost,
+                    transactionType: $txType,
+                    notes: $validated['notes'] ?? $defaultNotes,
+                    userId: $user?->id
+                );
 
-            $result = $this->inventoryService->recordStockIn(
-                tenantId: $tenantId,
-                warehouseId: $warehouseId,
-                productVariantId: $variantId,
-                quantity: $effectiveQty,
-                unitCost: $unitCost,
-                transactionType: $txType,
-                notes: $validated['notes'] ?? $defaultNotes,
-                userId: $user?->id
-            );
-        } else {
-            $result = $this->inventoryService->recordStockOut(
-                tenantId: $tenantId,
-                warehouseId: $warehouseId,
-                productVariantId: $variantId,
-                quantity: $effectiveQty,
-                transactionType: 'adjustment',
-                notes: $validated['notes'] ?? ($adjType === 'set' ? 'Set Nilai Absolut Stok' : 'Manual Stock Adjustment Out'),
-                userId: $user?->id
-            );
+                $resolvedUnitCost = (float) ($txResult['new_cost'] ?? $txResult['unit_cost'] ?? $unitCost ?? 0.0);
+                $costDelta = round($effectiveQty * $resolvedUnitCost, 4);
+            } else {
+                $txResult = $this->inventoryService->recordStockOut(
+                    tenantId: $tenantId,
+                    warehouseId: $warehouseId,
+                    productVariantId: $variantId,
+                    quantity: $effectiveQty,
+                    transactionType: 'adjustment',
+                    notes: $validated['notes'] ?? ($adjType === 'set' ? 'Set Nilai Absolut Stok' : 'Manual Stock Adjustment Out'),
+                    userId: $user?->id
+                );
+
+                $resolvedUnitCost = (float) ($txResult['unit_cost'] ?? 0.0);
+                $costDelta = -round($effectiveQty * $resolvedUnitCost, 4);
+            }
+
+            // Posting Jurnal Otomatis Penyesuaian Stok (BF-INV-002)
+            $txId = (int) ($txResult['transaction_id'] ?? 0);
+            $txNumber = (string) ($txResult['transaction_number'] ?? ($txId > 0 ? "ADJ-{$txId}" : ''));
+            if ($txId > 0 && abs($costDelta) > 0.0001) {
+                $branchIdForGl = DB::table('branch_warehouse')
+                    ->where('tenant_id', $tenantId)
+                    ->where('warehouse_id', $warehouseId)
+                    ->where('status', 'active')
+                    ->orderByDesc('is_default')
+                    ->value('branch_id');
+
+                $journal = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class)
+                    ->createInventoryAdjustmentJournal(
+                        tenantId: $tenantId,
+                        transactionId: $txId,
+                        referenceNumber: $txNumber,
+                        costDelta: $costDelta,
+                        branchId: $branchIdForGl ? (int) $branchIdForGl : null,
+                        userId: $user?->id,
+                        notes: $validated['notes'] ?? null
+                    );
+
+                if ($journal) {
+                    $txResult['journal_entry_id'] = (int) $journal->id;
+                }
+            }
+
+            return $txResult;
+        });
+
+        if (!empty($result['unchanged'])) {
+            return ApiResponse::success($result, 'Stok sistem sudah sesuai dengan nilai absolut yang dimasukkan (selisih 0).');
         }
 
         return ApiResponse::success($result, 'Penyesuaian stok berhasil disimpan.', Response::HTTP_CREATED);
@@ -870,6 +922,31 @@ class InventoryController
 
         if ($user instanceof User && !$user->canAccessBranch((int) $mapping->branch_id, $tenantId)) {
             abort(403, 'Anda tidak memiliki hak akses untuk melepaskan relasi gudang pada cabang ini.');
+        }
+
+        // Lindungi cabang aktif agar tidak kehilangan gudang aktif terakhirnya
+        $branchIsActive = DB::table('branches')
+            ->where('tenant_id', $tenantId)
+            ->where('id', $mapping->branch_id)
+            ->where('status', 'active')
+            ->exists();
+
+        if ($branchIsActive && $mapping->status === 'active') {
+            $remainingActiveCount = DB::table('branch_warehouse')
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $mapping->branch_id)
+                ->where('status', 'active')
+                ->where('id', '!=', $id)
+                ->count();
+
+            if ($remainingActiveCount === 0) {
+                return ApiResponse::error(
+                    title: 'Gudang Aktif Terakhir Dilindungi',
+                    message: 'Cabang aktif minimal harus memiliki satu gudang aktif untuk operasional POS.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_LAST_BRANCH_WAREHOUSE'
+                );
+            }
         }
 
         DB::table('branch_warehouse')

@@ -67,10 +67,17 @@ class AddonCatalogTest extends TestCase
         $this->assertEquals(1.0, (float) $capEnt->entitlement_value);
         $this->assertSame('branch', $capEnt->unit);
 
-        // 6. Add-on yang belum siap secara teknis ditandai nonaktif (is_active = false)
-        foreach (['ADD-AUTO', 'ADD-API', 'CAP-STAFF', 'CAP-STORAGE', 'CAP-API', 'CAP-TRANSACTION'] as $plannedCode) {
+        // 6. Add-on yang belum siap secara teknis ditandai nonaktif (is_active = false),
+        // ADD-MKT berstatus Belum Dijual (is_available_for_new = false), sedangkan CAP-* aktif (Commercial C.4)
+        foreach (['ADD-AUTO', 'ADD-API', 'CAP-API'] as $plannedCode) {
             $planned = AddonProduct::where('addon_code', $plannedCode)->firstOrFail();
             $this->assertFalse($planned->is_active, "Expected {$plannedCode} to be inactive until implemented.");
+        }
+        $addMktCheck = AddonProduct::where('addon_code', 'ADD-MKT')->firstOrFail();
+        $this->assertFalse((bool) $addMktCheck->is_available_for_new, 'Expected ADD-MKT to be unavailable for new purchase.');
+        foreach (['CAP-STAFF', 'CAP-STORAGE', 'CAP-TRANSACTION'] as $meteredCode) {
+            $metered = AddonProduct::where('addon_code', $meteredCode)->firstOrFail();
+            $this->assertTrue($metered->is_active, "Expected {$meteredCode} to be active after C.4 metering.");
         }
 
         // 7. Dependency ADD-MKT -> ADD-ECOM tersimpan dan terbaca

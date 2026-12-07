@@ -119,6 +119,15 @@ class DiscountApprovalAndWhatsAppTest extends TestCase
      */
     public function test_whatsapp_receipt_generation(): void
     {
+        $featId = DB::table('features')->where('feature_key', 'pos.whatsapp_receipt')->value('id');
+        if ($featId) {
+            DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                ['tenant_id' => 1, 'feature_id' => $featId, 'target_key' => 'pos.whatsapp_receipt'],
+                ['override_type' => 'feature_grant', 'reason' => 'Test WA receipt', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
+            \Illuminate\Support\Facades\Cache::flush();
+        }
+
         // Ambil salah satu invoice yang ada
         $sale = DB::table('sales')->where('tenant_id', 1)->first();
         if (!$sale) {

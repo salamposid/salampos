@@ -138,7 +138,7 @@ class CommercialIntegrationReadinessTest extends TestCase
             'items' => [['addon_code' => 'ADD-MKT', 'quantity' => 1]],
         ])->assertStatus(422);
 
-        // 4. Beli ADD-ECOM kemudian ADD-MKT
+        // 4. Beli ADD-ECOM (ADD-MKT berstatus Belum Dijual / is_active = false)
         $ecomInv = $this->postJson('/api/v2/saas/invoices/addons', [
             'billing_cycle' => 'monthly',
             'payment_mode' => 'payment_gateway',
@@ -146,15 +146,14 @@ class CommercialIntegrationReadinessTest extends TestCase
         ])->assertStatus(201)->json('data.id');
         $this->billing->markInvoicePaidAndActivate((int) $ecomInv, null, 'GW-ECOM');
 
-        $mktInv = $this->postJson('/api/v2/saas/invoices/addons', [
+        $this->assertTrue($this->entitlements->hasFeature($tenantId, 'omnichannel.online_store'));
+
+        // ADD-MKT belum dijual sehingga pembelian via checkout ditolak 422
+        $this->postJson('/api/v2/saas/invoices/addons', [
             'billing_cycle' => 'monthly',
             'payment_mode' => 'payment_gateway',
             'items' => [['addon_code' => 'ADD-MKT', 'quantity' => 1]],
-        ])->assertStatus(201)->json('data.id');
-        $this->billing->markInvoicePaidAndActivate((int) $mktInv, null, 'GW-MKT');
-
-        $this->assertTrue($this->entitlements->hasFeature($tenantId, 'omnichannel.marketplace_sync'));
-        $this->getJson('/api/v2/omnichannel/channels')->assertStatus(200);
+        ])->assertStatus(422);
     }
 
     public function test_grace_period_expiry_scheduler_and_capacity_overage_preservation(): void

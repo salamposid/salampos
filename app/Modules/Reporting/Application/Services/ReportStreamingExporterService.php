@@ -107,6 +107,8 @@ class ReportStreamingExporterService
         $query = Sale::withoutGlobalScopes()
             ->with(['user', 'customer'])
             ->where('tenant_id', $tenantId)
+            ->whereIn('status', ['completed', 'partially_returned', 'returned'])
+            ->whereNull('deleted_at')
             ->orderByDesc('id');
 
         if (!empty($filters['start_date'])) {
@@ -168,27 +170,26 @@ class ReportStreamingExporterService
             ->where('tenant_id', $tenantId)
             ->orderByDesc('id');
 
-        $hasBranchFilter = !empty($filters['branch_id']) || array_key_exists('allowed_branch_ids', $filters);
-        if (!empty($filters['start_date']) || !empty($filters['end_date']) || $hasBranchFilter) {
-            $query->whereHas('sale', function ($q) use ($filters) {
-                if (!empty($filters['start_date'])) {
-                    $q->whereDate('sale_date', '>=', $filters['start_date']);
-                }
-                if (!empty($filters['end_date'])) {
-                    $q->whereDate('sale_date', '<=', $filters['end_date']);
-                }
-                if (!empty($filters['branch_id'])) {
-                    $q->where('branch_id', (int) $filters['branch_id']);
-                } elseif (array_key_exists('allowed_branch_ids', $filters)) {
-                    $this->applyIdScope($q, 'branch_id', $filters['allowed_branch_ids']);
-                }
-            });
-        }
+        $query->whereHas('sale', function ($q) use ($filters) {
+            $q->whereIn('status', ['completed', 'partially_returned', 'returned'])
+                ->whereNull('deleted_at');
+            if (!empty($filters['start_date'])) {
+                $q->whereDate('sale_date', '>=', $filters['start_date']);
+            }
+            if (!empty($filters['end_date'])) {
+                $q->whereDate('sale_date', '<=', $filters['end_date']);
+            }
+            if (!empty($filters['branch_id'])) {
+                $q->where('branch_id', (int) $filters['branch_id']);
+            } elseif (array_key_exists('allowed_branch_ids', $filters)) {
+                $this->applyIdScope($q, 'branch_id', $filters['allowed_branch_ids']);
+            }
+        });
 
         foreach ($query->cursor() as $item) {
             $qty = (float) $item->quantity;
             $sellPrice = (float) $item->unit_price;
-            $subtotalNet = (float) $item->total;
+            $subtotalNet = max(0.0, (float) $item->subtotal - (float) $item->discount_amount);
             $cogsPerUnit = (float) ($item->unit_cost ?? 0);
             $totalCogs = $qty * $cogsPerUnit;
             $grossProfit = $subtotalNet - $totalCogs;
@@ -264,10 +265,10 @@ class ReportStreamingExporterService
             fputcsv($handle, [
                 $item->created_at ? $item->created_at->format('Y-m-d H:i:s') : '-',
                 $tx?->transaction_number ?? '-',
-                strtoupper($tx?->movement_type ?? 'MUTASI'),
+                strtoupper($tx?->transaction_type ?? 'MUTASI'),
                 $tx?->warehouse?->name ?? 'Gudang Utama',
                 $item->variant?->sku ?? '-',
-                $item->variant?->product?->name ?? $item->variant?->variant_name ?? 'Barang',
+                $item->variant?->product?->product_name ?? $item->variant?->variant_name ?? 'Barang',
                 number_format($qty, 2, '.', ''),
                 number_format((float) $item->balance_after_qty, 2, '.', ''),
                 number_format($unitCost, 2, '.', ''),
@@ -320,7 +321,7 @@ class ReportStreamingExporterService
             fputcsv($handle, [
                 $row->date,
                 "Cabang #{$row->branch_id}",
-                $row->transaction_count,
+                $row->total_orders,
                 number_format((float) $row->gross_sales, 2, '.', ''),
                 number_format((float) $row->discounts, 2, '.', ''),
                 number_format($net, 2, '.', ''),
@@ -368,7 +369,7 @@ class ReportStreamingExporterService
         }
 
         foreach ($query->cursor() as $mov) {
-            $type = $mov->movement_type; // 'cash_in' | 'cash_out'
+            $type = (string) ($mov->type ?? ''); // 'cash_in' | 'cash_out'
             $amount = (float) $mov->amount;
 
             $cashIn = $type === 'cash_in' ? $amount : 0.0;

@@ -264,8 +264,8 @@ class SubscriptionBillingEngineTest extends TestCase
         $this->billing->markInvoicePaidAndActivate($legacyInvoice->id, null, 'LEGACY-OK');
         $this->assertSame(3, $this->entitlements->getQuota($tenantId, 'max_branches')); // 1 + 2
 
-        // 15. Add-on tidak aktif / belum siap tidak dapat dibeli
-        foreach (['ADD-AUTO', 'ADD-API', 'CAP-STAFF', 'CAP-STORAGE', 'CAP-API', 'CAP-TRANSACTION'] as $code) {
+        // 15. Add-on tidak aktif / belum siap / belum dijual tidak dapat dibeli
+        foreach (['ADD-MKT', 'ADD-AUTO', 'ADD-API', 'CAP-API'] as $code) {
             $threw = false;
             try {
                 $this->billing->createAddonPurchaseInvoice($tenantId, [['addon_code' => $code, 'quantity' => 1]]);

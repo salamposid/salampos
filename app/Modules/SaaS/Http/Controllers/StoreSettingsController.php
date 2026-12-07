@@ -565,7 +565,7 @@ class StoreSettingsController
         $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
-            'duration_months' => ['required', 'integer', 'in:1,3,6,12,24,36'],
+            'duration_months' => ['required', 'integer', 'in:1,12'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
@@ -611,55 +611,28 @@ class StoreSettingsController
 
     private function buildActiveBillingTiers(float $priceMonthly, float $priceYearly, ?array $rawTiers): array
     {
-        $labels = [1 => '1 Bulan', 3 => '3 Bulan', 6 => '6 Bulan', 12 => '1 Tahun', 24 => '2 Tahun', 36 => '3 Tahun'];
-        $defaults = [
-            1 => ['p', 0, true],
-            3 => ['p', 5, true],
-            6 => ['p', 10, true],
-            12 => [($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? 'f' : 'p', ($priceMonthly > 0 && $priceYearly > 0 && $priceYearly < $priceMonthly * 12) ? round($priceYearly) : 20, true],
-            24 => ['p', 25, true],
-            36 => ['p', 30, true],
+        $monthlyFinal = round($priceMonthly);
+        $yearlyNormal = round($priceMonthly * 12);
+        $yearlyFinal = $priceYearly > 0 ? round($priceYearly) : $yearlyNormal;
+
+        return [
+            [
+                'months' => 1,
+                'label' => 'Bulanan (1 Bulan)',
+                'normal_price' => $monthlyFinal,
+                'final_price' => $monthlyFinal,
+                'savings_amount' => 0,
+                'savings_percent' => 0,
+            ],
+            [
+                'months' => 12,
+                'label' => 'Tahunan (12 Bulan)',
+                'normal_price' => $yearlyNormal,
+                'final_price' => $yearlyFinal,
+                'savings_amount' => 0,
+                'savings_percent' => 0,
+            ],
         ];
-
-        $byMonths = [];
-        if ($rawTiers) {
-            foreach ($rawTiers as $t) {
-                if (is_array($t) && array_is_list($t) && count($t) >= 3) {
-                    $m = (int) $t[0];
-                    $byMonths[$m] = [$t[1] === 'f' ? 'f' : 'p', max(0, (float) $t[2]), isset($t[3]) ? (bool) $t[3] : true];
-                } elseif (is_array($t)) {
-                    $m = (int) ($t['months'] ?? 0);
-                    $byMonths[$m] = [($t['discount_type'] ?? '') === 'fixed_price' ? 'f' : 'p', max(0, (float) ($t['discount_value'] ?? 0)), array_key_exists('is_active', $t) ? (bool) $t['is_active'] : true];
-                }
-            }
-        }
-
-        $out = [];
-        foreach ([1, 3, 6, 12, 24, 36] as $m) {
-            [$type, $val, $active] = $byMonths[$m] ?? $defaults[$m];
-            if ($m > 1 && !$active) {
-                continue;
-            }
-            $normal = round($priceMonthly * $m);
-            if ($m === 1) {
-                $final = $normal;
-            } elseif ($type === 'f') {
-                $final = $normal > 0 ? min($normal, round($val)) : round($val);
-            } else {
-                $final = round($normal * (1 - min(100, max(0, $val)) / 100));
-            }
-            $savings = max(0, $normal - $final);
-            $out[] = [
-                'months' => $m,
-                'label' => $labels[$m],
-                'normal_price' => $normal,
-                'final_price' => $final,
-                'savings_amount' => $savings,
-                'savings_percent' => $normal > 0 ? round(($savings / $normal) * 100, 1) : 0,
-            ];
-        }
-
-        return $out;
     }
 
     public function storeBranch(Request $request, TenantEntitlementService $entitlementService): JsonResponse
@@ -687,6 +660,14 @@ class StoreSettingsController
                 errorCode: $quotaErr['code']
             );
         }
+        if ($whQuotaErr = $entitlementService->checkQuota($tenantId, 'warehouses')) {
+            return ApiResponse::error(
+                title: $whQuotaErr['title'],
+                message: $whQuotaErr['message'],
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: $whQuotaErr['code']
+            );
+        }
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'branch_code' => ['nullable', 'string', 'max:50'],
@@ -704,34 +685,66 @@ class StoreSettingsController
             ? strtoupper(trim($validated['branch_code']))
             : 'BR-' . strtoupper(Str::random(5));
 
-        $id = DB::table('branches')->insertGetId([
-            'tenant_id' => $tenantId,
-            'branch_code' => $code,
-            'name' => trim($validated['name']),
-            'branch_type' => $validated['branch_type'] ?? 'store',
-            'phone' => $validated['phone'] ?? null,
-            'email' => $validated['email'] ?? null,
-            'address' => $validated['address'] ?? null,
-            'timezone' => 'Asia/Jakarta',
-            'is_main_branch' => (bool) ($validated['is_main_branch'] ?? false),
-            'status' => $validated['status'] ?? 'active',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        $id = DB::transaction(function () use ($tenantId, $validated, $code, $request) {
+            $branchStatus = $validated['status'] ?? 'active';
+            $branchId = DB::table('branches')->insertGetId([
+                'tenant_id' => $tenantId,
+                'branch_code' => $code,
+                'name' => trim($validated['name']),
+                'branch_type' => $validated['branch_type'] ?? 'store',
+                'phone' => $validated['phone'] ?? null,
+                'email' => $validated['email'] ?? null,
+                'address' => $validated['address'] ?? null,
+                'timezone' => 'Asia/Jakarta',
+                'is_main_branch' => (bool) ($validated['is_main_branch'] ?? false),
+                'status' => $branchStatus,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
 
-        // Otomatis buatkan gudang default untuk cabang baru agar siap untuk stok & POS
-        DB::table('warehouses')->insert([
-            'tenant_id' => $tenantId,
-            'branch_id' => $id,
-            'warehouse_code' => 'WH-' . $code,
-            'name' => 'Gudang ' . trim($validated['name']),
-            'warehouse_type' => 'sales',
-            'address' => $validated['address'] ?? null,
-            'is_default' => false,
-            'status' => ($validated['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+            // Otomatis buatkan gudang default + relasi branch_warehouse agar cabang baru langsung siap untuk POS
+            $warehouseStatus = $branchStatus === 'inactive' ? 'inactive' : 'active';
+            $warehouseId = DB::table('warehouses')->insertGetId([
+                'tenant_id' => $tenantId,
+                'branch_id' => $branchId,
+                'warehouse_code' => 'WH-' . $code,
+                'name' => 'Gudang ' . trim($validated['name']),
+                'warehouse_type' => 'sales',
+                'address' => $validated['address'] ?? null,
+                'is_default' => false,
+                'status' => $warehouseStatus,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            if (Schema::hasTable('branch_warehouse')) {
+                DB::table('branch_warehouse')->insert([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'warehouse_id' => $warehouseId,
+                    'is_default' => true,
+                    'status' => $warehouseStatus,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            if ($request->user() && Schema::hasTable('user_warehouse_access')) {
+                DB::table('user_warehouse_access')->updateOrInsert(
+                    [
+                        'tenant_id' => $tenantId,
+                        'user_id' => $request->user()->id,
+                        'warehouse_id' => $warehouseId,
+                    ],
+                    [
+                        'updated_at' => now(),
+                        'created_at' => now(),
+                    ]
+                );
+            }
+
+            return $branchId;
+        });
 
         $branchMeta = $this->getJsonSetting($tenantId, 'branch_managers_meta', []);
         $branchMeta[(string) $id] = [
@@ -1083,7 +1096,32 @@ class StoreSettingsController
         }
         $user->update($update);
 
-        if (!empty($validated['password']) || $validated['status'] === 'inactive') {
+        // Sinkronkan user_role_assignments agar perubahan role tidak tertutup assignment lama
+        if (Schema::hasTable('user_role_assignments') && Schema::hasTable('roles')) {
+            DB::table('user_role_assignments')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->delete();
+
+            $targetRoleId = DB::table('roles')
+                ->where('tenant_id', $tenantId)
+                ->where('name', $newRole)
+                ->value('id');
+
+            if ($targetRoleId) {
+                DB::table('user_role_assignments')->insert([
+                    'tenant_id' => $tenantId,
+                    'user_id' => $user->id,
+                    'role_id' => $targetRoleId,
+                    'branch_id' => !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null,
+                    'assigned_by' => $authUser?->id,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
+        if (!empty($validated['password']) || $validated['status'] === 'inactive' || $oldRole !== $newRole) {
             $user->tokens()->delete();
         }
 

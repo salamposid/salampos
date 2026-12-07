@@ -53,13 +53,15 @@ class CashierShiftService
                 ->lockForUpdate()
                 ->first();
 
-            // Cek apakah user atau register sudah memiliki shift yang berstatus 'open' dengan row lock
+            // Cek apakah user sudah punya shift open di cabang MANAPUN (1 shift/user lintas cabang) atau register sedang dipakai — BF-SHIFT-001
             $existingShift = CashierShift::where('tenant_id', $tenantId)
-                ->where('branch_id', $branchId)
                 ->where('status', 'open')
-                ->where(function ($q) use ($userId, $cashRegisterId) {
+                ->where(function ($q) use ($userId, $branchId, $cashRegisterId) {
                     $q->where('user_id', $userId)
-                      ->orWhere('cash_register_id', $cashRegisterId);
+                      ->orWhere(function ($rq) use ($branchId, $cashRegisterId) {
+                          $rq->where('branch_id', $branchId)
+                             ->where('cash_register_id', $cashRegisterId);
+                      });
                 })
                 ->lockForUpdate()
                 ->first();
@@ -136,6 +138,8 @@ class CashierShiftService
                 throw new RuntimeException("Shift kasir #{$shift->shift_number} sudah ditutup.");
             }
 
+            $this->assertShiftAuthorized($tenantId, $shift, $userId);
+
             $movement = CashMovement::create([
                 'tenant_id' => $tenantId,
                 'cashier_shift_id' => $shiftId,
@@ -166,13 +170,15 @@ class CashierShiftService
         int $tenantId,
         int $shiftId,
         float $actualCash,
-        ?string $notes = null
+        ?string $notes = null,
+        ?int $actorUserId = null
     ): CashierShift {
         return DB::transaction(function () use (
             $tenantId,
             $shiftId,
             $actualCash,
-            $notes
+            $notes,
+            $actorUserId
         ) {
             $shift = CashierShift::where('tenant_id', $tenantId)
                 ->where('id', $shiftId)
@@ -181,6 +187,10 @@ class CashierShiftService
 
             if ($shift->status !== 'open') {
                 throw new RuntimeException("Shift kasir #{$shift->shift_number} sudah tidak berstatus open.");
+            }
+
+            if ($actorUserId !== null) {
+                $this->assertShiftAuthorized($tenantId, $shift, $actorUserId);
             }
 
             // Hitung mutasi kas masuk/keluar
@@ -194,27 +204,37 @@ class CashierShiftService
                 ->where('type', 'cash_out')
                 ->sum('amount');
 
-            // Hitung total penjualan tunai dan non-tunai di shift ini
+            // Hitung total penjualan valid di shift ini
             $sales = Sale::where('tenant_id', $tenantId)
                 ->where('cashier_shift_id', $shiftId)
-                ->where('status', 'completed')
+                ->whereIn('status', ['completed', 'partially_returned', 'returned'])
                 ->get();
 
             $totalSalesAmount = (float) $sales->sum('grand_total');
 
-            // Hitung expected cash: opening + cash_sales + cash_in - cash_out
-            // Ambil pembayaran tunai
-            $cashPayments = DB::table('payment_allocations as pa')
+            // Ambil pembayaran tunai dari transaksi valid (bukan void) — BF-SHIFT-001
+            $cashPayments = (float) DB::table('payment_allocations as pa')
                 ->join('payments as p', 'pa.payment_id', '=', 'p.id')
                 ->join('payment_methods as pm', 'p.payment_method_id', '=', 'pm.id')
                 ->join('sales as s', 'pa.allocatable_id', '=', 's.id')
+                ->where('pa.tenant_id', $tenantId)
                 ->where('pa.allocatable_type', 'sale')
                 ->where('s.cashier_shift_id', $shiftId)
+                ->whereIn('s.status', ['completed', 'partially_returned', 'returned'])
                 ->where('pm.is_cash', true)
                 ->where('p.status', 'completed')
                 ->sum('pa.amount');
 
-            $expectedCash = (float) $shift->opening_cash + (float) $cashPayments + $cashInTotal - $cashOutTotal;
+            // Kurangi refund tunai untuk penjualan di shift ini agar expected_cash tidak menyebabkan selisih kurang palsu (BF-SHIFT-001)
+            $cashRefundsTotal = (float) DB::table('payment_refunds as pr')
+                ->join('sales as s', 's.id', '=', 'pr.sale_id')
+                ->where('pr.tenant_id', $tenantId)
+                ->where('s.cashier_shift_id', $shiftId)
+                ->where('pr.refund_method', 'cash')
+                ->where('pr.status', 'completed')
+                ->sum('pr.refund_amount');
+
+            $expectedCash = (float) $shift->opening_cash + $cashPayments + $cashInTotal - $cashOutTotal - $cashRefundsTotal;
             $cashDifference = $actualCash - $expectedCash;
 
             $shift->closed_at = Carbon::now();
@@ -222,6 +242,7 @@ class CashierShiftService
             $shift->actual_cash = $actualCash;
             $shift->cash_difference = $cashDifference;
             $shift->total_sales_amount = $totalSalesAmount;
+            $shift->total_refunds_amount = $cashRefundsTotal;
             $shift->status = 'closed';
             if ($notes) {
                 $shift->notes = $shift->notes ? $shift->notes . "\n" . $notes : $notes;
@@ -230,6 +251,38 @@ class CashierShiftService
 
             return $shift;
         });
+    }
+
+    /**
+     * Validasi otorisasi mutasi/tutup shift: hanya pemilik shift atau owner/admin/supervisor cabang (BF-SHIFT-001).
+     */
+    protected function assertShiftAuthorized(int $tenantId, CashierShift $shift, int $userId): void
+    {
+        $user = \App\Models\User::find($userId);
+        if (!$user || !$user->canAccessBranch((int) $shift->branch_id, $tenantId)) {
+            throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                'Anda tidak memiliki akses pada cabang shift kasir ini.'
+            );
+        }
+
+        if ((int) $shift->user_id === $userId) {
+            return;
+        }
+
+        $isSupervisor = in_array(strtolower((string) $user->role), ['super_admin', 'owner', 'admin', 'supervisor'], true)
+            || DB::table('tenants')->where('id', $tenantId)->where('owner_user_id', $userId)->exists()
+            || DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $tenantId)
+                ->where('ura.user_id', $userId)
+                ->whereIn('r.name', ['owner', 'admin', 'supervisor', 'manager'])
+                ->exists();
+
+        if (!$isSupervisor) {
+            throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(
+                'Hanya pemilik shift atau Supervisor/Admin yang dapat memproses shift kasir ini.'
+            );
+        }
     }
 
     /**

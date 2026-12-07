@@ -542,7 +542,7 @@ class TenantReportsController extends Controller
         $q = DB::table('sales as s')
             ->leftJoin('branches as b', 'b.id', '=', 's.branch_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed');
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned']);
         $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($q, 's.branch_id', $branchIds);
         if ($warehouseId !== null && $warehouseId > 0) {

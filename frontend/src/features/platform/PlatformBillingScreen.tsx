@@ -1410,12 +1410,8 @@ export const PlatformBillingScreen: React.FC = () => {
                     onChange={(e) => setNewInvMonths(Number(e.target.value))}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl"
                   >
-                    <option value={1}>1 Bulan</option>
-                    <option value={3}>3 Bulan</option>
-                    <option value={6}>6 Bulan</option>
-                    <option value={12}>1 Tahun</option>
-                    <option value={24}>2 Tahun</option>
-                    <option value={36}>3 Tahun</option>
+                    <option value={1}>Bulanan (1 Bulan)</option>
+                    <option value={12}>Tahunan (12 Bulan)</option>
                   </select>
                 </div>
                 <div>

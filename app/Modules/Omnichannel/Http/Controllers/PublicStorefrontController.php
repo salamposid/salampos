@@ -431,4 +431,122 @@ class PublicStorefrontController extends Controller
         $decoded = json_decode((string) $row->setting_value, true);
         return is_array($decoded) ? array_merge($defaults, $decoded) : $defaults;
     }
+
+    /**
+     * Lacak Status Pesanan Toko Online Publik (BF-ECOM-002)
+     * GET /api/v2/omnichannel/public/store/{slug}/orders/{orderNumber}?phone=...
+     */
+    public function trackOrder(Request $request, string $slug, string $orderNumber): JsonResponse
+    {
+        $store = OnlineStore::withoutGlobalScopes()
+            ->where('slug', $slug)
+            ->first();
+
+        if (!$store) {
+            return ApiResponse::error('Toko Tidak Ditemukan', 'Storefront tidak ditemukan atau sedang nonaktif.', 404, 'ERR_STORE_NOT_FOUND');
+        }
+
+        if ($entitlementErr = $this->ensureStorefrontEntitled($store)) {
+            return $entitlementErr;
+        }
+
+        $phoneInput = preg_replace('/\D+/', '', (string) $request->query('phone', ''));
+        if (strlen($phoneInput) < 4) {
+            return ApiResponse::error('Verifikasi Nomor Telepon', 'Masukkan minimal 4 digit terakhir nomor telepon pemesan untuk melacak pesanan.', 422, 'ERR_PHONE_VERIFICATION_REQUIRED');
+        }
+
+        $order = DB::table('sales_orders')
+            ->where('tenant_id', $store->tenant_id)
+            ->where('order_number', $orderNumber)
+            ->first();
+
+        if (!$order) {
+            return ApiResponse::error('Pesanan Tidak Ditemukan', 'Nomor pesanan tidak ditemukan pada toko ini.', 404, 'ERR_ORDER_NOT_FOUND');
+        }
+
+        $orderPhoneDigits = preg_replace('/\D+/', '', (string) ($order->customer_phone ?? ''));
+        if ($orderPhoneDigits === '' || !str_ends_with($orderPhoneDigits, substr($phoneInput, -4))) {
+            return ApiResponse::error('Verifikasi Gagal', 'Nomor telepon tidak cocok dengan data pemesan.', 403, 'ERR_PHONE_MISMATCH');
+        }
+
+        $items = DB::table('sales_order_items')
+            ->where('sales_order_id', $order->id)
+            ->select('product_name', 'variant_name', 'sku', 'quantity', 'unit_price', 'subtotal')
+            ->get();
+
+        return ApiResponse::success([
+            'order_number' => $order->order_number,
+            'status' => $order->status,
+            'order_date' => $order->created_at,
+            'customer_name' => $order->customer_name,
+            'subtotal' => (float) $order->subtotal,
+            'discount_amount' => (float) $order->discount_amount,
+            'tax_amount' => (float) $order->tax_amount,
+            'shipping_cost' => (float) $order->shipping_cost,
+            'grand_total' => (float) $order->grand_total,
+            'notes' => $order->notes,
+            'items' => $items,
+        ], 'Status pesanan berhasil diambil.');
+    }
+
+    /**
+     * Unggah Bukti Pembayaran Pesanan Toko Online Publik (BF-ECOM-002)
+     * POST /api/v2/omnichannel/public/store/{slug}/orders/{orderNumber}/payment-proof
+     */
+    public function uploadPaymentProof(Request $request, string $slug, string $orderNumber): JsonResponse
+    {
+        $store = OnlineStore::withoutGlobalScopes()
+            ->where('slug', $slug)
+            ->first();
+
+        if (!$store) {
+            return ApiResponse::error('Toko Tidak Ditemukan', 'Storefront tidak ditemukan atau sedang nonaktif.', 404, 'ERR_STORE_NOT_FOUND');
+        }
+
+        if ($entitlementErr = $this->ensureStorefrontEntitled($store)) {
+            return $entitlementErr;
+        }
+
+        $validated = $request->validate([
+            'customer_phone' => ['required', 'string', 'min:4', 'max:30'],
+            'sender_name' => ['required', 'string', 'max:120'],
+            'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
+        ]);
+
+        $order = DB::table('sales_orders')
+            ->where('tenant_id', $store->tenant_id)
+            ->where('order_number', $orderNumber)
+            ->first();
+
+        if (!$order) {
+            return ApiResponse::error('Pesanan Tidak Ditemukan', 'Nomor pesanan tidak ditemukan pada toko ini.', 404, 'ERR_ORDER_NOT_FOUND');
+        }
+
+        if ($order->status !== 'pending') {
+            return ApiResponse::error('Pesanan Sudah Diproses', "Pesanan berstatus '{$order->status}' tidak dapat menerima bukti bayar baru.", 422, 'ERR_ORDER_NOT_PENDING');
+        }
+
+        $phoneInput = preg_replace('/\D+/', '', (string) $validated['customer_phone']);
+        $orderPhoneDigits = preg_replace('/\D+/', '', (string) ($order->customer_phone ?? ''));
+        if ($orderPhoneDigits === '' || strlen($phoneInput) < 4 || !str_ends_with($orderPhoneDigits, substr($phoneInput, -4))) {
+            return ApiResponse::error('Verifikasi Gagal', 'Nomor telepon tidak cocok dengan data pemesan.', 403, 'ERR_PHONE_MISMATCH');
+        }
+
+        $path = $request->file('proof')->store("storefront_proofs/tenant_{$store->tenant_id}", 'local');
+        $proofNote = "[Bukti Bayar Diunggah oleh {$validated['sender_name']}: {$path}]";
+        $mergedNotes = trim(($order->notes ? $order->notes . ' | ' : '') . $proofNote);
+
+        DB::table('sales_orders')
+            ->where('id', $order->id)
+            ->update([
+                'notes' => $mergedNotes,
+                'updated_at' => now(),
+            ]);
+
+        return ApiResponse::success([
+            'order_number' => $order->order_number,
+            'proof_uploaded' => true,
+            'sender_name' => $validated['sender_name'],
+        ], 'Bukti pembayaran berhasil diunggah dan menunggu verifikasi kasir/admin toko.');
+    }
 }

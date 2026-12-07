@@ -502,10 +502,8 @@ class LandingPageService
             'plans' => $plans,
             'addons' => $addons,
             'billing_tiers' => [
-                ['months' => 1, 'discountPct' => 0, 'label' => ['id' => '1 Bulan', 'en' => '1 Month']],
-                ['months' => 3, 'discountPct' => 5, 'label' => ['id' => '3 Bulan', 'en' => '3 Months']],
-                ['months' => 6, 'discountPct' => 10, 'label' => ['id' => '6 Bulan', 'en' => '6 Months']],
-                ['months' => 12, 'discountPct' => 20, 'label' => ['id' => '1 Tahun', 'en' => '1 Year']],
+                ['months' => 1, 'discountPct' => 0, 'label' => ['id' => 'Bulanan', 'en' => 'Monthly']],
+                ['months' => 12, 'discountPct' => 0, 'label' => ['id' => 'Tahunan', 'en' => 'Yearly']],
             ],
         ];
     }

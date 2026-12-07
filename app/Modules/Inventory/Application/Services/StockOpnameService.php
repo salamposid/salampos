@@ -259,7 +259,7 @@ class StockOpnameService
                         warehouseId: $stockCount->warehouse_id,
                         productVariantId: $item->product_variant_id,
                         quantity: $varianceQty,
-                        unitCost: $unitCost,
+                        unitCost: $unitCost > 0 ? $unitCost : null,
                         transactionType: 'stock_count_surplus',
                         referenceType: 'StockCount',
                         referenceId: $stockCount->id,
@@ -495,49 +495,11 @@ class StockOpnameService
             ->where('product_variant_id', $variantId)
             ->first();
 
-        if ($costBal && (float) $costBal->average_unit_cost > 0) {
-            return (float) $costBal->average_unit_cost;
+        if ($costBal && (float) $costBal->moving_average_cost > 0) {
+            return (float) $costBal->moving_average_cost;
         }
 
-        if (Schema::hasTable('inventory_fifo_layers')) {
-            $layerCost = DB::table('inventory_fifo_layers')
-                ->where('tenant_id', $tenantId)
-                ->where('warehouse_id', $warehouseId)
-                ->where('product_variant_id', $variantId)
-                ->where('unit_cost', '>', 0)
-                ->orderByDesc('id')
-                ->value('unit_cost');
-
-            if ($layerCost && (float) $layerCost > 0) {
-                return (float) $layerCost;
-            }
-        }
-
-        if (Schema::hasTable('inventory_transactions') && Schema::hasColumn('inventory_transactions', 'unit_cost')) {
-            $trxCost = DB::table('inventory_transactions')
-                ->where('tenant_id', $tenantId)
-                ->where('product_variant_id', $variantId)
-                ->where('unit_cost', '>', 0)
-                ->orderByDesc('id')
-                ->value('unit_cost');
-
-            if ($trxCost && (float) $trxCost > 0) {
-                return (float) $trxCost;
-            }
-        }
-
-        if (Schema::hasTable('goods_receipt_items')) {
-            $grCost = DB::table('goods_receipt_items')
-                ->where('product_variant_id', $variantId)
-                ->where('unit_cost', '>', 0)
-                ->orderByDesc('id')
-                ->value('unit_cost');
-
-            if ($grCost && (float) $grCost > 0) {
-                return (float) $grCost;
-            }
-        }
-
-        return 0.0;
+        return (float) (app(\App\Modules\Inventory\Application\Services\MovingAverageCostService::class)
+            ->resolveReferenceUnitCost($tenantId, $warehouseId, $variantId) ?? 0.0);
     }
 }

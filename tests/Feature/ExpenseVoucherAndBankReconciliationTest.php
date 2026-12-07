@@ -134,6 +134,15 @@ class ExpenseVoucherAndBankReconciliationTest extends TestCase
      */
     public function test_can_create_bank_reconciliation(): void
     {
+        $featId = DB::table('features')->where('feature_key', 'accounting.bank_reconciliation')->value('id');
+        if ($featId) {
+            DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                ['tenant_id' => $this->tenantId, 'feature_id' => $featId, 'target_key' => 'accounting.bank_reconciliation'],
+                ['override_type' => 'feature_grant', 'reason' => 'Test bank rec', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+            );
+            \Illuminate\Support\Facades\Cache::flush();
+        }
+
         $account = DB::table('financial_accounts')
             ->where('tenant_id', $this->tenantId)
             ->first();

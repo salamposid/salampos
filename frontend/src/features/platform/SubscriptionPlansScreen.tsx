@@ -52,12 +52,8 @@ const formatThousand = (val: string | number) => {
 const parseThousand = (val: string) => Number(val.replace(/\D/g, '') || 0);
 
 const DEFAULT_TIERS: BillingTier[] = [
-  { months: 1, label: '1 Bulan', discount_type: 'percent', discount_value: 0, is_active: true },
-  { months: 3, label: '3 Bulan', discount_type: 'percent', discount_value: 5, is_active: true },
-  { months: 6, label: '6 Bulan', discount_type: 'percent', discount_value: 10, is_active: true },
-  { months: 12, label: '1 Tahun', discount_type: 'percent', discount_value: 20, is_active: true },
-  { months: 24, label: '2 Tahun', discount_type: 'percent', discount_value: 25, is_active: true },
-  { months: 36, label: '3 Tahun', discount_type: 'percent', discount_value: 30, is_active: true },
+  { months: 1, label: 'Bulanan (1 Bulan)', discount_type: 'fixed_price', discount_value: 0, is_active: true },
+  { months: 12, label: 'Tahunan (12 Bulan)', discount_type: 'fixed_price', discount_value: 0, is_active: true },
 ];
 
 export const SubscriptionPlansScreen: React.FC = () => {

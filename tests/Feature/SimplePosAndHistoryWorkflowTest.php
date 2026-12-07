@@ -46,6 +46,20 @@ class SimplePosAndHistoryWorkflowTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         DB::table('tenant_settings')->insert([
             'tenant_id' => $tenantId,
             'setting_key' => 'experience_settings',
@@ -378,7 +392,7 @@ class SimplePosAndHistoryWorkflowTest extends TestCase
                 ]],
             ])
             ->assertStatus(422)
-            ->assertJsonPath('error_code', 'ERR_POS_CHECKOUT_REJECTED');
+            ->assertJsonPath('error_code', 'ERR_VALIDATION_FAILED');
     }
 
     public function test_4_double_click_idempotency_and_require_open_shift_still_enforced(): void

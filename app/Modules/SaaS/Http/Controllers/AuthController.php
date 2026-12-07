@@ -33,7 +33,7 @@ class AuthController
             'business_type' => ['nullable', 'in:retail,fnb,pharmacy,wholesale'],
             'city' => ['nullable', 'string', 'max:100'],
             'experience_mode' => ['nullable', 'string', Rule::in(ExperienceConfigurationService::VALID_MODES)],
-            'plan_code' => ['nullable', 'in:trial,starter,pro'],
+            'plan_code' => ['nullable', 'string', 'max:50'],
             'device_identifier' => ['nullable', 'string', 'max:100'],
         ]);
 

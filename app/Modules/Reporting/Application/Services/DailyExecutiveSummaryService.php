@@ -45,8 +45,8 @@ class DailyExecutiveSummaryService
             }
         }
 
-        // 1. Dapatkan agregasi analitik penjualan
-        $dashboard = $this->analyticsService->getExecutiveDashboard($tenantId, $branchId, $date);
+        // 1. Dapatkan agregasi analitik penjualan (period='custom' agar targetDate historis akurat — BF-RPT-003)
+        $dashboard = $this->analyticsService->getExecutiveDashboard($tenantId, $branchId, $date, 'custom');
 
         // 2. Info Tenant & Cabang
         $tenant = DB::table('tenants')->where('id', $tenantId)->first();
@@ -64,7 +64,7 @@ class DailyExecutiveSummaryService
         }
 
         $shifts = $shiftsQuery->get();
-        $totalClosingCash = (float) $shifts->sum('closing_cash_actual');
+        $totalClosingCash = (float) $shifts->sum('actual_cash');
         $totalCashDifference = (float) $shifts->sum('cash_difference');
         $shiftCount = $shifts->count();
 

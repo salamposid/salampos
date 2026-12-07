@@ -22,6 +22,8 @@ Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->gr
         Route::get('/orders', [ProcurementController::class, 'orders']);
         Route::post('/orders', [ProcurementController::class, 'createOrder']);
         Route::get('/orders/{id}', [ProcurementController::class, 'showOrder']);
+        Route::post('/orders/{id}/approve', [ProcurementController::class, 'approveOrder'])->whereNumber('id');
+        Route::post('/orders/{id}/cancel', [ProcurementController::class, 'cancelOrder'])->whereNumber('id');
     });
 
     Route::middleware('feature:procurement.goods_receipt')->group(function () {

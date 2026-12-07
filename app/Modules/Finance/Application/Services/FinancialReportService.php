@@ -235,10 +235,38 @@ class FinancialReportService
             $totalEquity += $balance;
         }
 
+        // Hitung Akumulasi Laba/Rugi Tahun-Tahun Sebelumnya yang belum ditutup ke Laba Ditahan (BF-FIN-001)
+        // Menjamin Neraca tetap seimbang (Assets = Liabilities + Equity) lintas tahun buku.
+        $yearStartStr = $asOf->copy()->startOfYear()->toDateString();
+        $priorRevExpQuery = JournalEntryLine::withoutGlobalScopes()
+            ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
+            ->join('chart_of_accounts', 'journal_entry_lines.account_id', '=', 'chart_of_accounts.id')
+            ->where('journal_entry_lines.tenant_id', $tenantId)
+            ->where('journal_entries.status', 'posted')
+            ->where('journal_entries.entry_date', '<', $yearStartStr)
+            ->whereIn('chart_of_accounts.type', ['revenue', 'expense']);
+
+        if ($branchId) {
+            $priorRevExpQuery->where('journal_entry_lines.branch_id', $branchId);
+        }
+
+        $priorCredit = (float) (clone $priorRevExpQuery)->sum('journal_entry_lines.credit');
+        $priorDebit = (float) (clone $priorRevExpQuery)->sum('journal_entry_lines.debit');
+        $priorYearsEarnings = round($priorCredit - $priorDebit, 2);
+
+        if (abs($priorYearsEarnings) >= 0.01) {
+            $equity[] = [
+                'account_code' => '3-PRIOR-PROFIT',
+                'account_name' => 'Akumulasi Laba Tahun Lalu (Belum Ditutup)',
+                'amount' => $priorYearsEarnings,
+            ];
+            $totalEquity += $priorYearsEarnings;
+        }
+
         // Hitung Laba/Rugi Bersih berjalan yang otomatis menambah ekuitas
         $pl = $this->getProfitAndLoss(
             tenantId: $tenantId,
-            startDate: $asOf->copy()->startOfYear()->toDateString(),
+            startDate: $yearStartStr,
             endDate: $asOf->toDateString(),
             branchId: $branchId
         );

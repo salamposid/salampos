@@ -15,8 +15,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::post('/shifts/cash-movement', [PosCashierController::class, 'cashMovement'])->middleware('feature:pos.shift_management');
     Route::post('/shifts/close', [PosCashierController::class, 'closeShift'])->middleware('feature:pos.shift_management');
     Route::get('/shifts/current', [PosCashierController::class, 'currentShift'])->middleware('feature:pos.shift_management');
+    Route::get('/registers', [PosCashierController::class, 'registers'])->middleware('feature:pos.shift_management');
     Route::post('/checkout', [PosCashierController::class, 'checkout'])->middleware('feature:pos.cashier_checkout');
     Route::get('/history', [PosCashierController::class, 'history'])->middleware('feature:pos.sales_history');
+    Route::post('/sales/{id}/void', [PosCashierController::class, 'voidSale'])
+        ->whereNumber('id')
+        ->middleware(['role:owner,admin,supervisor', 'feature:pos.sales_history']);
     Route::get('/payment-methods', [PosCashierController::class, 'paymentMethods'])->middleware('feature:pos.cashier_checkout');
     Route::get('/warehouses', [PosCashierController::class, 'warehouses'])->middleware('feature:pos.cashier_checkout');
 

@@ -58,7 +58,7 @@ class CapacityMeteringAndEnforcementTest extends TestCase
         return $user;
     }
 
-    private function createTenant(string $planCode = 'PRO'): int
+    private function createTenant(string $planCode = 'BUSINESS'): int
     {
         $now = now();
         $plan = SubscriptionPlan::where('code', $planCode)->firstOrFail();
@@ -90,8 +90,8 @@ class CapacityMeteringAndEnforcementTest extends TestCase
 
     public function test_1_and_2_cap_staff_isolates_tenants_excludes_inactive_and_enforces_reactivation_and_role_switch(): void
     {
-        $tenantA = $this->createTenant('PRO');
-        $tenantB = $this->createTenant('PRO');
+        $tenantA = $this->createTenant('BUSINESS');
+        $tenantB = $this->createTenant('BUSINESS');
 
         // Beri tenant A batas max_staff = 1
         TenantEntitlementOverride::create([
@@ -134,7 +134,7 @@ class CapacityMeteringAndEnforcementTest extends TestCase
         Storage::fake('public');
         Storage::fake('local');
 
-        $tenantId = $this->createTenant('PRO');
+        $tenantId = $this->createTenant('BUSINESS');
         $owner = $this->createUser('owner', $tenantId, 'active');
 
         // Simpan file produk 150 KB (public) + file KYC reseller (local) dan pastikan rekonsiliasi menghitung tepat 1x
@@ -171,7 +171,7 @@ class CapacityMeteringAndEnforcementTest extends TestCase
 
     public function test_4_and_5_cap_transaction_and_api_monthly_metering_enforcement_and_reconciliation(): void
     {
-        $tenantId = $this->createTenant('PRO');
+        $tenantId = $this->createTenant('BUSINESS');
 
         // Transaksi bulanan: konsumsi 2 transaksi dengan batas 2 -> ke-3 ditolak
         $this->meteringService->consumeTransactionQuota($tenantId, 2);
@@ -217,7 +217,7 @@ class CapacityMeteringAndEnforcementTest extends TestCase
 
     public function test_6_platform_reconcile_endpoint_requires_super_admin_and_returns_quota_status(): void
     {
-        $tenantId = $this->createTenant('PRO');
+        $tenantId = $this->createTenant('BUSINESS');
         $support = $this->createUser('platform_support');
         $superAdmin = $this->createUser('super_admin');
 
@@ -234,7 +234,7 @@ class CapacityMeteringAndEnforcementTest extends TestCase
     public function test_7_safe_file_replacement_and_check_quota_delegation(): void
     {
         Storage::fake('public');
-        $tenantId = $this->createTenant('PRO');
+        $tenantId = $this->createTenant('BUSINESS');
         $owner = $this->createUser('owner', $tenantId, 'active');
 
         // Upload logo 1 lalu ganti logo 2 -> file lama terhapus & counter konsisten dengan rekonsiliasi
@@ -284,8 +284,8 @@ class CapacityMeteringAndEnforcementTest extends TestCase
         Storage::fake('public');
         Storage::fake('local');
 
-        $tenantA = $this->createTenant('PRO');
-        $tenantB = $this->createTenant('PRO');
+        $tenantA = $this->createTenant('BUSINESS');
+        $tenantB = $this->createTenant('BUSINESS');
 
         Storage::disk('public')->put("tenants/{$tenantA}/products/a.jpg", str_repeat('A', 4096));
         Storage::disk('public')->put("tenants/{$tenantB}/products/b.jpg", str_repeat('B', 8192));
@@ -335,10 +335,10 @@ class CapacityMeteringAndEnforcementTest extends TestCase
     {
         Cache::forget('capacity_reconcile:batch_cursor');
 
-        $this->createTenant('PRO');
-        $this->createTenant('PRO');
-        $this->createTenant('PRO');
-        $this->createTenant('PRO');
+        $this->createTenant('BUSINESS');
+        $this->createTenant('BUSINESS');
+        $this->createTenant('BUSINESS');
+        $this->createTenant('BUSINESS');
 
         $allTenantIds = DB::table('tenants')
             ->where('status', '!=', 'suspended')
@@ -353,19 +353,19 @@ class CapacityMeteringAndEnforcementTest extends TestCase
         $thirdId = $allTenantIds[2];
         $remainingIds = array_slice($allTenantIds, 2);
 
-        // 1. Run 1 berhenti karena batas waktu (maxSeconds = 0.05s) setelah memproses 2 tenant pertama
+        // 1. Run 1 berhenti karena batas waktu (maxSeconds = 0.08s) setelah memproses 2 tenant pertama
         $run1Order = [];
         $cursorInsideSecond = null;
         $run1 = $this->meteringService->reconcileAllTenantsInChunks(
             1,
-            0.05,
+            0.08,
             function (int $tid) use (&$run1Order, &$cursorInsideSecond, $secondId) {
                 if ($tid === $secondId) {
                     // Pastikan checkpoint belum maju ke $secondId saat $secondId masih diproses
                     $cursorInsideSecond = Cache::get('capacity_reconcile:batch_cursor');
                 }
                 $run1Order[] = $tid;
-                usleep(35_000);
+                usleep(45_000);
 
                 return ['status' => 'ok'];
             }
@@ -424,7 +424,7 @@ class CapacityMeteringAndEnforcementTest extends TestCase
     public function test_10_batch_level_lock_prevents_concurrent_batch_cursor_race(): void
     {
         Cache::forget('capacity_reconcile:batch_cursor');
-        $tenantId = $this->createTenant('PRO');
+        $tenantId = $this->createTenant('BUSINESS');
 
         // Simulasikan cursor yang sudah tersimpan dari batch sebelumnya
         Cache::forever('capacity_reconcile:batch_cursor', $tenantId);

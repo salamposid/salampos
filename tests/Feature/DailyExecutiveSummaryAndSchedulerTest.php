@@ -2,12 +2,15 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class DailyExecutiveSummaryAndSchedulerTest extends TestCase
 {
+    use DatabaseTransactions;
     protected string $token;
     protected int $tenantId = 1;
     protected int $branchId = 1;
@@ -16,8 +19,19 @@ class DailyExecutiveSummaryAndSchedulerTest extends TestCase
     {
         parent::setUp();
 
+        foreach (['reporting.scheduled_summary', 'reporting.center', 'reporting.inventory_reports', 'accounting.profit_loss', 'accounting.balance_sheet'] as $code) {
+            $featureId = DB::table('features')->where('feature_key', $code)->value('id');
+            if ($featureId) {
+                DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                    ['tenant_id' => $this->tenantId, 'override_type' => 'feature_grant', 'target_key' => $code],
+                    ['feature_id' => $featureId, 'is_active' => true, 'reason' => 'Test override', 'updated_at' => now(), 'created_at' => now()]
+                );
+            }
+        }
+        Cache::flush();
+
         $response = $this->postJson('/api/v2/auth/login', [
-            'email' => 'kasir@salampos.id',
+            'email' => 'owner@salampos.id',
             'password' => 'password123',
         ]);
 

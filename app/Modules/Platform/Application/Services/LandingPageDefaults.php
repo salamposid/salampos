@@ -295,7 +295,7 @@ class LandingPageDefaults
                 'content' => [
                     'id' => [
                         'eyebrow' => 'Skema Paket & Add-On Resmi',
-                        'title' => 'Harga transparan, hemat hingga 20% untuk langganan tahunan.',
+                        'title' => 'Harga transparan, pilih langganan bulanan atau tahunan.',
                         'subtitle' => 'Mulai dari uji coba gratis 30 hari. Tambah cabang, kasir, atau kapasitas produk kapan saja tanpa harus langsung naik paket.',
                         'popularTag' => 'Paling Populer untuk UMKM',
                         'addonTitle' => 'Kalkulator Kebutuhan Tambahan (Add-On Fleksibel)',

@@ -180,8 +180,19 @@ class GranularFeatureEnforcementTest extends TestCase
 
     public function test_multi_unit_and_tiered_pricing_granular_enforcement(): void
     {
-        $starter = $this->createTenantWithCatalog('STARTER');
-        $pro = $this->createTenantWithCatalog('PRO');
+        $starter = $this->createTenantWithCatalog('FREE');
+        $pro = $this->createTenantWithCatalog('STARTER');
+        foreach (['catalog.multi_unit', 'catalog.tiered_pricing'] as $fk) {
+            $feat = Feature::where('feature_key', $fk)->firstOrFail();
+            TenantEntitlementOverride::create([
+                'tenant_id' => $pro['tenantId'],
+                'override_type' => TenantEntitlementOverride::TYPE_FEATURE_GRANT,
+                'target_key' => $fk,
+                'feature_id' => $feat->id,
+                'reason' => 'Test mid-tier feature',
+                'is_active' => true,
+            ]);
+        }
 
         // A1 & B1. STARTER gets base unit & base price (min_qty=1 -> 5000 even when qty=10)
         $pricing = app(PricingEngineService::class);
@@ -259,7 +270,7 @@ class GranularFeatureEnforcementTest extends TestCase
 
     public function test_cash_rounding_and_multi_tax_rules_enforcement(): void
     {
-        $starter = $this->createTenantWithCatalog('STARTER');
+        $starter = $this->createTenantWithCatalog('FREE');
         $biz = $this->createTenantWithCatalog('BUSINESS');
 
         // C1 & C2. Revoke tax.cash_rounding -> cannot enable rounding_mode > 0, but rounding_mode = 0 succeeds
@@ -341,9 +352,20 @@ class GranularFeatureEnforcementTest extends TestCase
 
     public function test_inventory_reports_and_export_granular_enforcement(): void
     {
-        $starter = $this->createTenantWithCatalog('STARTER');
-        $pro = $this->createTenantWithCatalog('PRO');
+        $starter = $this->createTenantWithCatalog('FREE');
+        $pro = $this->createTenantWithCatalog('STARTER');
         $biz = $this->createTenantWithCatalog('BUSINESS');
+        foreach (['reporting.inventory_reports', 'reporting.csv_export'] as $fk) {
+            $feat = Feature::where('feature_key', $fk)->firstOrFail();
+            TenantEntitlementOverride::create([
+                'tenant_id' => $pro['tenantId'],
+                'override_type' => TenantEntitlementOverride::TYPE_FEATURE_GRANT,
+                'target_key' => $fk,
+                'feature_id' => $feat->id,
+                'reason' => 'Test mid-tier feature',
+                'is_active' => true,
+            ]);
+        }
 
         // E1, E2, E6. STARTER blocked from inventory_valuation, stock_card, turnover, critical, opname, transfers; sales_summary allowed
         Sanctum::actingAs($starter['owner'], ['*']);
@@ -381,9 +403,20 @@ class GranularFeatureEnforcementTest extends TestCase
 
     public function test_customer_specific_branch_pricing_and_executive_summary_export_gaps_closed(): void
     {
-        $starter = $this->createTenantWithCatalog('STARTER');
-        $pro = $this->createTenantWithCatalog('PRO');
+        $starter = $this->createTenantWithCatalog('FREE');
+        $pro = $this->createTenantWithCatalog('STARTER');
         $biz = $this->createTenantWithCatalog('BUSINESS');
+        foreach (['catalog.tiered_pricing', 'reporting.csv_export'] as $fk) {
+            $feat = Feature::where('feature_key', $fk)->firstOrFail();
+            TenantEntitlementOverride::create([
+                'tenant_id' => $pro['tenantId'],
+                'override_type' => TenantEntitlementOverride::TYPE_FEATURE_GRANT,
+                'target_key' => $fk,
+                'feature_id' => $feat->id,
+                'reason' => 'Test mid-tier feature',
+                'is_active' => true,
+            ]);
+        }
 
         $pricing = app(PricingEngineService::class);
 

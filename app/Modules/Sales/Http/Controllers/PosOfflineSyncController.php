@@ -40,6 +40,13 @@ class PosOfflineSyncController
             'transactions.*.customer_id' => ['sometimes', 'nullable', 'integer'],
             'transactions.*.recipient_id' => ['sometimes', 'nullable', 'integer'],
             'transactions.*.recipient_name' => ['sometimes', 'nullable', 'string', 'max:150'],
+            'transactions.*.order_type' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'transactions.*.redeem_points' => ['sometimes', 'nullable', 'numeric', 'min:0'],
+            'transactions.*.disable_rounding' => ['sometimes', 'boolean'],
+            'transactions.*.additional_charges' => ['sometimes', 'array'],
+            'transactions.*.table_id' => ['sometimes', 'nullable', 'integer'],
+            'transactions.*.table_number' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'transactions.*.approval_request_number' => ['sometimes', 'nullable', 'string', 'max:100'],
             'transactions.*.discount_amount' => ['sometimes', 'numeric', 'min:0'],
             'transactions.*.transaction_discount_amount' => ['sometimes', 'numeric', 'min:0'],
             'transactions.*.transaction_discount_percent' => ['sometimes', 'numeric', 'min:0', 'max:100'],
@@ -342,23 +349,46 @@ class PosOfflineSyncController
                         ]];
                     }
 
+                    // Jika shift kasir dari transaksi offline sudah ditutup sebelum jaringan pulih,
+                    // lepaskan cashier_shift_id dan catat penanda post-close variance agar sinkronisasi tidak gagal permanen (BF-POS-002)
+                    $effectiveShiftId = !empty($tx['cashier_shift_id']) ? (int) $tx['cashier_shift_id'] : null;
+                    $syncNotes = (string) ($tx['notes'] ?? 'Sinkronisasi Transaksi Offline POS');
+                    if ($effectiveShiftId !== null) {
+                        $shiftRow = DB::table('cashier_shifts')
+                            ->where('tenant_id', $tenantId)
+                            ->where('id', $effectiveShiftId)
+                            ->first(['id', 'shift_number', 'status']);
+                        if (!$shiftRow || $shiftRow->status !== 'open') {
+                            $closedTag = $shiftRow ? "Shift #{$shiftRow->shift_number} sudah ditutup" : "Shift #{$effectiveShiftId} tidak ditemukan";
+                            $syncNotes = trim("{$syncNotes} | [Post-Close Offline Sync: {$closedTag}]");
+                            $effectiveShiftId = null;
+                        }
+                    }
+
                     $sale = $this->posSalesService->checkout([
                         'tenant_id' => $tenantId,
                         'branch_id' => $txBranchId,
                         'warehouse_id' => $txWarehouseId,
                         'user_id' => $user->id,
                         'pos_terminal_id' => $terminalId,
-                        'cashier_shift_id' => $tx['cashier_shift_id'] ?? null,
+                        'cashier_shift_id' => $effectiveShiftId,
                         'customer_id' => $tx['customer_id'] ?? null,
                         'recipient_id' => $tx['recipient_id'] ?? null,
                         'recipient_name' => $tx['recipient_name'] ?? null,
+                        'redeem_points' => $tx['redeem_points'] ?? 0,
+                        'disable_rounding' => (bool) ($tx['disable_rounding'] ?? false),
+                        'additional_charges' => $tx['additional_charges'] ?? [],
+                        'table_id' => $tx['table_id'] ?? null,
+                        'table_number' => $tx['table_number'] ?? null,
+                        'approval_request_number' => $tx['approval_request_number'] ?? null,
                         'offline_sale_uuid' => $itemUuid,
-                        'order_type' => 'pos',
+                        'order_type' => !empty($tx['order_type']) ? (string) $tx['order_type'] : 'pos',
+                        'is_online_checkout' => false,
                         'items' => $tx['items'],
                         'payments' => $payments,
                         'transaction_discount_amount' => (float) ($tx['transaction_discount_amount'] ?? $tx['discount_amount'] ?? 0),
                         'transaction_discount_percent' => (float) ($tx['transaction_discount_percent'] ?? 0),
-                        'notes' => $tx['notes'] ?? 'Sinkronisasi Transaksi Offline POS',
+                        'notes' => $syncNotes,
                     ]);
 
                     DB::table('offline_sync_items')

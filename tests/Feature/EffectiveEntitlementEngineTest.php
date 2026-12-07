@@ -196,9 +196,10 @@ class EffectiveEntitlementEngineTest extends TestCase
         $baseBranches = $summary['max_branches']['base_plan'];
         $baseCashiers = $summary['max_cashiers']['base_plan'];
 
+        $baseStorage = $summary['max_storage_gb']['base_plan'];
         $this->assertSame($baseBranches + 1 + 2, $this->service->getQuota($tenantId, 'max_branches'));
         $this->assertSame($baseCashiers + 3, $this->service->getQuota($tenantId, 'max_cashiers'));
-        $this->assertSame(0, $this->service->getQuota($tenantId, 'max_storage_gb'));
+        $this->assertSame($baseStorage + 3 * 5, $this->service->getQuota($tenantId, 'max_storage_gb'));
 
         // Backward-compatible getEffectiveEntitlements() must reflect the combined max_branches
         $legacy = $this->service->getEffectiveEntitlements($tenantId);

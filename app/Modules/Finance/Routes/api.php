@@ -18,6 +18,7 @@ Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->gr
         Route::get('/journals', [AccountingController::class, 'getJournalEntries']);
         Route::get('/reports/trial-balance', [AccountingController::class, 'getTrialBalance']);
         Route::get('/reports/tax-rounding-summary', [AccountingController::class, 'getTaxAndRoundingSummary']);
+        Route::post('/periods/close', [AccountingController::class, 'closePeriod'])->middleware('role:owner,admin');
     });
 
     // Financial Reports
@@ -42,6 +43,8 @@ Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->gr
     Route::middleware('feature:accounting.expenses')->group(function () {
         Route::get('/expenses', [ExpenseController::class, 'expenses']);
         Route::post('/expenses', [ExpenseController::class, 'storeExpense']);
+        Route::post('/expenses/{id}/approve', [ExpenseController::class, 'approveExpense'])->whereNumber('id');
+        Route::post('/expenses/{id}/reject', [ExpenseController::class, 'rejectExpense'])->whereNumber('id');
         Route::get('/expense-categories', [ExpenseController::class, 'categories']);
     });
 

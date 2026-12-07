@@ -17,6 +17,17 @@ class PublicStorefrontTest extends TestCase
     {
         parent::setUp();
         $this->admin = User::where('email', 'admin@salampos.id')->firstOrFail();
+
+        foreach (['omnichannel.online_store', 'omnichannel.marketplace_sync'] as $fk) {
+            $fid = DB::table('features')->where('feature_key', $fk)->value('id');
+            if ($fid) {
+                DB::table('tenant_entitlement_overrides')->updateOrInsert(
+                    ['tenant_id' => $this->admin->tenant_id, 'feature_id' => $fid, 'target_key' => $fk],
+                    ['override_type' => 'feature_grant', 'reason' => 'Test storefront', 'is_active' => true, 'created_at' => now(), 'updated_at' => now()]
+                );
+            }
+        }
+        \Illuminate\Support\Facades\Cache::flush();
     }
 
     public function test_public_visitor_can_view_published_storefront_and_checkout(): void

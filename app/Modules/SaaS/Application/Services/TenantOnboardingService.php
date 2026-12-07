@@ -8,6 +8,7 @@ use App\Modules\CRM\Application\Services\LoyaltyPointService;
 use App\Modules\Finance\Application\Services\StandardCoaService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class TenantOnboardingService
@@ -94,7 +95,7 @@ class TenantOnboardingService
                 'updated_at' => now(),
             ]);
 
-            DB::table('warehouses')->insertGetId([
+            $warehouseId = DB::table('warehouses')->insertGetId([
                 'tenant_id' => $tenantId,
                 'branch_id' => $branchId,
                 'warehouse_code' => 'WH-001',
@@ -106,6 +107,28 @@ class TenantOnboardingService
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+
+            if (Schema::hasTable('branch_warehouse')) {
+                DB::table('branch_warehouse')->insert([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'warehouse_id' => $warehouseId,
+                    'is_default' => true,
+                    'status' => 'active',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+
+            if (Schema::hasTable('user_warehouse_access')) {
+                DB::table('user_warehouse_access')->insert([
+                    'tenant_id' => $tenantId,
+                    'user_id' => $owner->id,
+                    'warehouse_id' => $warehouseId,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
 
             // 4. Keanggotaan Tenant, Akses Cabang & Role Standar
             DB::table('tenant_users')->insert([
@@ -177,12 +200,27 @@ class TenantOnboardingService
 
             $isTrial = $requestedPlanCode === 'TRIAL';
             $isFree = $requestedPlanCode === 'FREE';
+            $isPaidRequested = !$isTrial && !$isFree && (float) ($plan->price_monthly ?? 0) > 0;
+            $effectivePlan = $plan;
+
+            // Self-onboarding publik tidak boleh langsung mengaktifkan paket berbayar gratis:
+            // aktifkan TRIAL (atau FREE bila TRIAL tidak tersedia) dan terbitkan invoice unpaid untuk paket berbayar.
+            if ($isPaidRequested) {
+                $fallbackPlan = DB::table('subscription_plans')->where('code', 'TRIAL')->where('is_active', true)->first()
+                    ?: DB::table('subscription_plans')->where('code', 'FREE')->where('is_active', true)->first();
+                if ($fallbackPlan) {
+                    $effectivePlan = $fallbackPlan;
+                    $isTrial = strtoupper((string) $fallbackPlan->code) === 'TRIAL';
+                    $isFree = strtoupper((string) $fallbackPlan->code) === 'FREE';
+                }
+            }
+
             $subStart = now();
             $subEnd = null;
 
             if ($isTrial) {
                 $rawTrialDays = DB::table('plan_entitlements')
-                    ->where('subscription_plan_id', $plan->id)
+                    ->where('subscription_plan_id', $effectivePlan->id)
                     ->where('entitlement_key', 'trial_days')
                     ->value('entitlement_value');
 
@@ -193,21 +231,29 @@ class TenantOnboardingService
                     ]);
                 }
                 $subEnd = now()->addDays($trialDays);
-            } elseif (!$isFree) {
-                $subEnd = now()->addMonth();
             }
 
             $subscriptionId = DB::table('tenant_subscriptions')->insertGetId([
                 'tenant_id' => $tenantId,
-                'subscription_plan_id' => $plan->id,
+                'subscription_plan_id' => $effectivePlan->id,
                 'start_date' => $subStart,
                 'end_date' => $subEnd,
                 'billing_cycle' => 'monthly',
                 'status' => $isTrial ? 'trial' : 'active',
-                'auto_renew' => !$isFree,
+                'auto_renew' => false,
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+
+            if ($isPaidRequested) {
+                app(\App\Modules\Platform\Application\Services\SubscriptionBillingService::class)
+                    ->createSubscriptionInvoice(
+                        tenantId: $tenantId,
+                        planId: (int) $plan->id,
+                        months: 1,
+                        paymentMode: 'manual_transfer'
+                    );
+            }
 
             // 6. Data Master Awal (Satuan, Harga, Guest, Laci Kasir, Metode Bayar, Pajak, COA, Loyalty, Kanal)
             $defaultUnits = [

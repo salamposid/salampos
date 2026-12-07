@@ -80,8 +80,8 @@ class FrontendEntitlementSyncTest extends TestCase
 
     public function test_plans_starter_pro_business_enterprise_sync_navigation_widgets_and_reports(): void
     {
-        // 1. STARTER
-        [, $starterOwner] = $this->createTenantInProfessionalMode('STARTER');
+        // 1. FREE
+        [, $starterOwner] = $this->createTenantInProfessionalMode('FREE');
         Sanctum::actingAs($starterOwner, ['*']);
         $sData = $this->getJson('/api/v2/experience/configuration')->assertStatus(200)->json('data');
 
@@ -95,17 +95,17 @@ class FrontendEntitlementSyncTest extends TestCase
         $this->assertNotContains('inventory_opname', $sData['reports']);
         $this->assertNotContains('finance_pnl', $sData['reports']);
 
-        // 2. PRO
-        [, $proOwner] = $this->createTenantInProfessionalMode('PRO');
+        // 2. STARTER
+        [, $proOwner] = $this->createTenantInProfessionalMode('STARTER');
         Sanctum::actingAs($proOwner, ['*']);
         $pData = $this->getJson('/api/v2/experience/configuration')->assertStatus(200)->json('data');
 
         $pNav = array_column($pData['navigation'], 'id');
         $this->assertNotContains('omnichannel', $pNav);
-        $this->assertContains('export_report', $pData['dashboard']['widgets']);
-        $this->assertContains('ar_ap_summary', $pData['dashboard']['widgets']);
+        $this->assertNotContains('export_report', $pData['dashboard']['widgets']);
+        $this->assertNotContains('ar_ap_summary', $pData['dashboard']['widgets']);
         $this->assertNotContains('daily_summary', $pData['dashboard']['widgets']);
-        $this->assertContains('procurement_orders', $pData['reports']);
+        $this->assertNotContains('procurement_orders', $pData['reports']);
         $this->assertNotContains('finance_pnl', $pData['reports']);
 
         // 3. BUSINESS
@@ -127,7 +127,7 @@ class FrontendEntitlementSyncTest extends TestCase
 
     public function test_addon_active_vs_expired_and_overrides_and_subscription_upgrade_reflect_immediately(): void
     {
-        [$tenantId, $owner] = $this->createTenantInProfessionalMode('STARTER');
+        [$tenantId, $owner] = $this->createTenantInProfessionalMode('FREE');
         Sanctum::actingAs($owner, ['*']);
 
         // 5. ADD-WH aktif membuka laporan stock opname
@@ -182,7 +182,7 @@ class FrontendEntitlementSyncTest extends TestCase
 
     public function test_tenants_do_not_share_entitlement_cache(): void
     {
-        [$tenantA, $ownerA] = $this->createTenantInProfessionalMode('STARTER');
+        [$tenantA, $ownerA] = $this->createTenantInProfessionalMode('FREE');
         [$tenantB, $ownerB] = $this->createTenantInProfessionalMode('ENTERPRISE');
 
         Sanctum::actingAs($ownerA, ['*']);

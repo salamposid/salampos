@@ -85,7 +85,12 @@ class MultiWarehouseAndReorderPointTest extends TestCase
         $response->assertStatus(201)
             ->assertJsonPath('status', 'success');
 
-        $data = $response->json('data');
+        $transferId = (int) $response->json('data.id');
+        $this->withHeader('Authorization', "Bearer {$this->token}")->postJson("/api/v2/inventory/transfers/{$transferId}/approve")->assertStatus(200);
+        $this->withHeader('Authorization', "Bearer {$this->token}")->postJson("/api/v2/inventory/transfers/{$transferId}/ship")->assertStatus(200);
+        $recv = $this->withHeader('Authorization', "Bearer {$this->token}")->postJson("/api/v2/inventory/transfers/{$transferId}/receive")->assertStatus(200);
+
+        $data = $recv->json('data');
         $this->assertArrayHasKey('transfer_number', $data);
         $this->assertEquals('completed', $data['status']);
         $this->assertNotEmpty($data['items']);

@@ -36,6 +36,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
       name: p.name[locale],
       tagline: p.tagline[locale],
       monthlyPrice: p.monthlyPrice,
+      yearlyPrice: p.monthlyPrice * 10,
       highlight: Boolean(p.highlight),
       limits: {
         branches: p.limits.branches[locale],
@@ -47,7 +48,11 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
     }));
   }, [plans, locale]);
 
-  const resolvedTiers = billingTiers && billingTiers.length > 0 ? billingTiers : BILLING_TIERS;
+  const resolvedTiers = useMemo(() => {
+    const src = billingTiers && billingTiers.length > 0 ? billingTiers : BILLING_TIERS;
+    const filtered = src.filter((tier) => tier.months === 1 || tier.months === 12);
+    return filtered.length > 0 ? filtered : BILLING_TIERS;
+  }, [billingTiers]);
   const resolvedAddons = addons ?? ADDON_RATES;
 
   const FEATURE_PREVIEW_LIMIT = 6;
@@ -81,17 +86,25 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
 
   const activeTier = resolvedTiers.find((tier) => tier.months === selectedMonths) ?? resolvedTiers[0];
 
-  const computeTieredPricing = (monthlyPrice: number) => {
+  const computePlanPricing = (monthlyPrice: number, yearlyPrice?: number) => {
     if (monthlyPrice === 0) {
-      return { effectiveMonthly: 0, totalBilled: 0, saved: 0 };
+      return { displayPrice: 0, effectiveMonthly: 0, totalBilled: 0, isYearly: activeTier.months === 12 };
     }
-    const normalTotal = monthlyPrice * activeTier.months;
-    const discountedTotal = Math.round(normalTotal * (1 - activeTier.discountPct / 100));
-    const effectiveMonthly = Math.round(discountedTotal / activeTier.months);
+    if (activeTier.months === 12) {
+      const totalBilled = yearlyPrice && yearlyPrice > 0 ? Math.round(yearlyPrice) : Math.round(monthlyPrice * 12);
+      return {
+        displayPrice: totalBilled,
+        effectiveMonthly: Math.round(totalBilled / 12),
+        totalBilled,
+        isYearly: true,
+      };
+    }
+    const monthly = Math.round(monthlyPrice);
     return {
-      effectiveMonthly,
-      totalBilled: discountedTotal,
-      saved: normalTotal - discountedTotal,
+      displayPrice: monthly,
+      effectiveMonthly: monthly,
+      totalBilled: monthly,
+      isYearly: false,
     };
   };
 
@@ -104,7 +117,10 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
     paidPlans.find((p) => p.code === calcPlanCode) ?? paidPlans[0] ?? resolvedPlans[0];
 
   const calculatorMonthlyTotal = useMemo(() => {
-    const baseEffective = computeTieredPricing(calculatorBasePlan?.monthlyPrice ?? 0).effectiveMonthly;
+    const baseEffective = computePlanPricing(
+      calculatorBasePlan?.monthlyPrice ?? 0,
+      calculatorBasePlan?.yearlyPrice
+    ).effectiveMonthly;
     return baseEffective + addonMonthlyTotal;
   }, [calculatorBasePlan, addonMonthlyTotal, activeTier]);
 
@@ -136,15 +152,6 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                   }`}
                 >
                   <span>{tier.label[locale]}</span>
-                  {tier.discountPct > 0 && (
-                    <span
-                      className={`font-mono text-[11px] ${
-                        active ? 'text-[#CCFBF1]' : 'text-[#0D9488]'
-                      }`}
-                    >
-                      -{tier.discountPct}%
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -188,7 +195,7 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
           }`}
         >
           {paidPlans.map((plan) => {
-            const { effectiveMonthly, totalBilled, saved } = computeTieredPricing(plan.monthlyPrice);
+            const { displayPrice, totalBilled, isYearly } = computePlanPricing(plan.monthlyPrice, plan.yearlyPrice);
             const isHighlighted = Boolean(plan.highlight);
             const isExpanded = Boolean(expandedPlans[plan.code]);
             const hasMoreFeatures = plan.modules.length > FEATURE_PREVIEW_LIMIT;
@@ -220,19 +227,19 @@ export const PricingSection: React.FC<PricingSectionProps> = ({
                   <div className="mt-5 border-y border-slate-200 py-5">
                     <div className="flex items-baseline gap-1.5">
                       <span className="text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums sm:text-3xl">
-                        {formatIdr(effectiveMonthly)}
+                        {formatIdr(displayPrice)}
                       </span>
-                      <span className="text-xs font-medium text-slate-500">{t.perMonth}</span>
+                      <span className="text-xs font-medium text-slate-500">
+                        {isYearly ? (locale === 'id' ? '/ tahun' : '/ year') : t.perMonth}
+                      </span>
                     </div>
 
                     <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
-                      {t.billedTotal}:{' '}
-                      <strong className="text-slate-900">{formatIdr(totalBilled)}</strong>
-                      {saved > 0 && (
-                        <span className="ml-2 font-semibold text-[#0D9488]">
-                          ({t.saveLabel} {formatIdr(saved)})
-                        </span>
-                      )}
+                      {isYearly
+                        ? locale === 'id'
+                          ? `Untuk pemakaian 12 bulan (setara 10 bulan)`
+                          : `12 months usage (billed yearly)`
+                        : `${t.billedTotal}: ${formatIdr(totalBilled)}`}
                     </p>
                   </div>
 

@@ -94,6 +94,22 @@ class PlatformDemoFoundationTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $businessPlanId = DB::table('subscription_plans')->where('code', 'BUSINESS')->value('id');
+        if ($businessPlanId) {
+            foreach ([$demoTenantId, $customerTenantId] as $tid) {
+                DB::table('tenant_subscriptions')->insert([
+                    'tenant_id' => $tid,
+                    'subscription_plan_id' => $businessPlanId,
+                    'billing_cycle' => 'monthly',
+                    'status' => 'active',
+                    'start_date' => now()->subDay(),
+                    'end_date' => now()->addDays(29),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+            }
+        }
+
         return compact(
             'superAdmin',
             'platformSupport',

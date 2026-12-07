@@ -82,6 +82,8 @@ export const OmnichannelScreen: React.FC = () => {
   const [branches, setBranches] = useState<StoreBranch[]>(() => getCachedStoreSettings()?.branches || []);
   const [employees, setEmployees] = useState<OmnichannelEmployeeOption[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<ApiPaymentMethod[]>([]);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [pendingCancelOrderId, setPendingCancelOrderId] = useState<number | null>(null);
 
   // Operational Omnichannel Settings
   const [omniSettings, setOmniSettings] = useState<OmnichannelOperationalSettings>({
@@ -104,7 +106,7 @@ export const OmnichannelScreen: React.FC = () => {
   // Confirmation Modal
   const [selectedOrderForConfirm, setSelectedOrderForConfirm] = useState<OmnichannelOrder | null>(null);
   const [confirmWarehouseId, setConfirmWarehouseId] = useState<number>(1);
-  const [confirmPaymentMethodId, setConfirmPaymentMethodId] = useState<number>(2);
+  const [confirmPaymentMethodId, setConfirmPaymentMethodId] = useState<number>(0);
   const [confirmFeeAmount, setConfirmFeeAmount] = useState<number>(0);
   const [confirmTaxWithheld, setConfirmTaxWithheld] = useState<number>(0);
   const [confirmTaxMode, setConfirmTaxMode] = useState<'store_tax' | 'withheld_by_marketplace' | 'non_taxable'>('store_tax');
@@ -196,6 +198,11 @@ export const OmnichannelScreen: React.FC = () => {
       setAccounts(accountData);
       setSyncLogs(logData);
       setPaymentMethods(pmList);
+      if (pmList.length > 0) {
+        setConfirmPaymentMethodId((prev) =>
+          pmList.some((m: ApiPaymentMethod) => m.id === prev) ? prev : pmList[0].id
+        );
+      }
       if (wsCatalog) {
         setWebstoreMode(wsCatalog.visibility_mode);
         setExcludedVariantIds(wsCatalog.excluded_variant_ids || []);
@@ -263,8 +270,15 @@ export const OmnichannelScreen: React.FC = () => {
   }, [statusFilter, searchQuery, canOrderQueue, canMarketplace, canOnlineStore]);
 
   const showNotification = (msg: string) => {
+    setErrorBanner(null);
     setNotification(msg);
     setTimeout(() => setNotification(null), 4000);
+  };
+
+  const showError = (msg: string) => {
+    setNotification(null);
+    setErrorBanner(msg);
+    setTimeout(() => setErrorBanner(null), 6000);
   };
 
   const formatRupiah = (val: number) => {
@@ -278,7 +292,7 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification(res.message || 'Sinkronisasi multichannel berhasil!');
       loadData();
     } catch (err: any) {
-      alert(`Gagal sinkronisasi: ${err.message}`);
+      showError(`Gagal sinkronisasi: ${err.message}`);
     } finally {
       setIsSyncing(false);
     }
@@ -290,14 +304,14 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification('Status saluran berhasil diperbarui.');
       loadData();
     } catch (err: any) {
-      alert(`Gagal mengubah status saluran: ${err.message}`);
+      showError(`Gagal mengubah status saluran: ${err.message}`);
     }
   };
 
   const handleCreateChannel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newChannelName.trim()) {
-      alert('Nama saluran wajib diisi.');
+      showError('Nama saluran wajib diisi.');
       return;
     }
     setIsSavingChannel(true);
@@ -314,7 +328,7 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification('Saluran penjualan tambahan berhasil ditambahkan.');
       loadData();
     } catch (err: any) {
-      alert(`Gagal menambah saluran: ${err.message}`);
+      showError(`Gagal menambah saluran: ${err.message}`);
     } finally {
       setIsSavingChannel(false);
     }
@@ -340,7 +354,7 @@ export const OmnichannelScreen: React.FC = () => {
       setDeleteTarget(null);
       await loadData();
     } catch (err: any) {
-      alert(`Gagal menghapus ${deleteTarget.type === 'channel' ? 'saluran' : 'akun'}: ${err.message}`);
+      showError(`Gagal menghapus ${deleteTarget.type === 'channel' ? 'saluran' : 'akun'}: ${err.message}`);
     } finally {
       setIsDeleting(false);
     }
@@ -365,7 +379,7 @@ export const OmnichannelScreen: React.FC = () => {
       window.dispatchEvent(new CustomEvent('salampos:omnichannel-updated'));
       loadData();
     } catch (err: any) {
-      alert(`Gagal konfirmasi pesanan: ${err.message}`);
+      showError(`Gagal konfirmasi pesanan: ${err.message}`);
     } finally {
       setIsConfirming(false);
     }
@@ -396,7 +410,7 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification(`Aturan biaya & pajak ${ruleChannel.name} berhasil disimpan.`);
       loadData();
     } catch (err: any) {
-      alert(`Gagal menyimpan aturan saluran: ${err.message}`);
+      showError(`Gagal menyimpan aturan saluran: ${err.message}`);
     } finally {
       setIsSavingRules(false);
     }
@@ -411,7 +425,7 @@ export const OmnichannelScreen: React.FC = () => {
       setSkuMapVariants(res.variants || []);
       setNewMapVariantId(res.variants?.[0]?.product_variant_id || 0);
     } catch (err: any) {
-      alert(`Gagal memuat pemetaan SKU: ${err.message}`);
+      showError(`Gagal memuat pemetaan SKU: ${err.message}`);
     }
   };
 
@@ -429,7 +443,7 @@ export const OmnichannelScreen: React.FC = () => {
       setSkuMappings(res.mappings || []);
       showNotification(`Pemetaan SKU untuk ${skuMapChannel.name} berhasil disimpan.`);
     } catch (err: any) {
-      alert(`Gagal menyimpan pemetaan SKU: ${err.message}`);
+      showError(`Gagal menyimpan pemetaan SKU: ${err.message}`);
     } finally {
       setIsSavingSkuMap(false);
     }
@@ -442,7 +456,7 @@ export const OmnichannelScreen: React.FC = () => {
       setSkuMappings((prev) => prev.filter((m) => m.external_sku !== extSku));
       showNotification(`Pemetaan SKU ${extSku} dihapus.`);
     } catch (err: any) {
-      alert(`Gagal menghapus pemetaan SKU: ${err.message}`);
+      showError(`Gagal menghapus pemetaan SKU: ${err.message}`);
     }
   };
 
@@ -455,7 +469,7 @@ export const OmnichannelScreen: React.FC = () => {
       setActiveTab('orders');
       loadData();
     } catch (err: any) {
-      alert(`Gagal simulasi order: ${err.message}`);
+      showError(`Gagal simulasi order: ${err.message}`);
     } finally {
       setIsSyncing(false);
     }
@@ -483,7 +497,7 @@ export const OmnichannelScreen: React.FC = () => {
       window.dispatchEvent(new CustomEvent('salampos:omnichannel-updated'));
       loadData();
     } catch (err: any) {
-      alert(`Gagal memperbarui status: ${err.message}`);
+      showError(`Gagal memperbarui status: ${err.message}`);
     }
   };
 
@@ -495,7 +509,7 @@ export const OmnichannelScreen: React.FC = () => {
       setOmniSettings(res.settings);
       showNotification('Pengaturan operasional Omnichannel & penugasan kasir berhasil disimpan.');
     } catch (err: any) {
-      alert(`Gagal menyimpan pengaturan: ${err.message}`);
+      showError(`Gagal menyimpan pengaturan: ${err.message}`);
     } finally {
       setIsSavingSettings(false);
     }
@@ -525,7 +539,7 @@ export const OmnichannelScreen: React.FC = () => {
   const handleSaveAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!accName.trim()) {
-      alert('Nama akun / toko wajib diisi.');
+      showError('Nama akun / toko wajib diisi.');
       return;
     }
     setIsSavingAccount(true);
@@ -544,7 +558,7 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification('Akun saluran marketplace berhasil disimpan.');
       loadData();
     } catch (err: any) {
-      alert(`Gagal menyimpan akun saluran: ${err.message}`);
+      showError(`Gagal menyimpan akun saluran: ${err.message}`);
     } finally {
       setIsSavingAccount(false);
     }
@@ -556,7 +570,7 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification('Status akun saluran berhasil diperbarui.');
       loadData();
     } catch (err: any) {
-      alert(`Gagal mengubah status akun: ${err.message}`);
+      showError(`Gagal mengubah status akun: ${err.message}`);
     }
   };
 
@@ -564,14 +578,20 @@ export const OmnichannelScreen: React.FC = () => {
     setDeleteTarget({ type: 'account', id: acc.id, name: acc.account_name });
   };
 
-  const handleCancelOrder = async (orderId: number) => {
-    if (!confirm('Yakin ingin membatalkan pesanan online ini? Reservasi stok akan langsung dibebaskan.')) return;
+  const handleCancelOrder = (orderId: number) => {
+    setPendingCancelOrderId(orderId);
+  };
+
+  const executeCancelOrder = async () => {
+    if (!pendingCancelOrderId) return;
+    const orderId = pendingCancelOrderId;
+    setPendingCancelOrderId(null);
     try {
       await omnichannelService.cancelOrder(orderId);
       showNotification('Pesanan dibatalkan dan reservasi stok berhasil dilepaskan.');
       loadData();
     } catch (err: any) {
-      alert(`Gagal membatalkan pesanan: ${err.message}`);
+      showError(`Gagal membatalkan pesanan: ${err.message}`);
     }
   };
 
@@ -589,7 +609,7 @@ export const OmnichannelScreen: React.FC = () => {
       showNotification('Pengaturan toko online berhasil disimpan.');
       loadData();
     } catch (err: any) {
-      alert(`Gagal menyimpan pengaturan: ${err.message}`);
+      showError(`Gagal menyimpan pengaturan: ${err.message}`);
     } finally {
       setIsLoading(false);
     }
@@ -605,7 +625,7 @@ export const OmnichannelScreen: React.FC = () => {
       });
       showNotification('Daftar produk tayang Webstore vs Khusus Offline berhasil disimpan.');
     } catch (err: any) {
-      alert(`Gagal menyimpan daftar produk webstore: ${err.message}`);
+      showError(`Gagal menyimpan daftar produk webstore: ${err.message}`);
     } finally {
       setIsSavingWebstoreCatalog(false);
     }
@@ -614,11 +634,42 @@ export const OmnichannelScreen: React.FC = () => {
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-50 p-4 sm:p-6 lg:p-8 overflow-y-auto font-sans">
       <div className="max-w-7xl mx-auto w-full space-y-6">
-        {/* Notification Banner */}
+        {/* Notification & Error Banners */}
         {notification && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center space-x-2 animate-fade-in">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{notification}</span>
+          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center justify-between gap-2 animate-fade-in">
+            <div className="flex items-center space-x-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>{notification}</span>
+            </div>
+            <button onClick={() => setNotification(null)} className="text-emerald-700 hover:text-emerald-900 font-bold">✕</button>
+          </div>
+        )}
+        {errorBanner && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-800 flex items-center justify-between gap-2 animate-fade-in">
+            <div className="flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{errorBanner}</span>
+            </div>
+            <button onClick={() => setErrorBanner(null)} className="text-rose-700 hover:text-rose-900 font-bold">✕</button>
+          </div>
+        )}
+        {pendingCancelOrderId !== null && (
+          <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-semibold text-amber-900 flex flex-wrap items-center justify-between gap-3">
+            <span>Yakin ingin membatalkan pesanan online #{pendingCancelOrderId}? Reservasi stok akan langsung dibebaskan.</span>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setPendingCancelOrderId(null)}
+                className="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 font-bold cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                onClick={executeCancelOrder}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 text-white hover:bg-rose-700 font-bold cursor-pointer"
+              >
+                Ya, Batalkan Pesanan
+              </button>
+            </div>
           </div>
         )}
 

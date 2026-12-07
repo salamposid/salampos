@@ -71,31 +71,32 @@ class TenantOnboardingExperienceTest extends TestCase
     {
         $sfx = substr((string) uniqid(), -6);
 
-        // Kombinasi 1: Simple + Paket Pro
-        $resSimplePro = $this->postJson('/api/v2/auth/register-tenant', $this->onboardingPayload("sp-{$sfx}", [
+        // Kombinasi 1: Simple + Paket Business (onboarding berbayar mulai sebagai TRIAL + tagihan pending)
+        $resSimpleBiz = $this->postJson('/api/v2/auth/register-tenant', $this->onboardingPayload("sp-{$sfx}", [
             'experience_mode' => 'simple',
-            'plan_code' => 'pro',
+            'plan_code' => 'business',
         ]))
             ->assertStatus(201)
             ->assertJsonPath('data.experience_mode', 'simple')
-            ->assertJsonPath('data.subscription.status', 'active');
+            ->assertJsonPath('data.subscription.status', 'trial');
 
-        $tenantSimplePro = (int) $resSimplePro->json('data.tenant.id');
-        $tokenSimplePro = (string) $resSimplePro->json('data.token');
+        $tenantSimplePro = (int) $resSimpleBiz->json('data.tenant.id');
+        $tokenSimplePro = (string) $resSimpleBiz->json('data.token');
 
         $this->withHeader('Authorization', "Bearer {$tokenSimplePro}")
             ->getJson('/api/v2/experience/configuration')
             ->assertStatus(200)
             ->assertJsonPath('data.experience.mode', 'simple')
-            ->assertJsonPath('data.entitlements.plan.code', 'PRO');
+            ->assertJsonPath('data.entitlements.plan.code', 'TRIAL');
 
-        // Kombinasi 2: Business + Paket Starter
+        // Kombinasi 2: Business + Paket Starter (onboarding berbayar mulai sebagai TRIAL + tagihan pending)
         $resBizStarter = $this->postJson('/api/v2/auth/register-tenant', $this->onboardingPayload("bs-{$sfx}", [
             'experience_mode' => 'business',
             'plan_code' => 'starter',
         ]))
             ->assertStatus(201)
-            ->assertJsonPath('data.experience_mode', 'business');
+            ->assertJsonPath('data.experience_mode', 'business')
+            ->assertJsonPath('data.subscription.status', 'trial');
 
         $tokenBizStarter = (string) $resBizStarter->json('data.token');
         $this->app['auth']->forgetGuards();
@@ -103,7 +104,7 @@ class TenantOnboardingExperienceTest extends TestCase
             ->getJson('/api/v2/experience/configuration')
             ->assertStatus(200)
             ->assertJsonPath('data.experience.mode', 'business')
-            ->assertJsonPath('data.entitlements.plan.code', 'STARTER');
+            ->assertJsonPath('data.entitlements.plan.code', 'TRIAL');
 
         // Kombinasi 3: Professional + Paket Starter
         $resProStarter = $this->postJson('/api/v2/auth/register-tenant', $this->onboardingPayload("ps-{$sfx}", [

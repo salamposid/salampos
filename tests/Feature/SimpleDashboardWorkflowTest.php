@@ -46,6 +46,20 @@ class SimpleDashboardWorkflowTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        $entPlanId = DB::table('subscription_plans')->where('code', 'ENTERPRISE')->value('id');
+        if ($entPlanId) {
+            DB::table('tenant_subscriptions')->insert([
+                'tenant_id' => $tenantId,
+                'subscription_plan_id' => $entPlanId,
+                'start_date' => now(),
+                'end_date' => now()->addYear(),
+                'billing_cycle' => 'yearly',
+                'status' => 'active',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
         DB::table('tenant_settings')->insert([
             'tenant_id' => $tenantId,
             'setting_key' => 'experience_settings',
@@ -96,6 +110,11 @@ class SimpleDashboardWorkflowTest extends TestCase
             'status' => 'active',
             'created_at' => now(),
             'updated_at' => now(),
+        ]);
+
+        DB::table('branch_warehouse')->insert([
+            ['tenant_id' => $tenantId, 'branch_id' => $branch1Id, 'warehouse_id' => $warehouse1Id, 'is_default' => true, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
+            ['tenant_id' => $tenantId, 'branch_id' => $branch2Id, 'warehouse_id' => $warehouse2Id, 'is_default' => true, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()],
         ]);
 
         $catId = DB::table('product_categories')->insertGetId([
@@ -397,6 +416,13 @@ class SimpleDashboardWorkflowTest extends TestCase
             'tenant_id' => $ws['tenant_id'],
             'user_id' => $supervisor->id,
             'branch_id' => $ws['branch1Id'],
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('user_warehouse_access')->insert([
+            'tenant_id' => $ws['tenant_id'],
+            'user_id' => $supervisor->id,
+            'warehouse_id' => $ws['warehouse1Id'],
             'created_at' => now(),
             'updated_at' => now(),
         ]);

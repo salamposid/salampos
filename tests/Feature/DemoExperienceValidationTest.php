@@ -104,10 +104,14 @@ class DemoExperienceValidationTest extends TestCase
                 ->getJson('/api/v2/reporting/center?report=sales_summary')
                 ->assertStatus(200);
 
-            $this->withHeader('Authorization', "Bearer {$token}")
+            $invRepRes = $this->withHeader('Authorization', "Bearer {$token}")
                 ->withHeader('X-Tenant-ID', (string) $tenant->id)
-                ->getJson('/api/v2/reporting/center?report=inventory_valuation')
-                ->assertStatus(200);
+                ->getJson('/api/v2/reporting/center?report=inventory_valuation');
+            if ($expectedMode === 'simple') {
+                $invRepRes->assertStatus(403);
+            } else {
+                $invRepRes->assertStatus(200);
+            }
 
             $procRepRes = $this->withHeader('Authorization', "Bearer {$token}")
                 ->withHeader('X-Tenant-ID', (string) $tenant->id)

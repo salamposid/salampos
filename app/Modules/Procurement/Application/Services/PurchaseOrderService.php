@@ -41,9 +41,10 @@ class PurchaseOrderService
             $supplierValid = DB::table('suppliers')
                 ->where('tenant_id', $tenantId)
                 ->where('id', $supplierId)
+                ->where('is_active', true)
                 ->exists();
             if (!$supplierValid) {
-                throw new RuntimeException('Supplier tidak ditemukan pada tenant ini.');
+                throw new RuntimeException('Supplier tidak ditemukan atau berstatus nonaktif pada tenant ini.');
             }
 
             $branchValid = DB::table('branches')
@@ -160,6 +161,39 @@ class PurchaseOrderService
             ]);
 
             return $po->load('items');
+        });
+    }
+
+    /**
+     * Batalkan Purchase Order yang belum diterima (BF-PROC-001)
+     */
+    public function cancelPurchaseOrder(int $tenantId, int $purchaseOrderId, ?string $reason = null): PurchaseOrder
+    {
+        return DB::transaction(function () use ($tenantId, $purchaseOrderId, $reason) {
+            $po = PurchaseOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $purchaseOrderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (!in_array($po->status, ['draft', 'pending_approval', 'approved'], true)) {
+                throw new RuntimeException("Purchase Order {$po->po_number} dengan status '{$po->status}' tidak dapat dibatalkan.");
+            }
+
+            $hasReceipts = DB::table('goods_receipts')
+                ->where('tenant_id', $tenantId)
+                ->where('purchase_order_id', $po->id)
+                ->exists();
+            if ($hasReceipts) {
+                throw new RuntimeException("Purchase Order {$po->po_number} sudah memiliki penerimaan barang sehingga tidak dapat dibatalkan.");
+            }
+
+            $po->update([
+                'status' => 'cancelled',
+                'notes' => $reason ? trim(($po->notes ? $po->notes . ' | ' : '') . "Dibatalkan: {$reason}") : $po->notes,
+            ]);
+
+            return $po->fresh(['items']);
         });
     }
 }

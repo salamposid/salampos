@@ -555,6 +555,44 @@ class ProcurementController
         return ApiResponse::success($landedCost, 'Biaya landed cost berhasil dicatat dan dialokasikan ke barang penerimaan.', Response::HTTP_CREATED);
     }
 
+    /**
+     * Setujui Purchase Order yang berstatus pending_approval / draft (BF-PROC-001)
+     * POST /api/v2/procurement/orders/{id}/approve
+     */
+    public function approveOrder(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        try {
+            $po = $this->poService->approvePurchaseOrder($tenantId, $id, (int) $user->id);
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Menyetujui PO', $e->getMessage(), 422, 'ERR_PO_APPROVE_FAILED');
+        }
+
+        return ApiResponse::success($po, 'Purchase Order berhasil disetujui.');
+    }
+
+    /**
+     * Batalkan Purchase Order yang belum diterima (BF-PROC-001)
+     * POST /api/v2/procurement/orders/{id}/cancel
+     */
+    public function cancelOrder(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            $po = $this->poService->cancelPurchaseOrder($tenantId, $id, $validated['reason'] ?? null);
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Membatalkan PO', $e->getMessage(), 422, 'ERR_PO_CANCEL_FAILED');
+        }
+
+        return ApiResponse::success($po, 'Purchase Order berhasil dibatalkan.');
+    }
+
     private function resolveTenantId(Request $request): int
     {
         $user = $request->user();

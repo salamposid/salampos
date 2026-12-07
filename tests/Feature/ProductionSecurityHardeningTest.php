@@ -233,6 +233,16 @@ class ProductionSecurityHardeningTest extends TestCase
             'updated_at' => now(),
         ]);
 
+        DB::table('branch_warehouse')->insert([
+            'tenant_id' => $t['tenantId'],
+            'branch_id' => $t['branch1Id'],
+            'warehouse_id' => $warehouseId,
+            'is_default' => true,
+            'status' => 'active',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
         $terminalId = DB::table('pos_terminals')->insertGetId([
             'tenant_id' => $t['tenantId'],
             'branch_id' => $t['branch1Id'],
