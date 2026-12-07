@@ -9,6 +9,7 @@ use App\Modules\Inventory\Application\Services\InventoryService;
 use App\Modules\Inventory\Domain\Models\InventoryReservation;
 use App\Modules\Omnichannel\Domain\Models\SalesOrder;
 use App\Modules\Omnichannel\Domain\Models\SalesOrderItem;
+use App\Modules\Omnichannel\Domain\Models\SalesOrderPaymentProof;
 use App\Modules\Sales\Domain\Models\Payment;
 use App\Modules\Sales\Domain\Models\PaymentAllocation;
 use App\Modules\Sales\Domain\Models\PaymentMethod;
@@ -188,6 +189,7 @@ class OmnichannelOrderService
                 'grand_total' => $grandTotal,
                 'payment_method' => $payload['payment_method'] ?? 'bank_transfer',
                 'payment_status' => $payload['payment_status'] ?? 'unpaid',
+                'payment_instructions_snapshot' => $payload['payment_instructions_snapshot'] ?? null,
                 'status' => 'pending',
                 'notes' => $payload['notes'] ?? null,
             ]);
@@ -600,5 +602,239 @@ class OmnichannelOrderService
 
             return $order;
         });
+    }
+
+    /**
+     * Setujui Bukti Pembayaran Manual & Konfirmasi Pesanan melalui Business Engine Resmi
+     */
+    public function approvePaymentProof(
+        int $tenantId,
+        int $orderId,
+        int $proofId,
+        int $userId,
+        int $branchId,
+        int $warehouseId,
+        ?int $paymentMethodId = null,
+        ?int $cashierShiftId = null
+    ): array {
+        return DB::transaction(function () use (
+            $tenantId,
+            $orderId,
+            $proofId,
+            $userId,
+            $branchId,
+            $warehouseId,
+            $paymentMethodId,
+            $cashierShiftId
+        ) {
+            $order = SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $orderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $proof = SalesOrderPaymentProof::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_order_id', $orderId)
+                ->where('id', $proofId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            // Idempotent replay jika bukti ini sudah diverifikasi sebelumnya
+            if ($proof->verification_status === 'verified') {
+                $existingSale = Sale::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('sales_order_id', $orderId)
+                    ->with('items')
+                    ->first();
+
+                return [
+                    'already_verified' => true,
+                    'proof' => $proof->load('verifiedByUser:id,name'),
+                    'order' => $order,
+                    'sale' => $existingSale,
+                ];
+            }
+
+            if ($proof->verification_status === 'rejected') {
+                throw new HttpResponseException(ApiResponse::error(
+                    title: 'Bukti Pembayaran Sudah Ditolak',
+                    message: 'Bukti pembayaran yang sudah ditolak tidak dapat disetujui.',
+                    statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_PROOF_ALREADY_REJECTED'
+                ));
+            }
+
+            // Bukti lama tidak boleh disetujui bila sudah ada bukti lebih baru
+            $hasNewerProof = SalesOrderPaymentProof::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_order_id', $orderId)
+                ->where('id', '>', $proofId)
+                ->exists();
+
+            if ($hasNewerProof) {
+                throw new HttpResponseException(ApiResponse::error(
+                    title: 'Bukti Pembayaran Sudah Kedaluwarsa',
+                    message: 'Pelanggan telah mengunggah bukti pembayaran yang lebih baru. Verifikasi bukti terbaru.',
+                    statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_SUPERSEDED_PAYMENT_PROOF'
+                ));
+            }
+
+            $existingSale = Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_order_id', $orderId)
+                ->lockForUpdate()
+                ->first();
+
+            if ($order->payment_status === 'paid' || $order->status !== 'pending' || $existingSale) {
+                throw new HttpResponseException(ApiResponse::error(
+                    title: 'Pesanan Sudah Dibayar / Dikonfirmasi',
+                    message: 'Pesanan ini sudah lunas atau dikonfirmasi sebelumnya sehingga tidak dapat diproses ulang.',
+                    statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_ORDER_ALREADY_PAID'
+                ));
+            }
+
+            $resolvedPaymentMethodId = $paymentMethodId;
+            if ($resolvedPaymentMethodId !== null) {
+                $selectedPm = PaymentMethod::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $resolvedPaymentMethodId)
+                    ->where('is_active', true)
+                    ->first();
+
+                if (!$selectedPm || (bool) $selectedPm->is_cash) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Metode Pembayaran Tidak Sesuai',
+                        message: 'Persetujuan bukti transfer/QRIS hanya boleh menggunakan metode pembayaran non-tunai (Transfer/QRIS/E-Wallet), bukan tunai.',
+                        statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                        errorCode: 'ERR_INVALID_PAYMENT_METHOD_FOR_PROOF'
+                    ));
+                }
+            } else {
+                $resolvedPaymentMethodId = $this->resolveNonCashPaymentMethodId($tenantId, (string) ($order->payment_method ?? ''));
+            }
+
+            $proof->verification_status = 'verified';
+            $proof->verified_by_user_id = $userId;
+            $proof->verified_at = Carbon::now();
+            $proof->rejection_reason = null;
+            $proof->save();
+
+            // Jalankan Business Engine resmi (Sale, SaleItem, Payment, PaymentAllocation, GL, CashBook)
+            $confirmResult = $this->confirmOrder(
+                tenantId: $tenantId,
+                orderId: $orderId,
+                branchId: $branchId,
+                warehouseId: $warehouseId,
+                userId: $userId,
+                paymentMethodId: $resolvedPaymentMethodId,
+                cashierShiftId: $cashierShiftId
+            );
+
+            return [
+                'already_verified' => false,
+                'proof' => $proof->fresh()->load('verifiedByUser:id,name'),
+                'order' => $confirmResult['order'],
+                'sale' => $confirmResult['sale'],
+                'financial_breakdown' => $confirmResult['financial_breakdown'],
+            ];
+        }, 5);
+    }
+
+    /**
+     * Tolak Bukti Pembayaran Manual dengan Alasan Wajib (Mempertahankan Histori & File)
+     */
+    public function rejectPaymentProof(
+        int $tenantId,
+        int $orderId,
+        int $proofId,
+        int $userId,
+        string $rejectionReason
+    ): array {
+        return DB::transaction(function () use ($tenantId, $orderId, $proofId, $userId, $rejectionReason) {
+            $order = SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $orderId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $proof = SalesOrderPaymentProof::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_order_id', $orderId)
+                ->where('id', $proofId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($proof->verification_status !== 'pending') {
+                throw new HttpResponseException(ApiResponse::error(
+                    title: 'Bukti Sudah Diverifikasi',
+                    message: "Bukti pembayaran berstatus '{$proof->verification_status}' tidak dapat ditolak.",
+                    statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_PROOF_NOT_PENDING'
+                ));
+            }
+
+            if ($order->payment_status === 'paid' || $order->status !== 'pending') {
+                throw new HttpResponseException(ApiResponse::error(
+                    title: 'Pesanan Sudah Dibayar / Dikonfirmasi',
+                    message: 'Pesanan yang sudah lunas atau dikonfirmasi tidak dapat diubah status pembayarannya.',
+                    statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_ORDER_ALREADY_PAID'
+                ));
+            }
+
+            $proof->verification_status = 'rejected';
+            $proof->verified_by_user_id = $userId;
+            $proof->verified_at = Carbon::now();
+            $proof->rejection_reason = trim($rejectionReason);
+            $proof->save();
+
+            // Hanya ubah payment_status order jika tidak ada bukti pending lebih baru
+            $hasNewerPending = SalesOrderPaymentProof::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('sales_order_id', $orderId)
+                ->where('id', '>', $proofId)
+                ->where('verification_status', 'pending')
+                ->exists();
+
+            if (!$hasNewerPending) {
+                $order->payment_status = 'failed';
+                $order->save();
+            }
+
+            return [
+                'proof' => $proof->fresh()->load('verifiedByUser:id,name'),
+                'order' => $order->fresh(),
+            ];
+        }, 5);
+    }
+
+    private function resolveNonCashPaymentMethodId(int $tenantId, string $preferredMethod): ?int
+    {
+        $methods = PaymentMethod::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->where('is_cash', false)
+            ->get();
+
+        if ($methods->isEmpty()) {
+            return null;
+        }
+
+        $preferred = strtolower($preferredMethod);
+        if ($preferred !== '') {
+            $match = $methods->first(function (PaymentMethod $m) use ($preferred) {
+                $code = strtolower((string) ($m->code ?? ''));
+                $name = strtolower((string) ($m->name ?? ''));
+                return str_contains($code, $preferred) || str_contains($name, $preferred);
+            });
+            if ($match) {
+                return (int) $match->id;
+            }
+        }
+
+        return (int) $methods->first()->id;
     }
 }

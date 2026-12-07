@@ -25,6 +25,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
         Route::post('/orders/{id}/confirm', [OmnichannelOrderController::class, 'confirmOrder']);
         Route::post('/orders/{id}/cancel', [OmnichannelOrderController::class, 'cancelOrder']);
         Route::post('/orders/{id}/status', [OmnichannelOrderController::class, 'updateOrderStatus']);
+        Route::get('/orders/{id}/payment-proofs', [OmnichannelOrderController::class, 'listPaymentProofs']);
+        Route::post('/orders/{id}/payment-proofs/{proofId}/approve', [OmnichannelOrderController::class, 'approvePaymentProof']);
+        Route::post('/orders/{id}/payment-proofs/{proofId}/reject', [OmnichannelOrderController::class, 'rejectPaymentProof']);
+        Route::get('/orders/{id}/payment-proofs/{proofId}/file', [OmnichannelOrderController::class, 'downloadPaymentProof']);
     });
 
     Route::middleware('feature:omnichannel.marketplace_sync')->group(function () {
@@ -56,5 +60,6 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
         Route::post('/webstore-catalog', [OmnichannelOrderController::class, 'saveWebstoreCatalog']);
         Route::get('/settings', [OmnichannelOrderController::class, 'getSettings']);
         Route::post('/settings', [OmnichannelOrderController::class, 'updateSettings']);
+        Route::post('/settings/qris-image', [OmnichannelOrderController::class, 'uploadQrisImage']);
     });
 });

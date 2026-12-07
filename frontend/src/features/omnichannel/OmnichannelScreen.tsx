@@ -30,6 +30,7 @@ import {
   Calculator,
   LayoutTemplate,
   Printer,
+  FileCheck2,
 } from 'lucide-react';
 import {
   omnichannelService,
@@ -57,12 +58,16 @@ import { usePosStore } from '../../stores/usePosStore';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { MarketplacePriceSimulatorModal } from './MarketplacePriceSimulatorModal';
 import { StoreAppearancePanel } from './StoreAppearancePanel';
+import { OnlineStorePaymentSettingsPanel } from './OnlineStorePaymentSettingsPanel';
+import { PaymentProofVerificationModal } from './PaymentProofVerificationModal';
 import { useExperience } from '../../hooks/useExperience';
 import {
   getBaseDomain,
   getStorefrontDisplayHost,
   getStorefrontUrl,
+  getUserStorageKey,
 } from '../../utils/ecosystem';
+import { normalizeUserRole } from '../../utils/navigation';
 
 export const OmnichannelScreen: React.FC = () => {
   const { activeBranchId } = usePosStore();
@@ -70,6 +75,20 @@ export const OmnichannelScreen: React.FC = () => {
   const canOrderQueue = hasFeature('omnichannel.order_queue');
   const canOnlineStore = hasFeature('omnichannel.online_store');
   const canMarketplace = hasFeature('omnichannel.marketplace_sync');
+
+  const currentUserRole = React.useMemo(() => {
+    try {
+      const raw = window.localStorage.getItem(getUserStorageKey());
+      if (!raw) return 'cashier';
+      const parsed = JSON.parse(raw);
+      return normalizeUserRole(parsed?.role, parsed?.email);
+    } catch {
+      return 'cashier';
+    }
+  }, []);
+  const canManagePaymentSettings = ['owner', 'admin', 'super_admin', 'supervisor'].includes(currentUserRole);
+  const canVerifyPaymentProofs = ['owner', 'admin', 'super_admin', 'supervisor', 'finance'].includes(currentUserRole);
+  const [proofVerificationOrder, setProofVerificationOrder] = useState<OmnichannelOrder | null>(null);
 
   const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'omni_settings'>(() => {
     if (hasFeature('omnichannel.order_queue')) return 'orders';
@@ -1231,6 +1250,22 @@ export const OmnichannelScreen: React.FC = () => {
                             </td>
 
                             <td className="py-3 px-4 text-center whitespace-nowrap">
+                              <div className="flex items-center justify-center space-x-1.5">
+                              {((order.payment_proofs && order.payment_proofs.length > 0) || order.payment_status === 'pending_verification') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setProofVerificationOrder(order)}
+                                  title="Lihat & Verifikasi Bukti Pembayaran"
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer whitespace-nowrap ${
+                                    order.payment_status === 'pending_verification'
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <FileCheck2 className="w-3.5 h-3.5" />
+                                  <span>Bukti ({order.payment_proofs?.length || 1})</span>
+                                </button>
+                              )}
                               {isPending ? (
                                 <div className="flex items-center justify-center space-x-1.5">
                                   <button
@@ -1316,6 +1351,7 @@ export const OmnichannelScreen: React.FC = () => {
                               ) : (
                                 <span className="text-[11px] text-slate-400 font-medium whitespace-nowrap">Selesai</span>
                               )}
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1789,6 +1825,16 @@ export const OmnichannelScreen: React.FC = () => {
               </div>
             </div>
 
+            {canOnlineStore && (
+              <OnlineStorePaymentSettingsPanel
+                settings={omniSettings}
+                onChange={setOmniSettings}
+                canEdit={canManagePaymentSettings}
+                onNotify={showNotification}
+                onError={showError}
+              />
+            )}
+
             <div className="pt-4 border-t border-slate-100 flex justify-end">
               <button
                 onClick={handleSaveStoreSettings}
@@ -2200,6 +2246,16 @@ export const OmnichannelScreen: React.FC = () => {
               </label>
             </div>
 
+            {canOnlineStore && (
+              <OnlineStorePaymentSettingsPanel
+                settings={omniSettings}
+                onChange={setOmniSettings}
+                canEdit={canManagePaymentSettings}
+                onNotify={showNotification}
+                onError={showError}
+              />
+            )}
+
             <div className="pt-4 border-t border-slate-100 flex justify-end">
               <button
                 type="submit"
@@ -2214,6 +2270,21 @@ export const OmnichannelScreen: React.FC = () => {
         )}
         </div>
       </div>
+
+      {/* MODAL: VERIFIKASI BUKTI PEMBAYARAN MANUAL */}
+      {proofVerificationOrder && (
+        <PaymentProofVerificationModal
+          order={proofVerificationOrder}
+          paymentMethods={paymentMethods}
+          canVerify={canVerifyPaymentProofs}
+          onClose={() => setProofVerificationOrder(null)}
+          onActionCompleted={(msg) => {
+            showNotification(msg);
+            loadData();
+          }}
+          onError={showError}
+        />
+      )}
 
       {/* ========================================================================= */}
       {/* MODAL: KONFIRMASI PESANAN ONLINE (DEDUCT STOCK & ISSUE SALE) */}

@@ -295,7 +295,7 @@ class StorefrontCheckoutHardeningTest extends TestCase
             ->assertJsonPath('data.order_number', $orderNum);
 
         Storage::fake('local');
-        $file = UploadedFile::fake()->create('bukti.jpg', 50, 'image/jpeg');
+        $file = UploadedFile::fake()->image('bukti.jpg', 100, 100);
         $this->post("/api/v2/omnichannel/public/store/{$ctx['slug']}/orders/{$orderNum}/payment-proof", [
             'customer_phone' => '81234567890',
             'sender_name' => 'Valid Phone',

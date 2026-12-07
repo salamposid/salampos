@@ -11,3 +11,4 @@ export * from './StorefrontCheckoutForm';
 export * from './StorefrontCartDrawer';
 export * from './MobileStickyCartBar';
 export * from './ProductDetailModal';
+export * from './OrderPaymentCard';

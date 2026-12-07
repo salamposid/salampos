@@ -177,7 +177,7 @@ class AuditStage4UxOperationalTest extends TestCase
 
         // Upload payment proof -> 200
         Storage::fake('local');
-        $file = UploadedFile::fake()->create('bukti.jpg', 100, 'image/jpeg');
+        $file = UploadedFile::fake()->image('bukti.jpg', 100, 100);
         $this->post("/api/v2/omnichannel/public/store/{$slug}/orders/{$orderNumber}/payment-proof", [
             'customer_phone' => '081234567890',
             'sender_name' => 'Budi Pembeli',

@@ -9,6 +9,7 @@ use App\Modules\Omnichannel\Application\Services\OmnichannelOrderService;
 use App\Modules\Omnichannel\Application\Templates\StoreTemplateRegistry;
 use App\Modules\Omnichannel\Domain\Models\OnlineStore;
 use App\Modules\Omnichannel\Domain\Models\SalesChannel;
+use App\Modules\Omnichannel\Domain\Models\SalesOrderPaymentProof;
 use App\Modules\Omnichannel\Support\IndonesianPhoneNormalizer;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
@@ -199,6 +200,7 @@ class PublicStorefrontController extends Controller
                 'reservation_ttl_minutes' => (int) $settings['reservation_ttl_minutes'],
                 'warehouse_name' => $warehouse->name ?? 'Gudang Utama',
                 'warehouse_address' => $warehouse->address ?? ($tenant->address ?? null),
+                'payment_instructions' => $this->formatPublicPaymentInstructions($settings),
             ],
             'categories' => $categories,
             'products' => $products,
@@ -393,6 +395,8 @@ class PublicStorefrontController extends Controller
             'items' => $normalizedItemsForHash,
         ]));
 
+        $paymentInstructions = $this->formatPublicPaymentInstructions($settings);
+
         $order = $this->orderService->createOnlineOrder([
             'tenant_id' => $store->tenant_id,
             'online_store_id' => $store->id,
@@ -408,11 +412,15 @@ class PublicStorefrontController extends Controller
                 ? null
                 : (trim((string) ($validated['shipping_city'] ?? '')) ?: null),
             'payment_method' => $validated['payment_method'],
+            'payment_instructions_snapshot' => $paymentInstructions,
             'notes' => trim((string) ($validated['notes'] ?? '')) ?: null,
             'items' => $resolvedItems,
         ]);
 
         $isReplay = (bool) $order->getAttribute('was_idempotent_replay');
+        $resolvedInstructions = is_array($order->payment_instructions_snapshot)
+            ? $order->payment_instructions_snapshot
+            : $paymentInstructions;
 
         return ApiResponse::success([
             'order' => $order,
@@ -420,7 +428,53 @@ class PublicStorefrontController extends Controller
             'reservation_ttl_minutes' => (int) $settings['reservation_ttl_minutes'],
             'store_name' => $store->name,
             'store_phone' => $tenant->phone ?? null,
+            'payment_instructions' => $resolvedInstructions,
         ], $isReplay ? 'Pesanan storefront ditemukan dari percobaan checkout sebelumnya.' : 'Pesanan storefront berhasil dibuat dan stok direservasi.', $isReplay ? 200 : 201);
+    }
+
+    protected function formatPublicPaymentInstructions(array $settings): array
+    {
+        $rawAccounts = is_array($settings['bank_accounts'] ?? null) ? $settings['bank_accounts'] : [];
+        $bankAccounts = [];
+        foreach ($rawAccounts as $acc) {
+            if (!is_array($acc)) {
+                continue;
+            }
+            $bank = trim((string) ($acc['bank_name'] ?? ''));
+            $num = trim((string) ($acc['account_number'] ?? ''));
+            $holder = trim((string) ($acc['account_holder'] ?? ''));
+            if ($bank === '' && $num === '') {
+                continue;
+            }
+            $bankAccounts[] = [
+                'bank_name' => $bank,
+                'account_number' => $num,
+                'account_holder' => $holder,
+            ];
+        }
+
+        $qrisUrl = isset($settings['qris_image_url']) && trim((string) $settings['qris_image_url']) !== ''
+            ? trim((string) $settings['qris_image_url'])
+            : null;
+        $qrisMerchant = isset($settings['qris_merchant_name']) && trim((string) $settings['qris_merchant_name']) !== ''
+            ? trim((string) $settings['qris_merchant_name'])
+            : null;
+        $qrisNote = isset($settings['qris_note']) && trim((string) $settings['qris_note']) !== ''
+            ? trim((string) $settings['qris_note'])
+            : null;
+        $bankNote = isset($settings['bank_transfer_note']) && trim((string) $settings['bank_transfer_note']) !== ''
+            ? trim((string) $settings['bank_transfer_note'])
+            : null;
+
+        return [
+            'bank_transfer_enabled' => (bool) ($settings['bank_transfer_enabled'] ?? true),
+            'bank_accounts' => $bankAccounts,
+            'bank_transfer_note' => $bankNote,
+            'qris_enabled' => (bool) ($settings['qris_enabled'] ?? true),
+            'qris_image_url' => $qrisUrl,
+            'qris_merchant_name' => $qrisMerchant,
+            'qris_note' => $qrisNote,
+        ];
     }
 
     protected function readOmnichannelSettings(int $tenantId): array
@@ -525,9 +579,37 @@ class PublicStorefrontController extends Controller
             ->select('product_name', 'variant_name', 'sku', 'quantity', 'unit_price', 'subtotal')
             ->get();
 
+        $latestProof = SalesOrderPaymentProof::withoutGlobalScopes()
+            ->where('tenant_id', $store->tenant_id)
+            ->where('sales_order_id', $order->id)
+            ->orderByDesc('created_at')
+            ->select([
+                'id',
+                'payment_method',
+                'sender_name',
+                'sender_bank',
+                'transfer_amount',
+                'original_filename',
+                'verification_status',
+                'rejection_reason',
+                'notes',
+                'created_at',
+            ])
+            ->first();
+
+        $settings = $this->readOmnichannelSettings($store->tenant_id);
+        $snapshotInstructions = !empty($order->payment_instructions_snapshot)
+            ? json_decode((string) $order->payment_instructions_snapshot, true)
+            : null;
+        $resolvedInstructions = is_array($snapshotInstructions)
+            ? $snapshotInstructions
+            : $this->formatPublicPaymentInstructions($settings);
+
         return ApiResponse::success([
             'order_number' => $order->order_number,
             'status' => $order->status,
+            'payment_method' => $order->payment_method,
+            'payment_status' => $order->payment_status,
             'order_date' => $order->created_at,
             'customer_name' => $order->customer_name,
             'subtotal' => (float) $order->subtotal,
@@ -537,6 +619,8 @@ class PublicStorefrontController extends Controller
             'grand_total' => (float) $order->grand_total,
             'notes' => $order->notes,
             'items' => $items,
+            'latest_payment_proof' => $latestProof,
+            'payment_instructions' => $resolvedInstructions,
         ], 'Status pesanan berhasil diambil.');
     }
 
@@ -561,7 +645,10 @@ class PublicStorefrontController extends Controller
         $validated = $request->validate([
             'customer_phone' => ['required', 'string', 'min:8', 'max:40'],
             'sender_name' => ['required', 'string', 'max:120'],
-            'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
+            'sender_bank' => ['nullable', 'string', 'max:80'],
+            'transfer_amount' => ['nullable', 'numeric', 'min:0'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'mimetypes:image/jpeg,image/png,application/pdf', 'max:4096'],
         ]);
 
         $normalizedInputPhone = IndonesianPhoneNormalizer::tryNormalize($validated['customer_phone']);
@@ -597,21 +684,102 @@ class PublicStorefrontController extends Controller
             return ApiResponse::error('Pesanan Sudah Diproses', "Pesanan berstatus '{$order->status}' tidak dapat menerima bukti bayar baru.", 422, 'ERR_ORDER_NOT_PENDING');
         }
 
-        $path = $request->file('proof')->store("storefront_proofs/tenant_{$store->tenant_id}", 'local');
+        if ($order->payment_status === 'paid') {
+            return ApiResponse::error('Pesanan Sudah Lunas', 'Pesanan yang sudah berstatus lunas tidak memerlukan bukti bayar baru.', 422, 'ERR_ORDER_ALREADY_PAID');
+        }
+
+        $file = $request->file('proof');
+        if (!$this->hasValidProofMagicBytes($file->getRealPath())) {
+            return ApiResponse::error(
+                title: 'Konten File Tidak Valid',
+                message: 'Isi file bukti pembayaran tidak sesuai dengan format gambar (JPG/PNG) atau PDF yang valid.',
+                statusCode: 422,
+                errorCode: 'ERR_INVALID_FILE_CONTENT'
+            );
+        }
+
+        $path = $file->store("storefront_proofs/tenant_{$store->tenant_id}", 'local');
         $proofNote = "[Bukti Bayar Diunggah oleh {$validated['sender_name']}: {$path}]";
         $mergedNotes = trim(($order->notes ? $order->notes . ' | ' : '') . $proofNote);
 
-        DB::table('sales_orders')
-            ->where('id', $order->id)
-            ->update([
-                'notes' => $mergedNotes,
-                'updated_at' => now(),
+        $proofRecord = DB::transaction(function () use ($store, $order, $validated, $file, $path, $mergedNotes) {
+            $proof = SalesOrderPaymentProof::withoutGlobalScopes()->create([
+                'tenant_id' => (int) $store->tenant_id,
+                'sales_order_id' => (int) $order->id,
+                'payment_method' => $order->payment_method,
+                'sender_name' => trim($validated['sender_name']),
+                'sender_bank' => isset($validated['sender_bank']) ? trim((string) $validated['sender_bank']) : null,
+                'transfer_amount' => isset($validated['transfer_amount']) ? (float) $validated['transfer_amount'] : (float) $order->grand_total,
+                'file_path' => $path,
+                'file_disk' => 'local',
+                'original_filename' => $file->getClientOriginalName(),
+                'mime_type' => $file->getClientMimeType(),
+                'file_size_bytes' => $file->getSize(),
+                'verification_status' => 'pending',
+                'notes' => isset($validated['notes']) ? trim((string) $validated['notes']) : null,
             ]);
+
+            $nextPaymentStatus = in_array($order->payment_status, ['unpaid', 'pending_verification', 'failed', ''], true)
+                ? 'pending_verification'
+                : $order->payment_status;
+
+            DB::table('sales_orders')
+                ->where('id', $order->id)
+                ->update([
+                    'payment_status' => $nextPaymentStatus,
+                    'notes' => $mergedNotes,
+                    'updated_at' => now(),
+                ]);
+
+            return $proof;
+        });
 
         return ApiResponse::success([
             'order_number' => $order->order_number,
             'proof_uploaded' => true,
-            'sender_name' => $validated['sender_name'],
+            'payment_status' => in_array($order->payment_status, ['unpaid', 'pending_verification', 'failed', ''], true)
+                ? 'pending_verification'
+                : $order->payment_status,
+            'sender_name' => $proofRecord->sender_name,
+            'proof' => [
+                'id' => $proofRecord->id,
+                'payment_method' => $proofRecord->payment_method,
+                'sender_name' => $proofRecord->sender_name,
+                'sender_bank' => $proofRecord->sender_bank,
+                'transfer_amount' => (float) $proofRecord->transfer_amount,
+                'original_filename' => $proofRecord->original_filename,
+                'verification_status' => $proofRecord->verification_status,
+                'notes' => $proofRecord->notes,
+                'created_at' => $proofRecord->created_at,
+            ],
         ], 'Bukti pembayaran berhasil diunggah dan menunggu verifikasi kasir/admin toko.');
+    }
+
+    private function hasValidProofMagicBytes(string|false $realPath): bool
+    {
+        if (!$realPath || !is_file($realPath)) {
+            return false;
+        }
+        $fh = @fopen($realPath, 'rb');
+        if (!$fh) {
+            return false;
+        }
+        $header = (string) fread($fh, 12);
+        fclose($fh);
+
+        // JPEG: FF D8 FF
+        if (str_starts_with($header, "\xFF\xD8\xFF")) {
+            return @getimagesize($realPath) !== false;
+        }
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (str_starts_with($header, "\x89PNG\r\n\x1A\n")) {
+            return @getimagesize($realPath) !== false;
+        }
+        // PDF: %PDF-
+        if (str_starts_with($header, '%PDF-')) {
+            return true;
+        }
+
+        return false;
     }
 }

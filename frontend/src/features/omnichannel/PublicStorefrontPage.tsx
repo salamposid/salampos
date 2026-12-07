@@ -19,6 +19,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const cartStorageKey = `salampos_storefront_cart_${storeSlug}`;
+  const orderStorageKey = `salampos_storefront_last_order_${storeSlug}`;
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [searchQuery, setSearchQuery] = useState('');
   const [cart, setCart] = useState<StorefrontCartItem[]>(() => {
@@ -51,8 +52,97 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [orderSuccess, setOrderSuccess] = useState<any | null>(null);
+  const [orderSuccess, setOrderSuccess] = useState<any | null>(() => {
+    try {
+      const key = `salampos_storefront_last_order_${storeSlug}`;
+      const saved = window.localStorage.getItem(key);
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      if (!parsed || !parsed.order?.order_number) {
+        window.localStorage.removeItem(key);
+        return null;
+      }
+      if (typeof parsed.expires_at === 'number' && Date.now() > parsed.expires_at) {
+        window.localStorage.removeItem(key);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
   const checkoutAttemptKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    try {
+      if (orderSuccess && orderSuccess.order?.order_number) {
+        const expiresAt =
+          typeof orderSuccess.expires_at === 'number'
+            ? orderSuccess.expires_at
+            : Date.now() + 24 * 60 * 60 * 1000;
+        const minimalSnapshot = {
+          order: {
+            order_number: orderSuccess.order.order_number,
+            customer_name: orderSuccess.order.customer_name,
+            customer_phone: orderSuccess.order.customer_phone,
+            payment_method: orderSuccess.order.payment_method,
+            payment_status: orderSuccess.order.payment_status,
+            status: orderSuccess.order.status,
+            grand_total: orderSuccess.order.grand_total,
+            items: Array.isArray(orderSuccess.order.items) ? orderSuccess.order.items : [],
+          },
+          reservation_ttl_minutes: orderSuccess.reservation_ttl_minutes ?? 30,
+          store_phone: orderSuccess.store_phone ?? null,
+          payment_instructions: orderSuccess.payment_instructions ?? null,
+          latest_payment_proof: orderSuccess.latest_payment_proof ?? null,
+          expires_at: expiresAt,
+        };
+        window.localStorage.setItem(orderStorageKey, JSON.stringify(minimalSnapshot));
+      } else {
+        window.localStorage.removeItem(orderStorageKey);
+      }
+    } catch {
+      // Abaikan jika storage penuh / private browsing
+    }
+  }, [orderSuccess, orderStorageKey]);
+
+  // Sinkronkan status pesanan & bukti bayar terbaru dari server setelah halaman dimuat ulang
+  useEffect(() => {
+    if (!bundle || !orderSuccess?.order?.order_number || !orderSuccess?.order?.customer_phone) {
+      return;
+    }
+    let active = true;
+    omnichannelService
+      .trackPublicOrder(storeSlug, orderSuccess.order.order_number, orderSuccess.order.customer_phone)
+      .then((tracked) => {
+        if (!active || !tracked) return;
+        setOrderSuccess((prev: any) => {
+          if (!prev || prev.order?.order_number !== tracked.order_number) return prev;
+          return {
+            ...prev,
+            order: {
+              ...prev.order,
+              status: tracked.status ?? prev.order.status,
+              payment_status: tracked.payment_status ?? prev.order.payment_status,
+              payment_method: tracked.payment_method ?? prev.order.payment_method,
+              grand_total: tracked.grand_total ?? prev.order.grand_total,
+              items: Array.isArray(tracked.items) && tracked.items.length > 0 ? tracked.items : prev.order.items,
+            },
+            latest_payment_proof: tracked.latest_payment_proof ?? prev.latest_payment_proof ?? null,
+            payment_instructions: tracked.payment_instructions ?? prev.payment_instructions,
+          };
+        });
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        if (err?.status === 403 || err?.status === 404) {
+          setOrderSuccess(null);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [bundle, storeSlug]);
 
   // Rotate idempotency key whenever the customer changes cart or form payload
   useEffect(() => {
@@ -252,6 +342,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
         onSubmit: handleCheckout,
       }}
       orderSuccess={orderSuccess}
+      onOrderUpdated={setOrderSuccess}
       onDismissOrderSuccess={() => setOrderSuccess(null)}
       whatsAppLink={buildWhatsAppLink()}
       formatRupiah={formatRupiah}

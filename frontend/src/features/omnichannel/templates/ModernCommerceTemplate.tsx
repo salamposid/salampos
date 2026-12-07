@@ -1,10 +1,8 @@
 import React, { useState } from 'react';
 import {
   ArrowDownRight,
-  CheckCircle2,
   Clock,
   MapPin,
-  MessageCircle,
   Phone,
   Sparkles,
 } from 'lucide-react';
@@ -23,6 +21,7 @@ import {
   StorefrontCartDrawer,
   MobileStickyCartBar,
   ProductDetailModal,
+  OrderPaymentCard,
 } from '../storefront-ds';
 
 export const ModernCommerceTemplate: React.FC<StorefrontEngineProps> = ({
@@ -45,6 +44,7 @@ export const ModernCommerceTemplate: React.FC<StorefrontEngineProps> = ({
   onRemoveFromCart,
   checkoutForm,
   orderSuccess,
+  onOrderUpdated,
   onDismissOrderSuccess,
   whatsAppLink,
   formatRupiah,
@@ -99,49 +99,17 @@ export const ModernCommerceTemplate: React.FC<StorefrontEngineProps> = ({
 
       <main className={`flex-1 py-5 sm:py-7 ${cartCount > 0 ? 'pb-24 sm:pb-10' : ''}`}>
         <StorefrontContainer className="space-y-6 sm:space-y-8">
-          {/* Order Success Banner */}
+          {/* Order Success & Payment Card */}
           {orderSuccess && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-3xl p-5 sm:p-6 shadow-xs">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0 mt-0.5" />
-                <div className="space-y-1 flex-1 min-w-0">
-                  <h2 className="text-sm sm:text-base font-black text-emerald-950">
-                    Pesanan Berhasil Dibuat ({orderSuccess.order.order_number})
-                  </h2>
-                  <p className="text-xs text-emerald-800 leading-relaxed">
-                    Total tagihan{' '}
-                    <strong className="tabular-nums">
-                      {formatRupiah(orderSuccess.order.grand_total)}
-                    </strong>
-                    . Stok barang telah direservasi untuk Anda selama{' '}
-                    <strong className="tabular-nums">
-                      {orderSuccess.reservation_ttl_minutes} menit
-                    </strong>
-                    .
-                  </p>
-                  <div className="pt-2 flex flex-wrap gap-2">
-                    {whatsAppLink && (
-                      <a
-                        href={whatsAppLink}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        <span>Konfirmasi via WhatsApp</span>
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onDismissOrderSuccess}
-                      className="px-4 py-2 rounded-full bg-white border border-emerald-200 text-emerald-800 text-xs font-bold cursor-pointer"
-                    >
-                      Tutup
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
+            <OrderPaymentCard
+              bundle={bundle}
+              orderSuccess={orderSuccess}
+              onOrderUpdated={onOrderUpdated}
+              onDismiss={onDismissOrderSuccess}
+              whatsAppLink={whatsAppLink}
+              formatRupiah={formatRupiah}
+              variant="classic"
+            />
           )}
 
           {/* Expressive Hero Section */}

@@ -90,6 +90,7 @@ export interface StorefrontEngineProps {
   onRemoveFromCart: (variantId: number) => void;
   checkoutForm: StorefrontCheckoutFormState;
   orderSuccess: any | null;
+  onOrderUpdated?: (updated: any) => void;
   onDismissOrderSuccess: () => void;
   whatsAppLink: string | null;
   formatRupiah: (val: number) => string;

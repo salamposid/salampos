@@ -39,10 +39,11 @@ export interface OmnichannelOrder {
   tax_amount: number;
   grand_total: number;
   payment_method: string;
-  payment_status: 'unpaid' | 'paid' | 'failed' | 'refunded';
+  payment_status: 'unpaid' | 'pending_verification' | 'paid' | 'failed' | 'refunded';
   status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'delivered' | 'cancelled';
   notes?: string;
   items: SalesOrderItemData[];
+  payment_proofs?: SalesOrderPaymentProofInfo[];
   created_at: string;
 }
 
@@ -85,6 +86,38 @@ export interface ChannelSyncLogItem {
   account?: SalesChannelAccountItem;
 }
 
+export interface StoreBankAccount {
+  bank_name: string;
+  account_number: string;
+  account_holder: string;
+}
+
+export interface StorePaymentInstructions {
+  bank_transfer_enabled: boolean;
+  bank_accounts: StoreBankAccount[];
+  bank_transfer_note?: string | null;
+  qris_enabled: boolean;
+  qris_image_url?: string | null;
+  qris_merchant_name?: string | null;
+  qris_note?: string | null;
+}
+
+export interface SalesOrderPaymentProofInfo {
+  id: number;
+  payment_method?: string | null;
+  sender_name: string;
+  sender_bank?: string | null;
+  transfer_amount?: number | null;
+  original_filename?: string | null;
+  verification_status: 'pending' | 'verified' | 'rejected' | string;
+  verified_by_user_id?: number | null;
+  verified_by_user?: { id: number; name: string } | null;
+  verified_at?: string | null;
+  rejection_reason?: string | null;
+  notes?: string | null;
+  created_at: string;
+}
+
 export interface OmnichannelOperationalSettings {
   default_branch_id: number;
   default_warehouse_id: number;
@@ -96,6 +129,13 @@ export interface OmnichannelOperationalSettings {
   pickup_in_store_enabled: boolean;
   delivery_enabled: boolean;
   min_order_amount: number;
+  bank_transfer_enabled?: boolean;
+  bank_accounts?: StoreBankAccount[];
+  bank_transfer_note?: string | null;
+  qris_enabled?: boolean;
+  qris_image_url?: string | null;
+  qris_merchant_name?: string | null;
+  qris_note?: string | null;
 }
 
 export interface OmnichannelEmployeeOption {
@@ -163,6 +203,7 @@ export interface PublicStorefrontBundle {
     reservation_ttl_minutes: number;
     warehouse_name?: string;
     warehouse_address?: string | null;
+    payment_instructions?: StorePaymentInstructions;
   };
   categories: string[];
   products: PublicStoreProduct[];
@@ -483,6 +524,85 @@ export const omnichannelService = {
       payload
     );
     return res.data?.data || res.data;
+  },
+
+  async trackPublicOrder(slug: string, orderNumber: string, phone: string): Promise<any> {
+    const res: any = await apiClient.get(
+      `/omnichannel/public/store/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderNumber)}`,
+      { params: { phone } }
+    );
+    return res.data?.data || res.data;
+  },
+
+  async uploadPublicPaymentProof(
+    slug: string,
+    orderNumber: string,
+    payload: {
+      customer_phone: string;
+      sender_name: string;
+      sender_bank?: string;
+      transfer_amount?: number;
+      notes?: string;
+      proof: File;
+    }
+  ): Promise<{
+    order_number: string;
+    proof_uploaded: boolean;
+    payment_status: string;
+    sender_name: string;
+    proof: SalesOrderPaymentProofInfo;
+  }> {
+    const formData = new FormData();
+    formData.append('customer_phone', payload.customer_phone);
+    formData.append('sender_name', payload.sender_name);
+    if (payload.sender_bank) formData.append('sender_bank', payload.sender_bank);
+    if (payload.transfer_amount !== undefined) formData.append('transfer_amount', String(payload.transfer_amount));
+    if (payload.notes) formData.append('notes', payload.notes);
+    formData.append('proof', payload.proof);
+
+    const res: any = await apiClient.post(
+      `/omnichannel/public/store/${encodeURIComponent(slug)}/orders/${encodeURIComponent(orderNumber)}/payment-proof`,
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return res.data?.data || res.data;
+  },
+
+  async uploadQrisImage(file: File): Promise<{ qris_image_url: string; settings: OmnichannelOperationalSettings }> {
+    const formData = new FormData();
+    formData.append('qris_image', file);
+    const res: any = await apiClient.post('/omnichannel/settings/qris-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data?.data || res.data;
+  },
+
+  async getOrderPaymentProofs(orderId: number): Promise<{ order: OmnichannelOrder; proofs: SalesOrderPaymentProofInfo[] }> {
+    const res: any = await apiClient.get(`/omnichannel/orders/${orderId}/payment-proofs`);
+    return res.data?.data || res.data;
+  },
+
+  async approveOrderPaymentProof(
+    orderId: number,
+    proofId: number,
+    payload?: { branch_id?: number; warehouse_id?: number; payment_method_id?: number; cashier_shift_id?: number }
+  ): Promise<any> {
+    const res: any = await apiClient.post(`/omnichannel/orders/${orderId}/payment-proofs/${proofId}/approve`, payload || {});
+    return res.data?.data || res.data;
+  },
+
+  async rejectOrderPaymentProof(orderId: number, proofId: number, rejectionReason: string): Promise<any> {
+    const res: any = await apiClient.post(`/omnichannel/orders/${orderId}/payment-proofs/${proofId}/reject`, {
+      rejection_reason: rejectionReason,
+    });
+    return res.data?.data || res.data;
+  },
+
+  async fetchOrderPaymentProofBlob(orderId: number, proofId: number): Promise<Blob> {
+    const res = await apiClient.get(`/omnichannel/orders/${orderId}/payment-proofs/${proofId}/file`, {
+      responseType: 'blob',
+    });
+    return res.data;
   },
 
   async getCashierQueue(branchId?: number): Promise<CashierQueueResponse> {

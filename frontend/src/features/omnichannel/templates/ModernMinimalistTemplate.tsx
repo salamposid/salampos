@@ -1,9 +1,7 @@
 import React, { useState } from 'react';
 import {
-  CheckCircle2,
   Clock,
   MapPin,
-  MessageCircle,
   Phone,
 } from 'lucide-react';
 import type { PublicStoreProduct } from '../../../services/api/omnichannelService';
@@ -19,6 +17,7 @@ import {
   StorefrontCartDrawer,
   MobileStickyCartBar,
   ProductDetailModal,
+  OrderPaymentCard,
 } from '../storefront-ds';
 
 export const ModernMinimalistTemplate: React.FC<StorefrontEngineProps> = ({
@@ -41,6 +40,7 @@ export const ModernMinimalistTemplate: React.FC<StorefrontEngineProps> = ({
   onRemoveFromCart,
   checkoutForm,
   orderSuccess,
+  onOrderUpdated,
   onDismissOrderSuccess,
   whatsAppLink,
   formatRupiah,
@@ -81,46 +81,17 @@ export const ModernMinimalistTemplate: React.FC<StorefrontEngineProps> = ({
 
       <main className="flex-1 py-6 sm:py-8">
         <StorefrontContainer className="space-y-8 sm:px-8">
-        {/* Order Success Banner */}
+        {/* Order Success & Payment Card */}
         {orderSuccess && (
-          <div className="border border-emerald-200 bg-emerald-50/70 p-6 space-y-3 rounded-xl">
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
-              <div className="flex-1 space-y-1.5">
-                <h2 className="text-sm font-extrabold text-emerald-950">
-                  Pesanan Berhasil Dibuat ({orderSuccess.order.order_number})
-                </h2>
-                <p className="text-xs text-emerald-800 leading-relaxed">
-                  Total tagihan{' '}
-                  <strong className="tabular-nums">
-                    {formatRupiah(orderSuccess.order.grand_total)}
-                  </strong>
-                  . Stok direservasi selama{' '}
-                  <strong className="tabular-nums">{orderSuccess.reservation_ttl_minutes} menit</strong>.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {whatsAppLink && (
-                    <a
-                      href={whatsAppLink}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                      <span>Konfirmasi via WhatsApp</span>
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onDismissOrderSuccess}
-                    className="rounded-full border border-emerald-300 bg-white px-4 py-1.5 text-xs font-bold text-emerald-800 cursor-pointer"
-                  >
-                    Tutup
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <OrderPaymentCard
+            bundle={bundle}
+            orderSuccess={orderSuccess}
+            onOrderUpdated={onOrderUpdated}
+            onDismiss={onDismissOrderSuccess}
+            whatsAppLink={whatsAppLink}
+            formatRupiah={formatRupiah}
+            variant="minimal"
+          />
         )}
 
         {/* Editorial Banner / Store Intro */}

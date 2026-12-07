@@ -10,9 +10,11 @@ use App\Modules\Omnichannel\Domain\Models\OnlineStore;
 use App\Modules\Omnichannel\Domain\Models\SalesChannel;
 use App\Modules\Omnichannel\Domain\Models\SalesChannelAccount;
 use App\Modules\Omnichannel\Domain\Models\SalesOrder;
+use App\Modules\Omnichannel\Domain\Models\SalesOrderPaymentProof;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -77,7 +79,7 @@ class OmnichannelOrderController extends Controller
         }
 
         $query = (clone $baseQuery)
-            ->with(['items.variant.product', 'customer', 'onlineStore'])
+            ->with(['items.variant.product', 'customer', 'onlineStore', 'paymentProofs.verifiedByUser:id,name'])
             ->latest('id');
 
         if ($status && $status !== 'all') {
@@ -738,6 +740,15 @@ class OmnichannelOrderController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $role = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($role, ['owner', 'admin', 'super_admin', 'supervisor'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya pemilik atau admin toko yang dapat mengubah pengaturan pembayaran dan operasional omnichannel.',
+                statusCode: 403,
+                errorCode: 'ERR_FORBIDDEN'
+            );
+        }
 
         $validated = $request->validate([
             'default_branch_id' => 'required|integer|min:1',
@@ -757,7 +768,26 @@ class OmnichannelOrderController extends Controller
             'pickup_in_store_enabled' => 'boolean',
             'delivery_enabled' => 'boolean',
             'min_order_amount' => 'numeric|min:0',
+            'bank_transfer_enabled' => 'boolean',
+            'bank_accounts' => 'nullable|array|max:10',
+            'bank_accounts.*.bank_name' => 'required_with:bank_accounts|string|max:80',
+            'bank_accounts.*.account_number' => 'required_with:bank_accounts|string|max:60',
+            'bank_accounts.*.account_holder' => 'required_with:bank_accounts|string|max:120',
+            'bank_transfer_note' => 'nullable|string|max:500',
+            'qris_enabled' => 'boolean',
+            'qris_image_url' => ['nullable', 'string', 'max:500', 'regex:/^(\/storage\/|https?:\/\/)/i'],
+            'qris_merchant_name' => 'nullable|string|max:120',
+            'qris_note' => 'nullable|string|max:500',
         ]);
+
+        $existing = $this->readOmnichannelSettings($tenantId);
+        $bankAccounts = array_key_exists('bank_accounts', $validated)
+            ? array_values(array_map(fn ($acc) => [
+                'bank_name' => trim((string) $acc['bank_name']),
+                'account_number' => trim((string) $acc['account_number']),
+                'account_holder' => trim((string) $acc['account_holder']),
+            ], $validated['bank_accounts'] ?? []))
+            : ($existing['bank_accounts'] ?? []);
 
         $payload = [
             'default_branch_id' => (int) $validated['default_branch_id'],
@@ -770,6 +800,21 @@ class OmnichannelOrderController extends Controller
             'pickup_in_store_enabled' => (bool) ($validated['pickup_in_store_enabled'] ?? true),
             'delivery_enabled' => (bool) ($validated['delivery_enabled'] ?? true),
             'min_order_amount' => (float) ($validated['min_order_amount'] ?? 0),
+            'bank_transfer_enabled' => (bool) ($validated['bank_transfer_enabled'] ?? ($existing['bank_transfer_enabled'] ?? true)),
+            'bank_accounts' => $bankAccounts,
+            'bank_transfer_note' => array_key_exists('bank_transfer_note', $validated)
+                ? ($validated['bank_transfer_note'] ? trim((string) $validated['bank_transfer_note']) : null)
+                : ($existing['bank_transfer_note'] ?? null),
+            'qris_enabled' => (bool) ($validated['qris_enabled'] ?? ($existing['qris_enabled'] ?? true)),
+            'qris_image_url' => array_key_exists('qris_image_url', $validated)
+                ? ($validated['qris_image_url'] ? trim((string) $validated['qris_image_url']) : null)
+                : ($existing['qris_image_url'] ?? null),
+            'qris_merchant_name' => array_key_exists('qris_merchant_name', $validated)
+                ? ($validated['qris_merchant_name'] ? trim((string) $validated['qris_merchant_name']) : null)
+                : ($existing['qris_merchant_name'] ?? null),
+            'qris_note' => array_key_exists('qris_note', $validated)
+                ? ($validated['qris_note'] ? trim((string) $validated['qris_note']) : null)
+                : ($existing['qris_note'] ?? null),
         ];
 
         DB::table('tenant_settings')->updateOrInsert(
@@ -803,6 +848,227 @@ class OmnichannelOrderController extends Controller
         return ApiResponse::success([
             'settings' => $payload,
         ], 'Pengaturan operasional omnichannel berhasil disimpan.');
+    }
+
+    /**
+     * Unggah Gambar QRIS Statis Toko Online
+     * POST /api/v2/omnichannel/settings/qris-image
+     */
+    public function uploadQrisImage(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $role = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($role, ['owner', 'admin', 'super_admin', 'supervisor'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya pemilik atau admin toko yang dapat mengunggah gambar QRIS toko.',
+                statusCode: 403,
+                errorCode: 'ERR_FORBIDDEN'
+            );
+        }
+
+        $request->validate([
+            'qris_image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'mimetypes:image/jpeg,image/png,image/webp', 'max:2048'],
+        ]);
+
+        $qrisFile = $request->file('qris_image');
+        if (@getimagesize($qrisFile->getRealPath()) === false) {
+            return ApiResponse::error(
+                title: 'Gambar QRIS Tidak Valid',
+                message: 'File yang diunggah bukan gambar JPG, PNG, atau WEBP yang valid.',
+                statusCode: 422,
+                errorCode: 'ERR_INVALID_IMAGE_CONTENT'
+            );
+        }
+
+        $path = $qrisFile->store("storefront_qris/tenant_{$tenantId}", 'public');
+        $url = '/storage/' . ltrim($path, '/');
+
+        $settings = $this->readOmnichannelSettings($tenantId);
+        $settings['qris_image_url'] = $url;
+        $settings['qris_enabled'] = true;
+
+        DB::table('tenant_settings')->updateOrInsert(
+            ['tenant_id' => $tenantId, 'setting_key' => 'omnichannel_settings'],
+            [
+                'setting_value' => json_encode($settings, JSON_UNESCAPED_UNICODE),
+                'setting_type' => 'json',
+                'is_encrypted' => false,
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
+
+        return ApiResponse::success([
+            'qris_image_url' => $url,
+            'settings' => $settings,
+        ], 'Gambar QRIS statis toko berhasil diunggah.');
+    }
+
+    private function ensurePaymentVerificationAuthorized(Request $request): ?JsonResponse
+    {
+        $role = strtolower((string) ($request->user()?->role ?? ''));
+        if (!in_array($role, ['owner', 'admin', 'super_admin', 'supervisor', 'finance'], true)) {
+            return ApiResponse::error(
+                title: 'Akses Verifikasi Ditolak',
+                message: 'Hanya pemilik, admin, supervisor, atau finance yang berwenang memverifikasi bukti pembayaran.',
+                statusCode: 403,
+                errorCode: 'ERR_FORBIDDEN'
+            );
+        }
+
+        return null;
+    }
+
+    /**
+     * Daftar Riwayat Bukti Pembayaran Pesanan Online
+     * GET /api/v2/omnichannel/orders/{id}/payment-proofs
+     */
+    public function listPaymentProofs(Request $request, int $id): JsonResponse
+    {
+        if ($authErr = $this->ensurePaymentVerificationAuthorized($request)) {
+            return $authErr;
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $order = SalesOrder::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', $id)
+            ->first();
+
+        if (!$order) {
+            return ApiResponse::error(
+                title: 'Pesanan Tidak Ditemukan',
+                message: 'Pesanan tidak ditemukan pada tenant ini.',
+                statusCode: 404,
+                errorCode: 'ERR_ORDER_NOT_FOUND'
+            );
+        }
+
+        $proofs = SalesOrderPaymentProof::withoutGlobalScopes()
+            ->with('verifiedByUser:id,name')
+            ->where('tenant_id', $tenantId)
+            ->where('sales_order_id', $order->id)
+            ->orderByDesc('id')
+            ->get();
+
+        return ApiResponse::success([
+            'order' => $order,
+            'proofs' => $proofs,
+        ], 'Riwayat bukti pembayaran berhasil dimuat.');
+    }
+
+    /**
+     * Setujui Bukti Pembayaran Manual & Jalankan Konfirmasi Resmi
+     * POST /api/v2/omnichannel/orders/{id}/payment-proofs/{proofId}/approve
+     */
+    public function approvePaymentProof(Request $request, int $id, int $proofId): JsonResponse
+    {
+        if ($authErr = $this->ensurePaymentVerificationAuthorized($request)) {
+            return $authErr;
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'branch_id' => ['sometimes', 'nullable', 'integer', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
+            'warehouse_id' => ['sometimes', 'nullable', 'integer', Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId)],
+            'payment_method_id' => ['sometimes', 'nullable', 'integer', Rule::exists('payment_methods', 'id')->where('tenant_id', $tenantId)],
+            'cashier_shift_id' => 'sometimes|nullable|integer',
+        ]);
+
+        $omniSettings = $this->readOmnichannelSettings($tenantId);
+        $branchId = !empty($validated['branch_id'])
+            ? (int) $validated['branch_id']
+            : $this->tenantBranchId($tenantId, (int) ($omniSettings['default_branch_id'] ?? 0));
+        $warehouseId = !empty($validated['warehouse_id'])
+            ? (int) $validated['warehouse_id']
+            : (int) ($omniSettings['default_warehouse_id'] ?? $this->tenantWarehouseId($tenantId));
+
+        $result = $this->orderService->approvePaymentProof(
+            tenantId: $tenantId,
+            orderId: $id,
+            proofId: $proofId,
+            userId: (int) $user->id,
+            branchId: $branchId,
+            warehouseId: $warehouseId,
+            paymentMethodId: !empty($validated['payment_method_id']) ? (int) $validated['payment_method_id'] : null,
+            cashierShiftId: !empty($validated['cashier_shift_id']) ? (int) $validated['cashier_shift_id'] : null
+        );
+
+        $msg = !empty($result['already_verified'])
+            ? 'Bukti pembayaran ini sudah disetujui sebelumnya.'
+            : 'Bukti pembayaran disetujui, pembayaran dicatat, dan pesanan dikonfirmasi.';
+
+        return ApiResponse::success($result, $msg);
+    }
+
+    /**
+     * Tolak Bukti Pembayaran Manual dengan Alasan Wajib
+     * POST /api/v2/omnichannel/orders/{id}/payment-proofs/{proofId}/reject
+     */
+    public function rejectPaymentProof(Request $request, int $id, int $proofId): JsonResponse
+    {
+        if ($authErr = $this->ensurePaymentVerificationAuthorized($request)) {
+            return $authErr;
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'rejection_reason' => ['required', 'string', 'min:3', 'max:255'],
+        ]);
+
+        $result = $this->orderService->rejectPaymentProof(
+            tenantId: $tenantId,
+            orderId: $id,
+            proofId: $proofId,
+            userId: (int) $user->id,
+            rejectionReason: $validated['rejection_reason']
+        );
+
+        return ApiResponse::success($result, 'Bukti pembayaran ditolak. Pelanggan dapat mengunggah ulang bukti yang valid.');
+    }
+
+    /**
+     * Unduh / Lihat File Bukti Pembayaran Pesanan (Terisolasi Per Tenant)
+     * GET /api/v2/omnichannel/orders/{id}/payment-proofs/{proofId}/file
+     */
+    public function downloadPaymentProof(Request $request, int $id, int $proofId)
+    {
+        if ($authErr = $this->ensurePaymentVerificationAuthorized($request)) {
+            return $authErr;
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $proof = SalesOrderPaymentProof::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('sales_order_id', $id)
+            ->where('id', $proofId)
+            ->first();
+
+        if (!$proof) {
+            return ApiResponse::error(
+                title: 'Bukti Pembayaran Tidak Ditemukan',
+                message: 'Bukti pembayaran tidak ditemukan pada pesanan toko ini.',
+                statusCode: 404,
+                errorCode: 'ERR_PAYMENT_PROOF_NOT_FOUND'
+            );
+        }
+
+        $disk = Storage::disk($proof->file_disk ?: 'local');
+        if (!$disk->exists($proof->file_path)) {
+            return ApiResponse::error(
+                title: 'File Bukti Tidak Tersedia',
+                message: 'File bukti pembayaran tidak ditemukan di penyimpanan.',
+                statusCode: 404,
+                errorCode: 'ERR_PAYMENT_PROOF_FILE_MISSING'
+            );
+        }
+
+        return $disk->response($proof->file_path, $proof->original_filename ?: basename($proof->file_path));
     }
 
     /**
@@ -1293,6 +1559,13 @@ class OmnichannelOrderController extends Controller
             'pickup_in_store_enabled' => true,
             'delivery_enabled' => true,
             'min_order_amount' => 0,
+            'bank_transfer_enabled' => true,
+            'bank_accounts' => [],
+            'bank_transfer_note' => null,
+            'qris_enabled' => true,
+            'qris_image_url' => null,
+            'qris_merchant_name' => null,
+            'qris_note' => null,
         ];
 
         $row = DB::table('tenant_settings')

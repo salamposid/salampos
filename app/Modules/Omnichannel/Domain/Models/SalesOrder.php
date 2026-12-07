@@ -36,6 +36,7 @@ class SalesOrder extends Model
         'grand_total',
         'payment_method',
         'payment_status',
+        'payment_instructions_snapshot',
         'status',
         'notes',
     ];
@@ -46,6 +47,7 @@ class SalesOrder extends Model
         'shipping_cost' => 'decimal:4',
         'tax_amount' => 'decimal:4',
         'grand_total' => 'decimal:4',
+        'payment_instructions_snapshot' => 'array',
     ];
 
     public function items(): HasMany
@@ -61,5 +63,10 @@ class SalesOrder extends Model
     public function onlineStore(): BelongsTo
     {
         return $this->belongsTo(OnlineStore::class, 'online_store_id');
+    }
+
+    public function paymentProofs(): HasMany
+    {
+        return $this->hasMany(SalesOrderPaymentProof::class, 'sales_order_id')->orderByDesc('created_at');
     }
 }
