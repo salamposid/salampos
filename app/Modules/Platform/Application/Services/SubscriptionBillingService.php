@@ -91,7 +91,35 @@ class SubscriptionBillingService
                 && $sub->end_date
                 && Carbon::parse($sub->end_date)->isFuture();
 
-            $periodStart = $isSameActivePlan ? Carbon::parse($sub->end_date) : now();
+            $currentPlan = $sub ? DB::table('subscription_plans')->where('id', $sub->subscription_plan_id)->first() : null;
+            $isActivePaidOtherPlan = $sub
+                && $currentPlan
+                && (int) $sub->subscription_plan_id !== (int) $plan->id
+                && $sub->status === 'active'
+                && $sub->end_date
+                && Carbon::parse($sub->end_date)->isFuture()
+                && (float) $currentPlan->price_monthly > 0;
+
+            $isUpgrade = $isActivePaidOtherPlan && (float) $plan->price_monthly > (float) $currentPlan->price_monthly;
+            $isDowngrade = $isActivePaidOtherPlan && (float) $plan->price_monthly > 0 && (float) $plan->price_monthly < (float) $currentPlan->price_monthly;
+
+            $prorationCredit = 0.0;
+            $remainingDays = 0;
+            if ($isUpgrade) {
+                $remainingDays = max(0, (int) now()->startOfDay()->diffInDays(Carbon::parse($sub->end_date)->startOfDay(), false));
+                $startRef = $sub->start_date
+                    ? Carbon::parse($sub->start_date)->startOfDay()
+                    : Carbon::parse($sub->end_date)->copy()->subMonth()->startOfDay();
+                $totalCycleDays = max(1, (int) $startRef->diffInDays(Carbon::parse($sub->end_date)->startOfDay(), false));
+                $currentCyclePrice = ($sub->billing_cycle === 'yearly' && (float) $currentPlan->price_yearly > 0)
+                    ? (float) $currentPlan->price_yearly
+                    : (float) $currentPlan->price_monthly;
+                if ($remainingDays > 0 && $currentCyclePrice > 0) {
+                    $prorationCredit = round(min($planAmount, $currentCyclePrice * ($remainingDays / $totalCycleDays)), 2);
+                }
+            }
+
+            $periodStart = ($isSameActivePlan || $isDowngrade) ? Carbon::parse($sub->end_date) : now();
             $periodEnd = $periodStart->copy()->addMonths($months);
             $cycle = $months >= 12 ? 'yearly' : 'monthly';
 
@@ -104,14 +132,21 @@ class SubscriptionBillingService
                 'duration_months' => $months,
                 'quantity' => 1,
                 'unit_price' => $planAmount,
-                'proration_factor' => 1.0,
-                'discount_amount' => 0,
+                'proration_factor' => $isUpgrade && $planAmount > 0 ? round(max(0, ($planAmount - $prorationCredit) / $planAmount), 4) : 1.0,
+                'discount_amount' => $prorationCredit,
                 'tax_amount' => 0,
                 'subtotal' => $planAmount,
-                'total' => $planAmount,
+                'total' => max(0, $planAmount - $prorationCredit),
                 'period_start' => $periodStart,
                 'period_end' => $periodEnd,
-                'metadata' => json_encode(['is_renewal' => $isSameActivePlan]),
+                'metadata' => json_encode([
+                    'is_renewal' => $isSameActivePlan,
+                    'is_upgrade' => $isUpgrade,
+                    'is_downgrade' => $isDowngrade,
+                    'effective_at_period_end' => $isDowngrade,
+                    'proration_credit' => $prorationCredit,
+                    'remaining_days' => $remainingDays,
+                ]),
             ]];
 
             // Opsional: perpanjang add-on aktif milik tenant agar masa berlakunya selaras dengan periodEnd baru.
@@ -175,7 +210,8 @@ class SubscriptionBillingService
                 : null;
 
             $itemsSubtotal = array_sum(array_column($itemsToInsert, 'subtotal')) + $legacyAddonAmount;
-            $discount = max(0, min($itemsSubtotal, round($discountAmount)));
+            $prorationDiscount = (float) ($itemsToInsert[0]['discount_amount'] ?? 0);
+            $discount = max(0, min($itemsSubtotal, round($discountAmount + $prorationDiscount)));
             $taxable = max(0, $itemsSubtotal - $discount);
             $tax = $taxRate > 0 ? round($taxable * ($taxRate / 100)) : 0.0;
             $amount = $taxable + $tax;
@@ -787,12 +823,22 @@ class SubscriptionBillingService
 
             $isTrialSub = $sub->status === 'trial' || $planCode === 'TRIAL';
 
+            $scheduledSetting = DB::table('tenant_settings')
+                ->where('tenant_id', $sub->tenant_id)
+                ->where('setting_key', 'scheduled_plan_change')
+                ->first();
+            $scheduledPayload = $scheduledSetting ? json_decode((string) $scheduledSetting->setting_value, true) : null;
+            $hasDueScheduledDowngrade = !$isTrialSub
+                && is_array($scheduledPayload)
+                && !empty($scheduledPayload['plan_id'])
+                && $now->gte(Carbon::parse($sub->end_date));
+
             // TRIAL berlangsung tepat sesuai durasi trial (30 hari) tanpa tambahan grace period 7 hari (BF-SAAS-008)
             $graceDays = $isTrialSub
                 ? 0
                 : max(0, (int) ($sub->grace_days ?? TenantEntitlementService::DEFAULT_GRACE_PERIOD_DAYS));
             $graceEnd = Carbon::parse($sub->end_date)->addDays($graceDays);
-            if (!$now->gt($graceEnd)) {
+            if (!$hasDueScheduledDowngrade && !$now->gt($graceEnd)) {
                 continue;
             }
 
@@ -885,14 +931,51 @@ class SubscriptionBillingService
                     }
                 });
             } else {
-                // Langganan berbayar yang berakhir menjadi expired (tidak otomatis menjadi FREE)
-                $expiredSubscriptions += DB::table('tenant_subscriptions')
-                    ->where('id', $sub->id)
-                    ->whereIn('status', ['active', 'trial'])
-                    ->update([
-                        'status' => 'expired',
-                        'updated_at' => $now,
-                    ]);
+                // Jika ada downgrade terjadwal di akhir siklus, aktifkan paket baru saat end_date tercapai (BF-SAAS-007)
+                if ($hasDueScheduledDowngrade) {
+                    DB::transaction(function () use ($sub, $scheduledPayload, $now, &$expiredSubscriptions) {
+                        DB::table('tenants')->where('id', $sub->tenant_id)->lockForUpdate()->first();
+
+                        $expiredSubscriptions += DB::table('tenant_subscriptions')
+                            ->where('id', $sub->id)
+                            ->whereIn('status', ['active', 'trial'])
+                            ->update([
+                                'status' => 'expired',
+                                'updated_at' => $now,
+                            ]);
+
+                        $duration = max(1, (int) ($scheduledPayload['duration_months'] ?? 1));
+                        $startAt = Carbon::parse($sub->end_date);
+                        $endAt = $startAt->copy()->addMonths($duration);
+                        $cycle = $duration >= 12 ? 'yearly' : 'monthly';
+
+                        DB::table('tenant_subscriptions')->insert([
+                            'tenant_id' => $sub->tenant_id,
+                            'subscription_plan_id' => (int) $scheduledPayload['plan_id'],
+                            'start_date' => $startAt,
+                            'end_date' => $endAt,
+                            'billing_cycle' => $cycle,
+                            'status' => 'active',
+                            'auto_renew' => true,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+
+                        DB::table('tenant_settings')
+                            ->where('tenant_id', $sub->tenant_id)
+                            ->where('setting_key', 'scheduled_plan_change')
+                            ->delete();
+                    });
+                } else {
+                    // Langganan berbayar yang berakhir menjadi expired (tidak otomatis menjadi FREE)
+                    $expiredSubscriptions += DB::table('tenant_subscriptions')
+                        ->where('id', $sub->id)
+                        ->whereIn('status', ['active', 'trial'])
+                        ->update([
+                            'status' => 'expired',
+                            'updated_at' => $now,
+                        ]);
+                }
             }
         }
 
@@ -1021,7 +1104,41 @@ class SubscriptionBillingService
                 'updated_at' => now(),
             ]);
         } else {
-            // Perpindahan paket (mis. TRIAL -> BUSINESS, FREE -> BUSINESS, BUSINESS -> STARTER):
+            // Perpindahan paket: cek apakah ini downgrade dari paket berbayar aktif (BF-SAAS-007)
+            $currentPlan = $sub ? DB::table('subscription_plans')->where('id', $sub->subscription_plan_id)->first() : null;
+            $targetPlan = DB::table('subscription_plans')->where('id', $planId)->first();
+            $isScheduledDowngrade = $sub
+                && $currentPlan
+                && $targetPlan
+                && $sub->status === 'active'
+                && $sub->end_date
+                && Carbon::parse($sub->end_date)->isFuture()
+                && (float) $currentPlan->price_monthly > 0
+                && (float) $targetPlan->price_monthly > 0
+                && (float) $targetPlan->price_monthly < (float) $currentPlan->price_monthly;
+
+            if ($isScheduledDowngrade) {
+                $scheduledEnd = Carbon::parse($sub->end_date)->copy()->addMonths(max(1, $durationMonths));
+                DB::table('tenant_settings')->updateOrInsert(
+                    ['tenant_id' => $invoice->tenant_id, 'setting_key' => 'scheduled_plan_change'],
+                    [
+                        'setting_value' => json_encode([
+                            'plan_id' => $planId,
+                            'plan_code' => $targetPlan->code,
+                            'duration_months' => max(1, $durationMonths),
+                            'effective_at' => Carbon::parse($sub->end_date)->toIso8601String(),
+                            'invoice_id' => $invoice->id,
+                        ]),
+                        'setting_type' => 'json',
+                        'is_encrypted' => false,
+                        'updated_at' => now(),
+                        'created_at' => now(),
+                    ]
+                );
+
+                return $scheduledEnd;
+            }
+
             // Tutup subscription aktif/trial sebelumnya sebagai expired agar riwayat tetap utuh
             DB::table('tenant_subscriptions')
                 ->where('tenant_id', $invoice->tenant_id)
@@ -1042,6 +1159,11 @@ class SubscriptionBillingService
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+
+            DB::table('tenant_settings')
+                ->where('tenant_id', $invoice->tenant_id)
+                ->where('setting_key', 'scheduled_plan_change')
+                ->delete();
         }
 
         return $newEndDate;

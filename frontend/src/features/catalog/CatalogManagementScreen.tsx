@@ -30,6 +30,8 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  Trash2,
+  Power,
 } from 'lucide-react';
 
 export const CatalogManagementScreen: React.FC = () => {
@@ -60,6 +62,18 @@ export const CatalogManagementScreen: React.FC = () => {
   const [branchPriceInput, setBranchPriceInput] = useState<number>(0);
   const [isSavingBranchPrice, setIsSavingBranchPrice] = useState(false);
 
+  // Edit & Delete Product Modal
+  const [editTarget, setEditTarget] = useState<OfflineProduct | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPrice, setEditPrice] = useState<number>(0);
+  const [editSku, setEditSku] = useState('');
+  const [editBarcode, setEditBarcode] = useState('');
+  const [editCategoryId, setEditCategoryId] = useState<string>('');
+  const [editUnitId, setEditUnitId] = useState<string>('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<OfflineProduct | null>(null);
+  const [isDeletingProduct, setIsDeletingProduct] = useState(false);
+
   // Form New Product
   const nameInputRef = useRef<HTMLInputElement | null>(null);
   const [name, setName] = useState('');
@@ -87,7 +101,7 @@ export const CatalogManagementScreen: React.FC = () => {
     setIsLoading(true);
     try {
       const targetBranch = branchIdOverride ?? selectedBranchId;
-      const items = await catalogService.getPosProducts(targetBranch > 0 ? targetBranch : undefined);
+      const items = await catalogService.getManagementProducts(targetBranch > 0 ? targetBranch : undefined);
       setProducts(items);
     } finally {
       setIsLoading(false);
@@ -179,6 +193,82 @@ export const CatalogManagementScreen: React.FC = () => {
       alert(err.message || 'Gagal menyimpan harga khusus cabang');
     } finally {
       setIsSavingBranchPrice(false);
+    }
+  };
+
+  const openEditProductModal = (item: OfflineProduct) => {
+    setEditTarget(item);
+    setEditName(item.product_name || '');
+    setEditPrice(Number(item.price || 0));
+    setEditSku(item.sku || '');
+    setEditBarcode(item.barcode || '');
+    const matchedCat = tenantCategories.find((c) => c.name === item.category);
+    setEditCategoryId(matchedCat ? String(matchedCat.id) : '');
+    const matchedUnit = tenantUnits.find((u) => u.unit_symbol === item.unit_symbol);
+    setEditUnitId(matchedUnit ? String(matchedUnit.id) : '');
+  };
+
+  const handleUpdateProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget || !editName.trim() || editPrice < 0) return;
+    setIsSavingEdit(true);
+    try {
+      await apiClient.put(`/catalog/products/${editTarget.product_id}`, {
+        product_name: editName.trim(),
+        selling_price: editPrice,
+        sku: editSku.trim() || null,
+        barcode: editBarcode.trim() || null,
+        ...(editCategoryId ? { product_category_id: Number(editCategoryId) } : {}),
+        ...(editUnitId ? { base_unit_id: Number(editUnitId) } : {}),
+      });
+      setNotification(`Produk "${editName.trim()}" berhasil diperbarui.`);
+      setEditTarget(null);
+      await loadProducts(selectedBranchId > 0 ? selectedBranchId : undefined);
+      setTimeout(() => setNotification(null), 4000);
+    } catch (err: any) {
+      setNotification(err?.response?.data?.message || err.message || 'Gagal memperbarui produk.');
+      setTimeout(() => setNotification(null), 5000);
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleToggleProductStatus = async (item: OfflineProduct) => {
+    try {
+      const res = await apiClient.patch(`/catalog/products/${item.product_id}/status`);
+      const nextActive = res.data?.data?.is_active;
+      setNotification(
+        nextActive === false
+          ? `Produk "${item.product_name}" dinonaktifkan.`
+          : `Produk "${item.product_name}" diaktifkan kembali.`
+      );
+      await loadProducts(selectedBranchId > 0 ? selectedBranchId : undefined);
+      setTimeout(() => setNotification(null), 4000);
+    } catch (err: any) {
+      setNotification(err?.response?.data?.message || err.message || 'Gagal mengubah status produk.');
+      setTimeout(() => setNotification(null), 5000);
+    }
+  };
+
+  const handleDeleteProduct = async () => {
+    if (!deleteTarget) return;
+    setIsDeletingProduct(true);
+    try {
+      await apiClient.delete(`/catalog/products/${deleteTarget.product_id}`);
+      setNotification(`Produk "${deleteTarget.product_name}" berhasil dihapus.`);
+      setDeleteTarget(null);
+      await loadProducts(selectedBranchId > 0 ? selectedBranchId : undefined);
+      setTimeout(() => setNotification(null), 4000);
+    } catch (err: any) {
+      setNotification(
+        err?.response?.data?.message ||
+          err.message ||
+          'Produk tidak dapat dihapus karena sudah dipakai di transaksi historis. Gunakan nonaktifkan.'
+      );
+      setDeleteTarget(null);
+      setTimeout(() => setNotification(null), 6000);
+    } finally {
+      setIsDeletingProduct(false);
     }
   };
 
@@ -477,6 +567,11 @@ export const CatalogManagementScreen: React.FC = () => {
                   <h3 className="text-xs sm:text-sm font-black text-slate-900 line-clamp-2 group-hover:text-[#0D9488] transition-colors">
                     {item.product_name}
                   </h3>
+                  {((item as any).is_active === false || (item as any).is_active === 0) && (
+                    <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-bold">
+                      Nonaktif
+                    </span>
+                  )}
                   {item.variant_name && (
                     <p className="text-[11px] text-slate-500 mt-0.5">{item.variant_name}</p>
                   )}
@@ -544,9 +639,33 @@ export const CatalogManagementScreen: React.FC = () => {
                         className="p-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#0D9488] cursor-pointer"
                         title="Atur Harga Cabang Ini"
                       >
-                        <Pencil className="w-3.5 h-3.5" />
+                        <Store className="w-3.5 h-3.5" />
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openEditProductModal(item)}
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#0D9488] cursor-pointer"
+                      title="Edit Produk"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleProductStatus(item)}
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-50 text-slate-600 hover:text-amber-700 cursor-pointer"
+                      title="Aktifkan / Nonaktifkan Produk"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(item)}
+                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 cursor-pointer"
+                      title="Hapus Produk"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -567,6 +686,7 @@ export const CatalogManagementScreen: React.FC = () => {
                     <th className="py-3.5 px-4 text-right">Harga Retail</th>
                     <th className="py-3.5 px-4 text-center">Stok Fisik</th>
                     <th className="py-3.5 px-4 text-center">Satuan</th>
+                    <th className="py-3.5 px-4 text-center">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -587,7 +707,14 @@ export const CatalogManagementScreen: React.FC = () => {
                             )}
                           </button>
                           <div>
-                            <div>{item.product_name}</div>
+                            <div className="flex items-center gap-2">
+                              <span>{item.product_name}</span>
+                              {((item as any).is_active === false || (item as any).is_active === 0) && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-bold">
+                                  Nonaktif
+                                </span>
+                              )}
+                            </div>
                             {item.variant_name && (
                               <span className="text-[11px] text-slate-400 font-normal">
                                 {item.variant_name}
@@ -657,6 +784,34 @@ export const CatalogManagementScreen: React.FC = () => {
                       </td>
                       <td className="py-3.5 px-4 text-center font-bold text-slate-500">
                         {item.unit_symbol || 'PCS'}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openEditProductModal(item)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 text-slate-600 hover:text-[#0D9488] cursor-pointer"
+                            title="Edit Produk"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleProductStatus(item)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-amber-50 text-slate-600 hover:text-amber-700 cursor-pointer"
+                            title="Aktifkan / Nonaktifkan Produk"
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 cursor-pointer"
+                            title="Hapus Produk"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -989,6 +1144,142 @@ export const CatalogManagementScreen: React.FC = () => {
           setTimeout(() => setNotification(null), 4000);
         }}
       />
+
+      {/* Modal Edit Produk */}
+      {editTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 animate-scale-in">
+            <div className="bg-gradient-to-r from-[#115E59] to-[#0D9488] p-5 text-white flex items-center justify-between">
+              <h3 className="text-base font-black">Edit Produk</h3>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="p-1.5 rounded-full hover:bg-white/20 text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateProduct} className="p-6 space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Nama Produk *</label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">SKU</label>
+                  <input
+                    type="text"
+                    value={editSku}
+                    onChange={(e) => setEditSku(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Barcode</label>
+                  <input
+                    type="text"
+                    value={editBarcode}
+                    onChange={(e) => setEditBarcode(e.target.value)}
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">Harga Jual (Rp) *</label>
+                <FormattedNumberInput
+                  min={0}
+                  value={editPrice}
+                  onChange={(val) => setEditPrice(val)}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-black text-[#0D9488] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0D9488]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Kategori</label>
+                  <select
+                    value={editCategoryId}
+                    onChange={(e) => setEditCategoryId(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800"
+                  >
+                    <option value="">Tetap</option>
+                    {tenantCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Satuan Dasar</label>
+                  <select
+                    value={editUnitId}
+                    onChange={(e) => setEditUnitId(e.target.value)}
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-slate-800"
+                  >
+                    <option value="">Tetap</option>
+                    {tenantUnits.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.unit_symbol} - {u.unit_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditTarget(null)}
+                  className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEdit}
+                  className="px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Produk */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-6 border border-slate-200 animate-scale-in space-y-4">
+            <h3 className="text-base font-black text-slate-900">Hapus Produk?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Produk <strong>{deleteTarget.product_name}</strong> akan dihapus permanen. Jika produk sudah memiliki riwayat transaksi, sistem akan menolak penghapusan dan Anda dapat menonaktifkannya.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingProduct}
+                onClick={handleDeleteProduct}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer disabled:opacity-50"
+              >
+                {isDeletingProduct ? 'Menghapus...' : 'Hapus Permanen'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Atur Harga Khusus Cabang */}
       {canBranchPricing && branchPriceTarget && (

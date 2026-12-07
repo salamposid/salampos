@@ -42,6 +42,15 @@ export const catalogService = {
     return items;
   },
 
+  async getManagementProducts(branchId?: number): Promise<OfflineProduct[]> {
+    const params: Record<string, any> = { mode: 'pos', include_inactive: 1 };
+    if (branchId && branchId > 0) {
+      params.branch_id = branchId;
+    }
+    const response: any = await apiClient.get('/catalog/products', { params });
+    return Array.isArray(response.data) ? response.data : [];
+  },
+
   async clearCache(): Promise<void> {
     try {
       await offlineDb.products.clear();

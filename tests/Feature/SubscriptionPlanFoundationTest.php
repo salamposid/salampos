@@ -416,9 +416,14 @@ class SubscriptionPlanFoundationTest extends TestCase
         $this->assertSame(2, DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->count());
         $this->assertSame(1, DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->where('status', 'active')->count());
 
-        // 3. BUSINESS -> STARTER: baris BUSINESS menjadi expired, baris STARTER baru dibuat
+        // 3. BUSINESS -> STARTER (downgrade): terjadwal di akhir periode, lalu saat end_date berakhir BUSINESS menjadi expired dan STARTER baru dibuat
         $invSwitch = $this->billingService->createSubscriptionInvoice($tenantId, $starterPlan->id, 1);
         $this->billingService->markInvoicePaidAndActivate($invSwitch->id, $admin->id);
+        $this->assertSame(2, DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->count());
+        DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->where('status', 'active')->update([
+            'end_date' => now()->subMinute(),
+        ]);
+        $this->billingService->processExpirations();
         $this->assertSame(3, DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->count());
         $this->assertSame(1, DB::table('tenant_subscriptions')->where('tenant_id', $tenantId)->where('status', 'active')->count());
 

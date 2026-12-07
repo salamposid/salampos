@@ -75,6 +75,17 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
   }, [isBellOpen]);
 
   useEffect(() => {
+    try {
+      const rawUser = localStorage.getItem(getUserStorageKey());
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      const role = normalizeUserRole(parsedUser?.role);
+      if (!['super_admin', 'platform_finance', 'platform_support'].includes(role)) {
+        return;
+      }
+    } catch {
+      return;
+    }
+
     apiClient
       .get('/platform/notifications/inbox')
       .then((res: any) => {

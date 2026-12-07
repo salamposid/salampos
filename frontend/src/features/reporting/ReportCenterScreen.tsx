@@ -294,6 +294,41 @@ export const ReportCenterScreen: React.FC<ReportCenterScreenProps> = ({ initialT
     }
   };
 
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
+
+  const handleExportCsv = async () => {
+    if (!payload) return;
+    setIsExportingCsv(true);
+    try {
+      const exportType =
+        group === 'inventory'
+          ? 'inventory'
+          : report === 'sales_by_product'
+            ? 'sales_items'
+            : 'sales';
+      const res = await apiClient.get('/reporting/export/stream', {
+        params: {
+          type: exportType,
+          start_date: payload.start_date,
+          end_date: payload.end_date,
+          ...(branchId ? { branch_id: branchId } : {}),
+        },
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `salampos-${exportType}-${payload.start_date}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsExportingCsv(false);
+    }
+  };
+
   const handleExportExcel = () => {
     if (!payload) return;
     const escapeHtml = (str: string) =>
@@ -491,6 +526,15 @@ export const ReportCenterScreen: React.FC<ReportCenterScreenProps> = ({ initialT
           <div className="flex flex-wrap items-center gap-2">
             {canCsvExport && (
               <>
+                <button
+                  type="button"
+                  onClick={handleExportCsv}
+                  disabled={!payload || loading || isExportingCsv}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-4 h-4 text-[#0D9488]" />
+                  <span>{isExportingCsv ? 'Mengunduh...' : 'Ekspor CSV'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleExportExcel}

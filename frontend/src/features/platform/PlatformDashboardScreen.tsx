@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { usePlatformStore } from '../../stores/usePlatformStore';
+import { getUserStorageKey } from '../../utils/ecosystem';
+import { normalizeUserRole } from '../../utils/navigation';
 import { setHashRoute } from '../../utils/navigation';
 import { apiClient } from '../../services/api/apiClient';
 import {
@@ -52,6 +54,19 @@ export const PlatformDashboardScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const loadOverview = async () => {
+    try {
+      const rawUser = localStorage.getItem(getUserStorageKey());
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      const role = normalizeUserRole(parsedUser?.role);
+      if (!['super_admin', 'platform_finance', 'platform_support'].includes(role)) {
+        setLoading(false);
+        return;
+      }
+    } catch {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     try {
       const res: any = await apiClient.get('/platform/overview');

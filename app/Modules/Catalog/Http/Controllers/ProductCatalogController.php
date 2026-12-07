@@ -192,9 +192,12 @@ class ProductCatalogController
                 $hasBranchExpr = '0 as has_branch_price';
             }
 
-            $query->where('p.tenant_id', $tenantId)
-                ->where('p.is_active', true)
-                ->where('pv.is_active', true);
+            $includeInactive = $request->boolean('include_inactive');
+            $query->where('p.tenant_id', $tenantId);
+            if (!$includeInactive) {
+                $query->where('p.is_active', true)
+                    ->where('pv.is_active', true);
+            }
 
             if ($search) {
                 $query->where(function ($q) use ($search) {
@@ -208,6 +211,7 @@ class ProductCatalogController
                 'pv.id as product_variant_id',
                 'p.id as product_id',
                 'p.product_name',
+                'p.is_active',
                 'p.image_url',
                 'pv.variant_name',
                 'pv.sku',
