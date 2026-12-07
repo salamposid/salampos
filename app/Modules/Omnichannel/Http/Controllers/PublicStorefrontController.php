@@ -9,6 +9,7 @@ use App\Modules\Omnichannel\Application\Services\OmnichannelOrderService;
 use App\Modules\Omnichannel\Application\Templates\StoreTemplateRegistry;
 use App\Modules\Omnichannel\Domain\Models\OnlineStore;
 use App\Modules\Omnichannel\Domain\Models\SalesChannel;
+use App\Modules\Omnichannel\Support\IndonesianPhoneNormalizer;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -243,6 +244,7 @@ class PublicStorefrontController extends Controller
         }
 
         $validated = $request->validate([
+            'idempotency_key' => 'sometimes|nullable|uuid|max:64',
             'customer_name' => 'required|string|max:150',
             'customer_phone' => 'required|string|max:40',
             'delivery_method' => 'required|in:pickup,delivery',
@@ -254,6 +256,14 @@ class PublicStorefrontController extends Controller
             'items.*.product_variant_id' => 'required|integer',
             'items.*.quantity' => 'required|numeric|gt:0',
         ]);
+
+        $normalizedPhone = IndonesianPhoneNormalizer::normalize(
+            $validated['customer_phone'],
+            'customer_phone'
+        );
+        $idempotencyKey = !empty($validated['idempotency_key'])
+            ? trim((string) $validated['idempotency_key'])
+            : null;
 
         $settings = $this->readOmnichannelSettings($store->tenant_id);
 
@@ -357,29 +367,60 @@ class PublicStorefrontController extends Controller
 
         $tenant = DB::table('tenants')->where('id', $store->tenant_id)->first();
 
+        $normalizedItemsForHash = collect($resolvedItems)
+            ->map(fn ($item) => [
+                'product_variant_id' => (int) $item['product_variant_id'],
+                'quantity' => round((float) $item['quantity'], 4),
+            ])
+            ->sortBy('product_variant_id')
+            ->values()
+            ->all();
+
+        $payloadFingerprint = hash('sha256', json_encode([
+            'tenant_id' => (int) $store->tenant_id,
+            'online_store_id' => (int) $store->id,
+            'customer_name' => trim((string) $validated['customer_name']),
+            'customer_phone' => $normalizedPhone,
+            'delivery_method' => $validated['delivery_method'],
+            'shipping_address' => $validated['delivery_method'] === 'pickup'
+                ? ''
+                : trim((string) ($validated['shipping_address'] ?? '')),
+            'shipping_city' => $validated['delivery_method'] === 'pickup'
+                ? ''
+                : trim((string) ($validated['shipping_city'] ?? '')),
+            'payment_method' => $validated['payment_method'],
+            'notes' => trim((string) ($validated['notes'] ?? '')),
+            'items' => $normalizedItemsForHash,
+        ]));
+
         $order = $this->orderService->createOnlineOrder([
             'tenant_id' => $store->tenant_id,
             'online_store_id' => $store->id,
             'warehouse_id' => $warehouseId,
-            'customer_name' => $validated['customer_name'],
-            'customer_phone' => $validated['customer_phone'],
+            'idempotency_key' => $idempotencyKey,
+            'payload_fingerprint' => $payloadFingerprint,
+            'customer_name' => trim((string) $validated['customer_name']),
+            'customer_phone' => $normalizedPhone,
             'shipping_address' => $validated['delivery_method'] === 'pickup'
                 ? null
-                : $validated['shipping_address'],
+                : trim((string) $validated['shipping_address']),
             'shipping_city' => $validated['delivery_method'] === 'pickup'
                 ? null
-                : ($validated['shipping_city'] ?? null),
+                : (trim((string) ($validated['shipping_city'] ?? '')) ?: null),
             'payment_method' => $validated['payment_method'],
-            'notes' => $validated['notes'] ?? null,
+            'notes' => trim((string) ($validated['notes'] ?? '')) ?: null,
             'items' => $resolvedItems,
         ]);
 
+        $isReplay = (bool) $order->getAttribute('was_idempotent_replay');
+
         return ApiResponse::success([
             'order' => $order,
+            'idempotent_replay' => $isReplay,
             'reservation_ttl_minutes' => (int) $settings['reservation_ttl_minutes'],
             'store_name' => $store->name,
             'store_phone' => $tenant->phone ?? null,
-        ], 'Pesanan storefront berhasil dibuat dan stok direservasi.', 201);
+        ], $isReplay ? 'Pesanan storefront ditemukan dari percobaan checkout sebelumnya.' : 'Pesanan storefront berhasil dibuat dan stok direservasi.', $isReplay ? 200 : 201);
     }
 
     protected function readOmnichannelSettings(int $tenantId): array
@@ -450,23 +491,33 @@ class PublicStorefrontController extends Controller
             return $entitlementErr;
         }
 
-        $phoneInput = preg_replace('/\D+/', '', (string) $request->query('phone', ''));
-        if (strlen($phoneInput) < 4) {
-            return ApiResponse::error('Verifikasi Nomor Telepon', 'Masukkan minimal 4 digit terakhir nomor telepon pemesan untuk melacak pesanan.', 422, 'ERR_PHONE_VERIFICATION_REQUIRED');
+        $normalizedInputPhone = IndonesianPhoneNormalizer::tryNormalize((string) $request->query('phone', ''));
+        if ($normalizedInputPhone === null) {
+            return ApiResponse::error(
+                'Verifikasi Nomor Telepon',
+                'Masukkan nomor telepon lengkap yang valid (mis. 081234567890) untuk melacak pesanan.',
+                422,
+                'ERR_PHONE_VERIFICATION_REQUIRED'
+            );
         }
 
         $order = DB::table('sales_orders')
             ->where('tenant_id', $store->tenant_id)
             ->where('order_number', $orderNumber)
+            ->whereNull('deleted_at')
             ->first();
 
-        if (!$order) {
-            return ApiResponse::error('Pesanan Tidak Ditemukan', 'Nomor pesanan tidak ditemukan pada toko ini.', 404, 'ERR_ORDER_NOT_FOUND');
-        }
+        $normalizedOrderPhone = $order
+            ? IndonesianPhoneNormalizer::tryNormalize((string) ($order->customer_phone ?? ''))
+            : null;
 
-        $orderPhoneDigits = preg_replace('/\D+/', '', (string) ($order->customer_phone ?? ''));
-        if ($orderPhoneDigits === '' || !str_ends_with($orderPhoneDigits, substr($phoneInput, -4))) {
-            return ApiResponse::error('Verifikasi Gagal', 'Nomor telepon tidak cocok dengan data pemesan.', 403, 'ERR_PHONE_MISMATCH');
+        if (!$order || $normalizedOrderPhone === null || !hash_equals($normalizedOrderPhone, $normalizedInputPhone)) {
+            return ApiResponse::error(
+                'Akses Pesanan Ditolak',
+                'Nomor pesanan atau nomor telepon tidak ditemukan / tidak sesuai.',
+                403,
+                'ERR_ORDER_ACCESS_DENIED'
+            );
         }
 
         $items = DB::table('sales_order_items')
@@ -508,28 +559,42 @@ class PublicStorefrontController extends Controller
         }
 
         $validated = $request->validate([
-            'customer_phone' => ['required', 'string', 'min:4', 'max:30'],
+            'customer_phone' => ['required', 'string', 'min:8', 'max:40'],
             'sender_name' => ['required', 'string', 'max:120'],
             'proof' => ['required', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:4096'],
         ]);
 
+        $normalizedInputPhone = IndonesianPhoneNormalizer::tryNormalize($validated['customer_phone']);
+        if ($normalizedInputPhone === null) {
+            return ApiResponse::error(
+                'Format Nomor Telepon Tidak Valid',
+                'Masukkan nomor telepon Indonesia yang valid (mis. 081234567890).',
+                422,
+                'ERR_INVALID_PHONE_FORMAT'
+            );
+        }
+
         $order = DB::table('sales_orders')
             ->where('tenant_id', $store->tenant_id)
             ->where('order_number', $orderNumber)
+            ->whereNull('deleted_at')
             ->first();
 
-        if (!$order) {
-            return ApiResponse::error('Pesanan Tidak Ditemukan', 'Nomor pesanan tidak ditemukan pada toko ini.', 404, 'ERR_ORDER_NOT_FOUND');
+        $normalizedOrderPhone = $order
+            ? IndonesianPhoneNormalizer::tryNormalize((string) ($order->customer_phone ?? ''))
+            : null;
+
+        if (!$order || $normalizedOrderPhone === null || !hash_equals($normalizedOrderPhone, $normalizedInputPhone)) {
+            return ApiResponse::error(
+                'Akses Pesanan Ditolak',
+                'Nomor pesanan atau nomor telepon tidak ditemukan / tidak sesuai.',
+                403,
+                'ERR_ORDER_ACCESS_DENIED'
+            );
         }
 
         if ($order->status !== 'pending') {
             return ApiResponse::error('Pesanan Sudah Diproses', "Pesanan berstatus '{$order->status}' tidak dapat menerima bukti bayar baru.", 422, 'ERR_ORDER_NOT_PENDING');
-        }
-
-        $phoneInput = preg_replace('/\D+/', '', (string) $validated['customer_phone']);
-        $orderPhoneDigits = preg_replace('/\D+/', '', (string) ($order->customer_phone ?? ''));
-        if ($orderPhoneDigits === '' || strlen($phoneInput) < 4 || !str_ends_with($orderPhoneDigits, substr($phoneInput, -4))) {
-            return ApiResponse::error('Verifikasi Gagal', 'Nomor telepon tidak cocok dengan data pemesan.', 403, 'ERR_PHONE_MISMATCH');
         }
 
         $path = $request->file('proof')->store("storefront_proofs/tenant_{$store->tenant_id}", 'local');

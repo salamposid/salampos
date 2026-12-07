@@ -79,29 +79,25 @@ class CapacityMeteringService
         }
 
         DB::transaction(function () use ($tenantId, $deltaBytes) {
-            $row = DB::table('tenant_capacity_usage')
+            $now = now();
+            DB::table('tenant_capacity_usage')->insertOrIgnore([
+                'tenant_id' => $tenantId,
+                'metric_key' => self::METRIC_STORAGE_BYTES,
+                'period_key' => 'lifetime',
+                'used_value' => 0,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            DB::table('tenant_capacity_usage')
                 ->where('tenant_id', $tenantId)
                 ->where('metric_key', self::METRIC_STORAGE_BYTES)
                 ->where('period_key', 'lifetime')
-                ->lockForUpdate()
-                ->first();
-
-            $current = $row ? (int) $row->used_value : 0;
-            $next = max(0, $current + $deltaBytes);
-
-            DB::table('tenant_capacity_usage')->updateOrInsert(
-                [
-                    'tenant_id' => $tenantId,
-                    'metric_key' => self::METRIC_STORAGE_BYTES,
-                    'period_key' => 'lifetime',
-                ],
-                [
-                    'used_value' => $next,
-                    'updated_at' => now(),
-                    'created_at' => $row?->created_at ?? now(),
-                ]
-            );
-        });
+                ->update([
+                    'used_value' => DB::raw('GREATEST(0, CAST(used_value AS SIGNED) + (' . ((int) $deltaBytes) . '))'),
+                    'updated_at' => $now,
+                ]);
+        }, 5);
     }
 
     public function reconcileStorage(int $tenantId): int
@@ -133,18 +129,20 @@ class CapacityMeteringService
 
         if (Schema::hasTable('tenant_capacity_usage')) {
             $now = now();
-            DB::table('tenant_capacity_usage')->updateOrInsert(
+            DB::table('tenant_capacity_usage')->upsert(
                 [
-                    'tenant_id' => $tenantId,
-                    'metric_key' => self::METRIC_STORAGE_BYTES,
-                    'period_key' => 'lifetime',
+                    [
+                        'tenant_id' => $tenantId,
+                        'metric_key' => self::METRIC_STORAGE_BYTES,
+                        'period_key' => 'lifetime',
+                        'used_value' => $totalBytes,
+                        'last_reconciled_at' => $now,
+                        'updated_at' => $now,
+                        'created_at' => $now,
+                    ],
                 ],
-                [
-                    'used_value' => $totalBytes,
-                    'last_reconciled_at' => $now,
-                    'updated_at' => $now,
-                    'created_at' => $now,
-                ]
+                ['tenant_id', 'metric_key', 'period_key'],
+                ['used_value', 'last_reconciled_at', 'updated_at']
             );
         }
 
@@ -260,18 +258,20 @@ class CapacityMeteringService
 
         if (Schema::hasTable('tenant_capacity_usage')) {
             $now = now();
-            DB::table('tenant_capacity_usage')->updateOrInsert(
+            DB::table('tenant_capacity_usage')->upsert(
                 [
-                    'tenant_id' => $tenantId,
-                    'metric_key' => self::METRIC_MONTHLY_TRANSACTIONS,
-                    'period_key' => $periodKey,
+                    [
+                        'tenant_id' => $tenantId,
+                        'metric_key' => self::METRIC_MONTHLY_TRANSACTIONS,
+                        'period_key' => $periodKey,
+                        'used_value' => $count,
+                        'last_reconciled_at' => $now,
+                        'updated_at' => $now,
+                        'created_at' => $now,
+                    ],
                 ],
-                [
-                    'used_value' => $count,
-                    'last_reconciled_at' => $now,
-                    'updated_at' => $now,
-                    'created_at' => $now,
-                ]
+                ['tenant_id', 'metric_key', 'period_key'],
+                ['used_value', 'last_reconciled_at', 'updated_at']
             );
         }
 

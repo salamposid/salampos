@@ -1,5 +1,7 @@
 import { DefaultClassicTemplate } from './DefaultClassicTemplate';
 import { ModernMinimalistTemplate } from './ModernMinimalistTemplate';
+import { ModernCommerceTemplate } from './ModernCommerceTemplate';
+import { GroceryMarketTemplate } from './GroceryMarketTemplate';
 import {
   StoreTemplateCustomization,
   StoreTemplateDefinition,
@@ -109,6 +111,106 @@ const REGISTRY: Record<string, StoreTemplateDefinition> = {
       },
     },
     component: ModernMinimalistTemplate,
+  },
+  modern_commerce: {
+    key: 'modern_commerce',
+    name: 'Modern Commerce',
+    description:
+      'Etalase modern, visual, dan ekspresif dengan hero brand-first serta kartu produk dominan foto.',
+    version: '1.0.0',
+    supported_versions: ['1.0.0'],
+    category: 'modern',
+    supported_features: [
+      'catalog',
+      'category_filter',
+      'search',
+      'cart',
+      'pickup',
+      'delivery',
+      'whatsapp_confirm',
+    ],
+    default_configuration: {
+      logo_url: null,
+      banner_url: null,
+      primary_color: '#0D9488',
+      secondary_color: '#115E59',
+      font_preference: 'sans',
+      product_card_style: 'rounded',
+      header_style: 'sticky',
+      footer_style: 'detailed',
+      section_visibility: {
+        hero_banner: true,
+        store_info: true,
+        categories: true,
+        search: true,
+        footer: true,
+      } as any,
+    },
+    customizable_fields: {
+      logo_url: { type: 'image_url' },
+      banner_url: { type: 'image_url' },
+      primary_color: { type: 'hex_color' },
+      secondary_color: { type: 'hex_color' },
+      font_preference: { type: 'enum', allowed: ['sans', 'serif', 'mono'] },
+      product_card_style: { type: 'enum', allowed: ['rounded', 'compact', 'bordered'] },
+      header_style: { type: 'enum', allowed: ['sticky', 'static'] },
+      footer_style: { type: 'enum', allowed: ['minimal', 'detailed'] },
+      section_visibility: {
+        type: 'boolean_map',
+        allowed_keys: ['hero_banner', 'store_info', 'categories', 'search', 'footer'],
+      },
+    },
+    component: ModernCommerceTemplate,
+  },
+  grocery_market: {
+    key: 'grocery_market',
+    name: 'Grocery Market',
+    description:
+      'Tata letak belanja cepat dan padat untuk minimarket, toko sembako, dan kebutuhan harian dengan kontrol kuantitas langsung.',
+    version: '1.0.0',
+    supported_versions: ['1.0.0'],
+    category: 'grocery',
+    supported_features: [
+      'catalog',
+      'category_filter',
+      'search',
+      'cart',
+      'pickup',
+      'delivery',
+      'whatsapp_confirm',
+    ],
+    default_configuration: {
+      logo_url: null,
+      banner_url: null,
+      primary_color: '#0D9488',
+      secondary_color: '#0F766E',
+      font_preference: 'sans',
+      product_card_style: 'compact',
+      header_style: 'sticky',
+      footer_style: 'minimal',
+      section_visibility: {
+        hero_banner: true,
+        store_info: true,
+        categories: true,
+        search: true,
+        footer: true,
+      } as any,
+    },
+    customizable_fields: {
+      logo_url: { type: 'image_url' },
+      banner_url: { type: 'image_url' },
+      primary_color: { type: 'hex_color' },
+      secondary_color: { type: 'hex_color' },
+      font_preference: { type: 'enum', allowed: ['sans', 'serif', 'mono'] },
+      product_card_style: { type: 'enum', allowed: ['compact', 'rounded', 'bordered'] },
+      header_style: { type: 'enum', allowed: ['sticky', 'static'] },
+      footer_style: { type: 'enum', allowed: ['minimal', 'detailed'] },
+      section_visibility: {
+        type: 'boolean_map',
+        allowed_keys: ['hero_banner', 'store_info', 'categories', 'search', 'footer'],
+      },
+    },
+    component: GroceryMarketTemplate,
   },
 };
 

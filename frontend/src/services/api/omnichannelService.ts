@@ -467,6 +467,7 @@ export const omnichannelService = {
   async checkoutPublicStore(
     slug: string,
     payload: {
+      idempotency_key?: string;
       customer_name: string;
       customer_phone: string;
       delivery_method: 'pickup' | 'delivery';

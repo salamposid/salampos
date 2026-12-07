@@ -13,12 +13,17 @@ use App\Modules\Sales\Domain\Models\Payment;
 use App\Modules\Sales\Domain\Models\PaymentAllocation;
 use App\Modules\Sales\Domain\Models\PaymentMethod;
 use App\Modules\Sales\Domain\Models\Sale;
+use App\Core\Api\ApiResponse;
 use App\Modules\Sales\Domain\Models\SaleItem;
+use Carbon\CarbonInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
 
 class OmnichannelOrderService
 {
@@ -26,6 +31,65 @@ class OmnichannelOrderService
         protected InventoryService $inventoryService,
         protected OutboxService $outboxService
     ) {}
+
+    public function generateNextOrderNumber(int $tenantId, ?CarbonInterface $date = null): string
+    {
+        $targetDate = ($date ?? Carbon::now())->copy();
+        $dateKey = $targetDate->format('Y-m-d');
+        $dateStr = $targetDate->format('Ymd');
+        $prefix = "SO-{$dateStr}-";
+
+        // Atomic initialization without pre-insert gap lock (prevents InnoDB 1213 deadlock)
+        DB::table('sales_order_sequences')->insertOrIgnore([
+            'tenant_id' => $tenantId,
+            'sequence_date' => $dateKey,
+            'last_number' => 0,
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+
+        // Acquire exclusive record lock on the guaranteed-existing sequence row
+        $seq = DB::table('sales_order_sequences')
+            ->where('tenant_id', $tenantId)
+            ->where('sequence_date', $dateKey)
+            ->lockForUpdate()
+            ->first();
+
+        $currentLast = (int) ($seq->last_number ?? 0);
+
+        if ($currentLast === 0) {
+            $maxExisting = (int) (DB::table('sales_orders')
+                ->where('tenant_id', $tenantId)
+                ->where('order_number', 'like', $prefix . '%')
+                ->selectRaw('MAX(CAST(SUBSTRING(order_number, ' . (strlen($prefix) + 1) . ') AS UNSIGNED)) as max_seq')
+                ->value('max_seq') ?? 0);
+
+            $currentLast = max($currentLast, $maxExisting);
+        }
+
+        $next = $currentLast + 1;
+        $candidate = sprintf('SO-%s-%04d', $dateStr, $next);
+
+        while (
+            DB::table('sales_orders')
+                ->where('tenant_id', $tenantId)
+                ->where('order_number', $candidate)
+                ->exists()
+        ) {
+            $next++;
+            $candidate = sprintf('SO-%s-%04d', $dateStr, $next);
+        }
+
+        DB::table('sales_order_sequences')
+            ->where('tenant_id', $tenantId)
+            ->where('sequence_date', $dateKey)
+            ->update([
+                'last_number' => $next,
+                'updated_at' => Carbon::now(),
+            ]);
+
+        return $candidate;
+    }
 
     /**
      * Buat Pesanan Masuk Online & Lakukan Soft-Reservation Stok 30 Menit
@@ -35,40 +99,80 @@ class OmnichannelOrderService
         $tenantId = (int) $payload['tenant_id'];
         $warehouseId = (int) $payload['warehouse_id'];
         $itemsInput = $payload['items'] ?? [];
+        $idempotencyKey = isset($payload['idempotency_key']) && trim((string) $payload['idempotency_key']) !== ''
+            ? trim((string) $payload['idempotency_key'])
+            : null;
+        $payloadFingerprint = isset($payload['payload_fingerprint']) && trim((string) $payload['payload_fingerprint']) !== ''
+            ? trim((string) $payload['payload_fingerprint'])
+            : null;
+        $orderDate = isset($payload['order_date']) && $payload['order_date'] instanceof Carbon
+            ? $payload['order_date']
+            : null;
 
         if (empty($itemsInput)) {
             throw new RuntimeException("Item pesanan tidak boleh kosong.");
         }
 
-        return DB::transaction(function () use ($tenantId, $warehouseId, $itemsInput, $payload) {
-            $dateStr = Carbon::now()->format('Ymd');
-            $countToday = SalesOrder::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
+        try {
+            return DB::transaction(function () use (
+                $tenantId,
+                $warehouseId,
+                $itemsInput,
+                $payload,
+                $idempotencyKey,
+                $payloadFingerprint,
+                $orderDate
+            ) {
+                if ($idempotencyKey !== null) {
+                    $existing = SalesOrder::withoutGlobalScopes()
+                        ->where('tenant_id', $tenantId)
+                        ->where('idempotency_key', $idempotencyKey)
+                        ->first();
 
-            $orderNumber = sprintf('SO-%s-%04d', $dateStr, $countToday);
+                    if ($existing) {
+                        if (
+                            $payloadFingerprint !== null &&
+                            $existing->payload_fingerprint !== null &&
+                            !hash_equals((string) $existing->payload_fingerprint, $payloadFingerprint)
+                        ) {
+                            throw new HttpResponseException(ApiResponse::error(
+                                title: 'Konflik Idempotency Checkout',
+                                message: 'Kunci idempotency sudah digunakan untuk detail pesanan yang berbeda.',
+                                statusCode: HttpResponse::HTTP_CONFLICT,
+                                errorCode: 'ERR_IDEMPOTENCY_CONFLICT'
+                            ));
+                        }
 
-            $subtotal = 0.0;
-            $totalItemDiscount = 0.0;
+                        $existing->load('items');
+                        $existing->setAttribute('was_idempotent_replay', true);
+                        return $existing;
+                    }
+                }
 
-            foreach ($itemsInput as $item) {
-                $qty = (float) ($item['quantity'] ?? 1);
-                $price = (float) ($item['unit_price'] ?? 0);
-                $disc = (float) ($item['discount_amount'] ?? 0);
-                $subtotal += ($qty * $price);
-                $totalItemDiscount += $disc;
-            }
+                $orderNumber = $this->generateNextOrderNumber($tenantId, $orderDate);
 
-            $shippingCost = (float) ($payload['shipping_cost'] ?? 0.0);
-            $orderDiscount = (float) ($payload['discount_amount'] ?? $totalItemDiscount);
-            $grandTotal = max(0.0, $subtotal - $orderDiscount + $shippingCost);
+                $subtotal = 0.0;
+                $totalItemDiscount = 0.0;
 
-            // 1. Simpan SalesOrder
-            $order = SalesOrder::withoutGlobalScopes()->create([
-                'tenant_id' => $tenantId,
-                'order_number' => $orderNumber,
-                'online_store_id' => $payload['online_store_id'] ?? null,
+                foreach ($itemsInput as $item) {
+                    $qty = (float) ($item['quantity'] ?? 1);
+                    $price = (float) ($item['unit_price'] ?? 0);
+                    $disc = (float) ($item['discount_amount'] ?? 0);
+                    $subtotal += ($qty * $price);
+                    $totalItemDiscount += $disc;
+                }
+
+                $shippingCost = (float) ($payload['shipping_cost'] ?? 0.0);
+                $orderDiscount = (float) ($payload['discount_amount'] ?? $totalItemDiscount);
+                $grandTotal = max(0.0, $subtotal - $orderDiscount + $shippingCost);
+
+                // 1. Simpan SalesOrder
+                $order = SalesOrder::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'order_number' => $orderNumber,
+                    'idempotency_key' => $idempotencyKey,
+                    'payload_fingerprint' => $payloadFingerprint,
+                    'online_store_id' => $payload['online_store_id'] ?? null,
                 'sales_channel_account_id' => $payload['sales_channel_account_id'] ?? null,
                 'customer_id' => $payload['customer_id'] ?? null,
                 'customer_name' => $payload['customer_name'] ?? 'Pelanggan Online',
@@ -164,7 +268,35 @@ class OmnichannelOrderService
             $this->outboxService->record($envelope);
 
             return $order->load('items');
-        });
+        }, 5);
+        } catch (UniqueConstraintViolationException $e) {
+            if ($idempotencyKey !== null) {
+                $existing = SalesOrder::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('idempotency_key', $idempotencyKey)
+                    ->first();
+
+                if ($existing) {
+                    if (
+                        $payloadFingerprint !== null &&
+                        $existing->payload_fingerprint !== null &&
+                        !hash_equals((string) $existing->payload_fingerprint, $payloadFingerprint)
+                    ) {
+                        throw new HttpResponseException(ApiResponse::error(
+                            title: 'Konflik Idempotency Checkout',
+                            message: 'Kunci idempotency sudah digunakan untuk detail pesanan yang berbeda.',
+                            statusCode: HttpResponse::HTTP_CONFLICT,
+                            errorCode: 'ERR_IDEMPOTENCY_CONFLICT'
+                        ));
+                    }
+
+                    $existing->load('items');
+                    $existing->setAttribute('was_idempotent_replay', true);
+                    return $existing;
+                }
+            }
+            throw $e;
+        }
     }
 
     /**

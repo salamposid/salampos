@@ -5,6 +5,7 @@ import {
   resolveTemplateCustomization,
 } from './templateRegistry';
 import { StorefrontEngineProps } from './types';
+import { getStorefrontFontClass, getStorefrontThemeStyle } from '../storefront-ds';
 
 interface TemplateErrorBoundaryState {
   hasError: boolean;
@@ -60,13 +61,18 @@ export const StoreTemplateRenderer: React.FC<StoreTemplateRendererProps> = (engi
     />
   );
 
+  const themeStyle = getStorefrontThemeStyle(customization, bundle.store);
+  const fontClass = getStorefrontFontClass(customization.font_preference);
+
   return (
-    <TemplateErrorBoundary fallback={fallbackElement}>
-      <TemplateComponent
-        {...engineProps}
-        templateMeta={template}
-        customization={customization}
-      />
-    </TemplateErrorBoundary>
+    <div className={`sf-root min-h-screen ${fontClass}`} style={themeStyle}>
+      <TemplateErrorBoundary fallback={fallbackElement}>
+        <TemplateComponent
+          {...engineProps}
+          templateMeta={template}
+          customization={customization}
+        />
+      </TemplateErrorBoundary>
+    </div>
   );
 };

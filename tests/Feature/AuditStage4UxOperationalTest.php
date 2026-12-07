@@ -161,12 +161,16 @@ class AuditStage4UxOperationalTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        // Wrong phone digits -> 403
-        $this->getJson("/api/v2/omnichannel/public/store/{$slug}/orders/{$orderNumber}?phone=9999")
+        // 4-digit suffix only -> 422 (full normalized phone required)
+        $this->getJson("/api/v2/omnichannel/public/store/{$slug}/orders/{$orderNumber}?phone=7890")
+            ->assertStatus(422);
+
+        // Wrong full phone -> 403
+        $this->getJson("/api/v2/omnichannel/public/store/{$slug}/orders/{$orderNumber}?phone=081299999999")
             ->assertStatus(403);
 
-        // Matching last 4 digits -> 200
-        $this->getJson("/api/v2/omnichannel/public/store/{$slug}/orders/{$orderNumber}?phone=7890")
+        // Matching normalized full phone -> 200
+        $this->getJson("/api/v2/omnichannel/public/store/{$slug}/orders/{$orderNumber}?phone=" . urlencode('+6281234567890'))
             ->assertStatus(200)
             ->assertJsonPath('data.order_number', $orderNumber)
             ->assertJsonPath('data.status', 'pending');

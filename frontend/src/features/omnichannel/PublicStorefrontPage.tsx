@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   omnichannelService,
   type PublicStorefrontBundle,
   type PublicStoreProduct,
 } from '../../services/api/omnichannelService';
 import { StoreTemplateRenderer } from './templates/StoreTemplateRenderer';
+import { LoadingState, ErrorState } from './storefront-ds';
+import { generateUuidV4, normalizeIndonesianPhone } from '../../utils/phoneNormalizer';
 import type { StorefrontCartItem } from './templates/types';
 
 interface PublicStorefrontPageProps {
@@ -51,6 +52,12 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [orderSuccess, setOrderSuccess] = useState<any | null>(null);
+  const checkoutAttemptKeyRef = useRef<string | null>(null);
+
+  // Rotate idempotency key whenever the customer changes cart or form payload
+  useEffect(() => {
+    checkoutAttemptKeyRef.current = null;
+  }, [cart, customerName, customerPhone, deliveryMethod, shippingAddress, shippingCity, paymentMethod, notes]);
 
   useEffect(() => {
     let active = true;
@@ -128,11 +135,25 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
       return;
     }
 
+    const normalizedPhone = normalizeIndonesianPhone(customerPhone);
+    if (!normalizedPhone) {
+      setCheckoutError(
+        'Format nomor telepon tidak valid. Gunakan nomor HP Indonesia yang valid (mis. 081234567890 atau +6281234567890).'
+      );
+      return;
+    }
+
+    if (!checkoutAttemptKeyRef.current) {
+      checkoutAttemptKeyRef.current = generateUuidV4();
+    }
+    const idempotencyKey = checkoutAttemptKeyRef.current;
+
     setIsSubmitting(true);
     try {
       const res = await omnichannelService.checkoutPublicStore(storeSlug, {
+        idempotency_key: idempotencyKey,
         customer_name: customerName.trim(),
-        customer_phone: customerPhone.trim(),
+        customer_phone: normalizedPhone,
         delivery_method: deliveryMethod,
         shipping_address: deliveryMethod === 'delivery' ? shippingAddress.trim() : undefined,
         shipping_city: deliveryMethod === 'delivery' ? shippingCity.trim() : undefined,
@@ -143,10 +164,14 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
           quantity: i.quantity,
         })),
       });
+      checkoutAttemptKeyRef.current = null;
       setOrderSuccess(res);
       setCart([]);
       setIsCartOpen(false);
     } catch (err: any) {
+      if (err?.status === 409 || err?.error_code === 'ERR_IDEMPOTENCY_CONFLICT') {
+        checkoutAttemptKeyRef.current = null;
+      }
       setCheckoutError(err.message || 'Gagal mengirim pesanan. Periksa kembali data Anda.');
     } finally {
       setIsSubmitting(false);
@@ -154,23 +179,15 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   };
 
   if (isLoading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 font-sans">
-        <Loader2 className="w-8 h-8 animate-spin text-[#0D9488] mb-3" />
-        <p className="text-sm font-semibold text-slate-600">Memuat etalase toko online...</p>
-      </div>
-    );
+    return <LoadingState message="Memuat etalase toko online..." />;
   }
 
   if (errorMessage || !bundle) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 font-sans">
-        <div className="max-w-md w-full bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm space-y-3">
-          <AlertCircle className="w-12 h-12 text-amber-500 mx-auto" />
-          <h1 className="text-lg font-black text-slate-900">Storefront Tidak Tersedia</h1>
-          <p className="text-xs text-slate-500 leading-relaxed">{errorMessage}</p>
-        </div>
-      </div>
+      <ErrorState
+        title="Storefront Tidak Tersedia"
+        message={errorMessage || 'Toko online tidak ditemukan atau sedang nonaktif.'}
+      />
     );
   }
 

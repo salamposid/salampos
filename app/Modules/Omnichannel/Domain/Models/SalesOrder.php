@@ -18,6 +18,8 @@ class SalesOrder extends Model
     protected $fillable = [
         'tenant_id',
         'order_number',
+        'idempotency_key',
+        'payload_fingerprint',
         'online_store_id',
         'sales_channel_account_id',
         'customer_id',
