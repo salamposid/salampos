@@ -348,6 +348,42 @@ class OmnichannelOrderService
                 throw new RuntimeException("Pesanan #{$order->order_number} sudah pernah dikonversi menjadi transaksi penjualan ({$existingSale->invoice_number}).");
             }
 
+            // OP-HIGH-02: Pastikan metode pembayaran valid, aktif, dan milik tenant agar Sale paid selalu memiliki Payment & PaymentAllocation
+            $resolvedPm = null;
+            if ($paymentMethodId !== null) {
+                $resolvedPm = PaymentMethod::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $paymentMethodId)
+                    ->where('is_active', true)
+                    ->first();
+
+                if (!$resolvedPm) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Metode Pembayaran Tidak Valid',
+                        message: 'Metode pembayaran tidak ditemukan, nonaktif, atau bukan milik tenant ini.',
+                        statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                        errorCode: 'ERR_INVALID_PAYMENT_METHOD'
+                    ));
+                }
+            } else {
+                $resolvedPmId = $this->resolveDefaultActivePaymentMethodId($tenantId, (string) ($order->payment_method ?? ''));
+                if (!$resolvedPmId) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Metode Pembayaran Diperlukan',
+                        message: 'Tenant belum memiliki metode pembayaran aktif untuk mencatat pembayaran pesanan.',
+                        statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                        errorCode: 'ERR_PAYMENT_METHOD_REQUIRED'
+                    ));
+                }
+                $resolvedPm = PaymentMethod::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $resolvedPmId)
+                    ->firstOrFail();
+            }
+
+            $effectivePaymentMethodId = (int) $resolvedPm->id;
+            $isCashMethod = (bool) $resolvedPm->is_cash;
+
             // 1. Dapatkan reservasi aktif pesanan ini
             $reservations = InventoryReservation::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
@@ -471,46 +507,36 @@ class OmnichannelOrderService
                 ]);
             }
 
-            // 4. Catat Payment jika ada paymentMethodId
-            $createdPaymentId = null;
-            if ($paymentMethodId) {
-                $payNumber = sprintf('PAY-ONL-%s-%04d', $dateStr, $sale->id);
-                $payment = Payment::withoutGlobalScopes()->create([
-                    'tenant_id' => $tenantId,
-                    'payment_number' => $payNumber,
-                    'payment_method_id' => $paymentMethodId,
-                    'payment_date' => Carbon::now(),
-                    'tender_amount' => $order->grand_total,
-                    'change_amount' => 0.0,
-                    'net_amount' => $netPayout,
-                    'payment_type' => 'sale',
-                    'reference_number' => $order->order_number,
-                    'status' => 'completed',
-                    'idempotency_key' => (string) Str::uuid(),
-                    'user_id' => $userId,
-                ]);
-                $createdPaymentId = (int) $payment->id;
+            // 4. Wajib Catat Payment & PaymentAllocation untuk Sale berstatus paid
+            $payNumber = sprintf('PAY-ONL-%s-%04d', $dateStr, $sale->id);
+            $payment = Payment::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'payment_number' => $payNumber,
+                'payment_method_id' => $effectivePaymentMethodId,
+                'payment_date' => Carbon::now(),
+                'tender_amount' => $order->grand_total,
+                'change_amount' => 0.0,
+                'net_amount' => $netPayout,
+                'payment_type' => 'sale',
+                'reference_number' => $order->order_number,
+                'status' => 'completed',
+                'idempotency_key' => (string) Str::uuid(),
+                'user_id' => $userId,
+            ]);
+            $createdPaymentId = (int) $payment->id;
 
-                PaymentAllocation::withoutGlobalScopes()->create([
-                    'tenant_id' => $tenantId,
-                    'payment_id' => $payment->id,
-                    'allocatable_type' => 'sale',
-                    'allocatable_id' => $sale->id,
-                    'amount' => $order->grand_total,
-                ]);
-            }
+            PaymentAllocation::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'payment_id' => $payment->id,
+                'allocatable_type' => 'sale',
+                'allocatable_id' => $sale->id,
+                'amount' => $order->grand_total,
+            ]);
 
             // 4b. Auto-Journaling SAK EMKM & Buku Kas untuk Pesanan Online yang Dikonfirmasi (BF-OMNI-001)
             $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
             $glService->createSaleJournal($sale->load('items'));
             if ((float) $order->grand_total > 0.0001) {
-                $isCashMethod = false;
-                if ($paymentMethodId) {
-                    $isCashMethod = (bool) DB::table('payment_methods')
-                        ->where('tenant_id', $tenantId)
-                        ->where('id', $paymentMethodId)
-                        ->value('is_cash');
-                }
                 $finAccountId = $glService->resolveDefaultFinancialAccountId(
                     tenantId: $tenantId,
                     isCash: $isCashMethod,
@@ -714,6 +740,14 @@ class OmnichannelOrderService
                 }
             } else {
                 $resolvedPaymentMethodId = $this->resolveNonCashPaymentMethodId($tenantId, (string) ($order->payment_method ?? ''));
+                if (!$resolvedPaymentMethodId) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Metode Pembayaran Non-Tunai Diperlukan',
+                        message: 'Tenant belum memiliki metode pembayaran non-tunai aktif untuk menyetujui bukti transfer/QRIS.',
+                        statusCode: HttpResponse::HTTP_UNPROCESSABLE_ENTITY,
+                        errorCode: 'ERR_INVALID_PAYMENT_METHOD_FOR_PROOF'
+                    ));
+                }
             }
 
             $proof->verification_status = 'verified';
@@ -836,5 +870,34 @@ class OmnichannelOrderService
         }
 
         return (int) $methods->first()->id;
+    }
+
+    private function resolveDefaultActivePaymentMethodId(int $tenantId, string $preferredMethod): ?int
+    {
+        $methods = PaymentMethod::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->orderBy('is_cash')
+            ->orderBy('id')
+            ->get();
+
+        if ($methods->isEmpty()) {
+            return null;
+        }
+
+        $preferred = strtolower($preferredMethod);
+        if ($preferred !== '') {
+            $match = $methods->first(function (PaymentMethod $m) use ($preferred) {
+                $code = strtolower((string) ($m->code ?? ''));
+                $name = strtolower((string) ($m->name ?? ''));
+                return str_contains($code, $preferred) || str_contains($name, $preferred);
+            });
+            if ($match) {
+                return (int) $match->id;
+            }
+        }
+
+        $nonCash = $methods->first(fn (PaymentMethod $m) => !$m->is_cash);
+        return (int) ($nonCash?->id ?? $methods->first()->id);
     }
 }

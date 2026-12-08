@@ -161,7 +161,7 @@ class OmnichannelOrderController extends Controller
         $taxMode = (string) ($validated['tax_mode'] ?? 'store_tax');
 
         $result = $this->orderService->confirmOrder(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             orderId: $id,
             branchId: $branchId,
             warehouseId: $warehouseId,
@@ -182,10 +182,10 @@ class OmnichannelOrderController extends Controller
      */
     public function cancelOrder(Request $request, int $id): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
 
         $order = $this->orderService->cancelOrder(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             orderId: $id
         );
 
@@ -1120,37 +1120,93 @@ class OmnichannelOrderController extends Controller
     public function updateOrderStatus(Request $request, int $id): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+        $role = strtolower((string) ($user?->role ?? 'cashier'));
+        $isManager = in_array($role, ['owner', 'admin', 'super_admin', 'supervisor', 'finance'], true);
+        if (!$isManager) {
+            $settings = $this->readOmnichannelSettings($tenantId);
+            $designatedIds = array_map('intval', $settings['designated_user_ids'] ?? []);
+            $isHandler = $settings['cashier_handler_mode'] === 'all_cashiers'
+                || in_array((int) ($user?->id ?? 0), $designatedIds, true);
+            if (!$isHandler) {
+                return ApiResponse::error(
+                    title: 'Akses Ditolak',
+                    message: 'Anda tidak memiliki izin untuk memperbarui status pemrosesan pesanan online.',
+                    statusCode: 403,
+                    errorCode: 'ERR_FORBIDDEN'
+                );
+            }
+        }
+
         $validated = $request->validate([
             'status' => 'required|in:processing,shipped,delivered',
             'courier_name' => 'nullable|string|max:100',
             'tracking_number' => 'nullable|string|max:100',
         ]);
 
-        $order = SalesOrder::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $id)
-            ->firstOrFail();
+        $order = DB::transaction(function () use ($tenantId, $id, $validated) {
+            $order = SalesOrder::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        if (in_array($order->status, ['pending', 'cancelled'], true)) {
-            return ApiResponse::error(
-                title: 'Status Tidak Valid',
-                message: 'Konfirmasi pesanan terlebih dahulu sebelum memproses packing atau pengiriman.',
-                statusCode: 422
-            );
-        }
+            $currentStatus = (string) $order->status;
+            $nextStatus = (string) $validated['status'];
 
-        $extraNote = '';
-        if (!empty($validated['courier_name']) || !empty($validated['tracking_number'])) {
-            $courier = $validated['courier_name'] ?? 'Kurir';
-            $resi = $validated['tracking_number'] ?? '-';
-            $extraNote = " | Pengiriman: {$courier} (Resi: {$resi})";
-        }
+            if (in_array($currentStatus, ['pending', 'cancelled'], true)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(ApiResponse::error(
+                    title: 'Status Tidak Valid',
+                    message: 'Konfirmasi pesanan terlebih dahulu sebelum memproses packing atau pengiriman.',
+                    statusCode: 422,
+                    errorCode: 'ERR_INVALID_STATUS_TRANSITION'
+                ));
+            }
 
-        $order->status = $validated['status'];
-        if ($extraNote) {
-            $order->notes = trim(($order->notes ?? '') . $extraNote, ' |');
-        }
-        $order->save();
+            if ($currentStatus === 'delivered') {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(ApiResponse::error(
+                    title: 'Pesanan Sudah Selesai',
+                    message: 'Pesanan yang sudah selesai (delivered) bersifat final dan tidak dapat diubah lagi.',
+                    statusCode: 422,
+                    errorCode: 'ERR_INVALID_STATUS_TRANSITION'
+                ));
+            }
+
+            $isPickupOrder = empty(trim((string) ($order->shipping_address ?? '')));
+            $allowedTransitions = [
+                'confirmed' => ['processing', 'shipped'],
+                'processing' => $isPickupOrder ? ['shipped', 'delivered'] : ['shipped'],
+                'shipped' => ['delivered'],
+            ];
+
+            $allowedNext = $allowedTransitions[$currentStatus] ?? [];
+            if (!in_array($nextStatus, $allowedNext, true)) {
+                throw new \Illuminate\Http\Exceptions\HttpResponseException(ApiResponse::error(
+                    title: 'Transisi Status Tidak Diizinkan',
+                    message: "Transisi status dari '{$currentStatus}' ke '{$nextStatus}' tidak diizinkan.",
+                    statusCode: 422,
+                    errorCode: 'ERR_INVALID_STATUS_TRANSITION'
+                ));
+            }
+
+            $extraNote = '';
+            if (!empty($validated['courier_name']) || !empty($validated['tracking_number'])) {
+                $courier = trim((string) ($validated['courier_name'] ?? 'Kurir'));
+                $resi = trim((string) ($validated['tracking_number'] ?? '-'));
+                $candidateNote = "Pengiriman: {$courier} (Resi: {$resi})";
+                if (!str_contains((string) ($order->notes ?? ''), $candidateNote)) {
+                    $extraNote = " | {$candidateNote}";
+                }
+            }
+
+            $order->status = $nextStatus;
+            if ($extraNote) {
+                $order->notes = trim(($order->notes ?? '') . $extraNote, ' |');
+            }
+            $order->save();
+
+            return $order;
+        }, 5);
 
         return ApiResponse::success($order, 'Status fulfillment pesanan online berhasil diperbarui.');
     }

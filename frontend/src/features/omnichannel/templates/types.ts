@@ -66,6 +66,8 @@ export interface StorefrontCheckoutFormState {
   setNotes: (v: string) => void;
   isSubmitting: boolean;
   checkoutError: string | null;
+  cartNotices?: string[];
+  onDismissCartNotices?: () => void;
   onSubmit: (e: React.FormEvent) => void;
 }
 

@@ -7,6 +7,7 @@ import {
 import { StoreTemplateRenderer } from './templates/StoreTemplateRenderer';
 import { LoadingState, ErrorState } from './storefront-ds';
 import { generateUuidV4, normalizeIndonesianPhone } from '../../utils/phoneNormalizer';
+import { reconcileStorefrontCart } from '../../utils/storefrontCartReconciler';
 import type { StorefrontCartItem } from './templates/types';
 
 interface PublicStorefrontPageProps {
@@ -52,6 +53,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [cartNotices, setCartNotices] = useState<string[]>([]);
   const [orderSuccess, setOrderSuccess] = useState<any | null>(() => {
     try {
       const key = `salampos_storefront_last_order_${storeSlug}`;
@@ -158,6 +160,13 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
       .then((res) => {
         if (!active) return;
         setBundle(res);
+        setCart((prevCart) => {
+          const reconciled = reconcileStorefrontCart(prevCart, res.products || []);
+          if (reconciled.notices.length > 0) {
+            setCartNotices(reconciled.notices);
+          }
+          return reconciled.changed ? reconciled.items : prevCart;
+        });
         if (!res.settings.pickup_in_store_enabled && res.settings.delivery_enabled) {
           setDeliveryMethod('delivery');
         }
@@ -339,6 +348,8 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
         setNotes,
         isSubmitting,
         checkoutError,
+        cartNotices,
+        onDismissCartNotices: () => setCartNotices([]),
         onSubmit: handleCheckout,
       }}
       orderSuccess={orderSuccess}
