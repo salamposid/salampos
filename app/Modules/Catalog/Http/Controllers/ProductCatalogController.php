@@ -278,18 +278,35 @@ class ProductCatalogController
                     ->groupBy('product_variant_id');
             }
 
-            $items = $items->map(function ($item) use ($hasMultiUnit, $conversionsByVariant, $barcodesByVariant, $tenantId, $branchId, $customerId) {
+            // Batch-resolve seluruh harga varian & multi-unit sekaligus (O(1) query count)
+            $pricePairs = [];
+            foreach ($items as $item) {
+                $vId = (int) $item->product_variant_id;
+                $bUnitId = $item->base_unit_id !== null ? (int) $item->base_unit_id : null;
+                if ($customerId) {
+                    $pricePairs[] = ['product_variant_id' => $vId, 'unit_id' => $bUnitId];
+                }
+                if ($hasMultiUnit) {
+                    foreach ($conversionsByVariant->get($vId, collect()) as $conv) {
+                        $pricePairs[] = ['product_variant_id' => $vId, 'unit_id' => (int) $conv->unit_id];
+                    }
+                }
+            }
+            $batchPrices = !empty($pricePairs)
+                ? $this->pricingEngine->resolvePricesBatch(
+                    tenantId: $tenantId,
+                    pairs: $pricePairs,
+                    branchId: $branchId > 0 ? $branchId : null,
+                    customerId: $customerId
+                )
+                : [];
+
+            $items = $items->map(function ($item) use ($hasMultiUnit, $conversionsByVariant, $barcodesByVariant, $batchPrices, $customerId) {
                 $item->base_unit_id = $item->base_unit_id !== null ? (int) $item->base_unit_id : null;
                 if ($customerId) {
-                    $custResolved = $this->pricingEngine->resolvePrice(
-                        tenantId: $tenantId,
-                        productVariantId: (int) $item->product_variant_id,
-                        quantity: 1.0,
-                        unitId: $item->base_unit_id,
-                        branchId: $branchId > 0 ? $branchId : null,
-                        customerId: $customerId
-                    );
-                    if (!empty($custResolved['price_list_id']) && (float) ($custResolved['unit_price'] ?? 0) > 0) {
+                    $custKey = ((int) $item->product_variant_id) . ':' . ($item->base_unit_id ?? 0);
+                    $custResolved = $batchPrices[$custKey] ?? null;
+                    if ($custResolved && !empty($custResolved['price_list_id']) && (float) ($custResolved['unit_price'] ?? 0) > 0) {
                         $item->price = (int) round((float) $custResolved['unit_price']);
                         $item->price_list_name = $custResolved['price_list_name'] ?? null;
                     }
@@ -307,16 +324,10 @@ class ProductCatalogController
                     $rows = $conversionsByVariant->get((int) $item->product_variant_id, collect());
                     foreach ($rows as $conv) {
                         $convUnitId = (int) $conv->unit_id;
-                        $resolved = $this->pricingEngine->resolvePrice(
-                            tenantId: $tenantId,
-                            productVariantId: (int) $item->product_variant_id,
-                            quantity: 1.0,
-                            unitId: $convUnitId,
-                            branchId: $branchId > 0 ? $branchId : null,
-                            customerId: $customerId
-                        );
+                        $convKey = ((int) $item->product_variant_id) . ':' . $convUnitId;
+                        $resolved = $batchPrices[$convKey] ?? null;
                         $convPrice = (float) ($resolved['unit_price'] ?? 0);
-                        $isAvailable = !empty($resolved['price_list_id']) && $convPrice > 0;
+                        $isAvailable = $resolved && !empty($resolved['price_list_id']) && $convPrice > 0;
                         $unitConversions[] = [
                             'unit_id' => $convUnitId,
                             'unit_name' => (string) $conv->unit_name,

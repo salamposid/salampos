@@ -14,6 +14,9 @@ return [
     */
 
     'default' => env('FILESYSTEM_DISK', 'local'),
+    'backup_offsite_disk' => env('BACKUP_OFFSITE_DISK', 'backup_offsite'),
+    'backup_encryption_key' => env('BACKUP_ENCRYPTION_KEY'),
+    'backup_previous_encryption_keys' => env('BACKUP_ENCRYPTION_PREVIOUS_KEYS', ''),
 
     /*
     |--------------------------------------------------------------------------

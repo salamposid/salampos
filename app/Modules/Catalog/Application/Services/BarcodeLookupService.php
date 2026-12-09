@@ -105,15 +105,35 @@ class BarcodeLookupService
             return null;
         }
 
-        // Evaluasi harga terkini menggunakan PricingEngine
-        $priceInfo = $this->pricingEngine->resolvePrice(
+        $baseUnitId = isset($item->base_unit_id) ? (int) $item->base_unit_id : (int) $item->unit_id;
+        $matchedUnitId = (int) $item->unit_id;
+        $hasMultiUnit = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+            ->hasFeature($tenantId, 'catalog.multi_unit');
+        $convRows = $hasMultiUnit
+            ? DB::table('product_unit_conversions as puc')
+                ->join('units as cu', 'cu.id', '=', 'puc.unit_id')
+                ->where('puc.tenant_id', $tenantId)
+                ->where('puc.product_variant_id', $item->product_variant_id)
+                ->select('puc.unit_id', 'puc.conversion_factor', 'cu.unit_name', 'cu.unit_symbol')
+                ->orderBy('puc.conversion_factor')
+                ->get()
+            : collect();
+
+        $pairs = [
+            ['product_variant_id' => (int) $item->product_variant_id, 'unit_id' => $matchedUnitId],
+            ['product_variant_id' => (int) $item->product_variant_id, 'unit_id' => $baseUnitId],
+        ];
+        foreach ($convRows as $conv) {
+            $pairs[] = ['product_variant_id' => (int) $item->product_variant_id, 'unit_id' => (int) $conv->unit_id];
+        }
+        $batchPrices = $this->pricingEngine->resolvePricesBatch(
             tenantId: $tenantId,
-            productVariantId: $item->product_variant_id,
-            quantity: 1.0,
-            unitId: $item->unit_id,
+            pairs: $pairs,
             branchId: $branchId,
             customerId: $customerId
         );
+
+        $priceInfo = $batchPrices[((int) $item->product_variant_id) . ':' . $matchedUnitId] ?? ['unit_price' => 0.0];
 
         // Resolusi gudang aktif & stok tersedia
         $effectiveWarehouseId = $warehouseId;
@@ -138,20 +158,9 @@ class BarcodeLookupService
                 ->value('available_qty') ?? 0)
             : 0;
 
-        $baseUnitId = isset($item->base_unit_id) ? (int) $item->base_unit_id : (int) $item->unit_id;
-        $matchedUnitId = (int) $item->unit_id;
         $baseUnitRow = DB::table('units')->where('id', $baseUnitId)->first(['unit_name', 'unit_symbol']);
 
-        $basePriceInfo = $matchedUnitId === $baseUnitId
-            ? $priceInfo
-            : $this->pricingEngine->resolvePrice(
-                tenantId: $tenantId,
-                productVariantId: $item->product_variant_id,
-                quantity: 1.0,
-                unitId: $baseUnitId,
-                branchId: $branchId,
-                customerId: $customerId
-            );
+        $basePriceInfo = $batchPrices[((int) $item->product_variant_id) . ':' . $baseUnitId] ?? $priceInfo;
 
         $conversionFactor = 1.0;
         if ($matchedUnitId !== $baseUnitId) {
@@ -171,29 +180,13 @@ class BarcodeLookupService
             ->where('is_primary', true)
             ->value('barcode');
 
-        $hasMultiUnit = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
-            ->hasFeature($tenantId, 'catalog.multi_unit');
         $unitConversions = [];
         if ($hasMultiUnit) {
-            $convRows = DB::table('product_unit_conversions as puc')
-                ->join('units as cu', 'cu.id', '=', 'puc.unit_id')
-                ->where('puc.tenant_id', $tenantId)
-                ->where('puc.product_variant_id', $item->product_variant_id)
-                ->select('puc.unit_id', 'puc.conversion_factor', 'cu.unit_name', 'cu.unit_symbol')
-                ->orderBy('puc.conversion_factor')
-                ->get();
             foreach ($convRows as $conv) {
                 $convUnitId = (int) $conv->unit_id;
-                $resolvedConv = $this->pricingEngine->resolvePrice(
-                    tenantId: $tenantId,
-                    productVariantId: (int) $item->product_variant_id,
-                    quantity: 1.0,
-                    unitId: $convUnitId,
-                    branchId: $branchId,
-                    customerId: $customerId
-                );
+                $resolvedConv = $batchPrices[((int) $item->product_variant_id) . ':' . $convUnitId] ?? null;
                 $convPrice = (float) ($resolvedConv['unit_price'] ?? 0);
-                $isAvailable = !empty($resolvedConv['price_list_id']) && $convPrice > 0;
+                $isAvailable = $resolvedConv && !empty($resolvedConv['price_list_id']) && $convPrice > 0;
                 $unitConversions[] = [
                     'unit_id' => $convUnitId,
                     'unit_name' => (string) $conv->unit_name,

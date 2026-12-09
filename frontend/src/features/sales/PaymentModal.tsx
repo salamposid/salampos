@@ -51,6 +51,7 @@ export const PaymentModal: React.FC = () => {
     customerPhone,
     customerTier,
     customerPoints,
+    customerStoreCredit,
     recipientId,
     recipientName,
     recipientPhone,
@@ -81,18 +82,26 @@ export const PaymentModal: React.FC = () => {
   const [splitMethod2, setSplitMethod2] = useState<PaymentType>('qris');
   const [splitAmount2, setSplitAmount2] = useState<number>(0);
 
+  const [useStoreCredit, setUseStoreCredit] = useState(false);
+  const [storeCreditAmount, setStoreCreditAmount] = useState<number>(0);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const submitLockRef = useRef(false);
   const attemptUuidRef = useRef<string | null>(null);
 
   const grandTotal = getGrandTotal();
+  const maxUsableStoreCredit = customerId && customerStoreCredit > 0 ? Math.min(customerStoreCredit, grandTotal) : 0;
+  const appliedStoreCredit = useStoreCredit ? Math.min(maxUsableStoreCredit, Math.max(0, storeCreditAmount)) : 0;
+  const remainingDue = Math.max(0, grandTotal - appliedStoreCredit);
 
   // Reset tender, UUID idempotensi & muat metode pembayaran aktif tenant saat modal dibuka
   useEffect(() => {
     if (isPaymentModalOpen) {
       setTenderAmount(0);
       setSelectedMethod('cash');
+      setUseStoreCredit(false);
+      setStoreCreditAmount(0);
       setPaymentMode('single');
       setErrorMessage(null);
       attemptUuidRef.current = null;
@@ -258,13 +267,13 @@ export const PaymentModal: React.FC = () => {
       return;
     }
 
-    if (paymentMode === 'single' && selectedMethod === 'cash' && tenderAmount < grandTotal) {
-      setErrorMessage('Nominal uang tunai kurang dari total belanja.');
+    if (paymentMode === 'single' && selectedMethod === 'cash' && tenderAmount < remainingDue) {
+      setErrorMessage('Nominal uang tunai kurang dari sisa tagihan.');
       return;
     }
 
-    if (paymentMode === 'split' && splitAmount1 + splitAmount2 < grandTotal) {
-      setErrorMessage('Total kombinasi pembayaran split masih kurang dari total belanja.');
+    if (paymentMode === 'split' && splitAmount1 + splitAmount2 < remainingDue) {
+      setErrorMessage('Total kombinasi pembayaran split masih kurang dari sisa tagihan.');
       return;
     }
 
@@ -282,11 +291,13 @@ export const PaymentModal: React.FC = () => {
     }
     const offlineSaleId = attemptUuidRef.current;
     const paymentsList =
-      paymentMode === 'single'
+      remainingDue <= 0
+        ? []
+        : paymentMode === 'single'
         ? [
             {
               payment_method_id: getMethodId(selectedMethod),
-              tender_amount: selectedMethod === 'cash' ? tenderAmount : grandTotal,
+              tender_amount: selectedMethod === 'cash' ? tenderAmount : remainingDue,
               is_tempo: selectedMethod === 'tempo',
             },
           ]
@@ -318,6 +329,7 @@ export const PaymentModal: React.FC = () => {
       recipient_phone: recipientMode !== 'off' ? recipientPhone || undefined : undefined,
       recipient_notes: recipientMode !== 'off' ? recipientNotes || undefined : undefined,
       redeem_points: redeemedPoints > 0 ? redeemedPoints : undefined,
+      redeem_store_credit: appliedStoreCredit > 0 ? appliedStoreCredit : undefined,
       ...(approvalRequestNumber ? { approval_request_number: approvalRequestNumber } : {}),
       order_type: orderType || 'pos',
       disable_rounding: disableRounding,
@@ -579,6 +591,46 @@ export const PaymentModal: React.FC = () => {
             <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center space-x-2 text-xs text-rose-700 animate-shake">
               <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {maxUsableStoreCredit > 0 && (
+            <div className="p-3.5 rounded-xl bg-teal-50/70 border border-teal-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 text-xs font-bold text-teal-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={useStoreCredit}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setUseStoreCredit(checked);
+                      setStoreCreditAmount(checked ? maxUsableStoreCredit : 0);
+                    }}
+                    className="rounded text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>Gunakan Store Credit Pelanggan</span>
+                </label>
+                <span className="text-xs font-bold text-teal-700 tabular-nums">
+                  Saldo: Rp {customerStoreCredit.toLocaleString('id-ID')}
+                </span>
+              </div>
+              {useStoreCredit && (
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <input
+                    type="number"
+                    min="0"
+                    max={maxUsableStoreCredit}
+                    value={storeCreditAmount}
+                    onChange={(e) =>
+                      setStoreCreditAmount(Math.min(maxUsableStoreCredit, Math.max(0, Number(e.target.value) || 0)))
+                    }
+                    className="w-44 px-3 py-1.5 text-xs border border-teal-300 rounded-lg bg-white tabular-nums font-semibold"
+                  />
+                  <span className="text-xs text-teal-800 tabular-nums">
+                    Sisa Tagihan: <strong>Rp {remainingDue.toLocaleString('id-ID')}</strong>
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

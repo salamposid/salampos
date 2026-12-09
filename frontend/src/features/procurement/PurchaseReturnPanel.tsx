@@ -11,6 +11,10 @@ interface PurchaseReturnPanelProps {
 export const PurchaseReturnPanel: React.FC<PurchaseReturnPanelProps> = ({ suppliers, goodsReceipts }) => {
   const [returns, setReturns] = useState<any[]>([]);
   const [creditNotes, setCreditNotes] = useState<any[]>([]);
+  const [openPayables, setOpenPayables] = useState<any[]>([]);
+  const [redeemTargetCn, setRedeemTargetCn] = useState<any | null>(null);
+  const [redeemPayableId, setRedeemPayableId] = useState('');
+  const [redeemAmount, setRedeemAmount] = useState('');
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,13 +33,15 @@ export const PurchaseReturnPanel: React.FC<PurchaseReturnPanelProps> = ({ suppli
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [retList, cnList, prodRes] = await Promise.all([
+      const [retList, cnList, prodRes, payList] = await Promise.all([
         procurementService.getPurchaseReturns(),
         procurementService.getSupplierCreditNotes(),
         apiClient.get('/catalog/products', { params: { per_page: 200 } }),
+        procurementService.getOpenPayables().catch(() => []),
       ]);
       setReturns(retList);
       setCreditNotes(cnList);
+      setOpenPayables(payList);
       const rawProds = (prodRes as any).data?.data || (prodRes as any).data || [];
       setProducts(Array.isArray(rawProds) ? rawProds : []);
     } catch (err: any) {
@@ -322,19 +328,92 @@ export const PurchaseReturnPanel: React.FC<PurchaseReturnPanelProps> = ({ suppli
           </div>
           <div className="divide-y divide-slate-100">
             {creditNotes.map((cn) => (
-              <div key={cn.id} className="px-5 py-3 flex items-center justify-between text-sm">
-                <div>
-                  <span className="font-mono text-xs font-semibold text-slate-800">{cn.credit_note_number}</span>
-                  <span className="text-xs text-slate-500 ml-2">{cn.supplier?.name || ''}</span>
+              <div key={cn.id} className="px-5 py-3 space-y-2 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-mono text-xs font-semibold text-slate-800">{cn.credit_note_number}</span>
+                    <span className="text-xs text-slate-500 ml-2">{cn.supplier?.name || ''}</span>
+                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 ml-2 capitalize">
+                      {cn.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 tabular-nums text-right">
+                    <div>
+                      <span className="font-bold text-teal-700">
+                        Sisa: Rp {Number(cn.remaining_amount || 0).toLocaleString('id-ID')}
+                      </span>
+                      <span className="text-xs text-slate-400 ml-2">
+                        / Rp {Number(cn.amount || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    {Number(cn.remaining_amount || 0) > 0 && ['active', 'partially_applied'].includes(cn.status) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRedeemTargetCn(redeemTargetCn?.id === cn.id ? null : cn);
+                          setRedeemPayableId('');
+                          setRedeemAmount(String(Number(cn.remaining_amount || 0)));
+                        }}
+                        className="px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+                      >
+                        Gunakan ke Tagihan
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="tabular-nums text-right">
-                  <span className="font-bold text-teal-700">
-                    Sisa: Rp {Number(cn.remaining_amount || 0).toLocaleString('id-ID')}
-                  </span>
-                  <span className="text-xs text-slate-400 ml-2">
-                    / Rp {Number(cn.amount || 0).toLocaleString('id-ID')}
-                  </span>
-                </div>
+                {redeemTargetCn?.id === cn.id && (
+                  <div className="p-3 rounded-xl bg-teal-50/70 border border-teal-200 flex flex-wrap items-center gap-2">
+                    <select
+                      value={redeemPayableId}
+                      onChange={(e) => setRedeemPayableId(e.target.value)}
+                      className="flex-1 min-w-[200px] px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="">-- Pilih Hutang / Invoice Pemasok --</option>
+                      {openPayables
+                        .filter((p) => Number(p.supplier_id) === Number(cn.supplier_id))
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.payable_number} — Sisa Rp {Number(p.remaining_amount || 0).toLocaleString('id-ID')}
+                          </option>
+                        ))}
+                    </select>
+                    <input
+                      type="number"
+                      min="1"
+                      max={Number(cn.remaining_amount || 0)}
+                      value={redeemAmount}
+                      onChange={(e) => setRedeemAmount(e.target.value)}
+                      placeholder="Nominal"
+                      className="w-36 px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      disabled={saving || !redeemPayableId || Number(redeemAmount) <= 0}
+                      onClick={async () => {
+                        setSaving(true);
+                        setErrorMsg(null);
+                        setSuccessMsg(null);
+                        try {
+                          await procurementService.redeemCreditNote(cn.id, {
+                            payable_id: Number(redeemPayableId),
+                            amount: Number(redeemAmount),
+                            idempotency_key: `cn_${cn.id}_${redeemPayableId}_${Date.now()}`,
+                          });
+                          setRedeemTargetCn(null);
+                          setSuccessMsg('Nota kredit berhasil digunakan untuk mengurangi tagihan hutang.');
+                          await loadData();
+                        } catch (err: any) {
+                          setErrorMsg(err?.response?.data?.message || err?.message || 'Gagal menggunakan nota kredit.');
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      Konfirmasi
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>

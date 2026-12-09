@@ -43,6 +43,7 @@ class Customer extends Model
         'merged_to_id',
         'merged_at',
         'merged_by',
+        'store_credit_balance',
     ];
 
     protected $casts = [
@@ -51,6 +52,7 @@ class Customer extends Model
         'birth_date' => 'date',
         'verified_at' => 'datetime',
         'merged_at' => 'datetime',
+        'store_credit_balance' => 'decimal:4',
     ];
 
     protected static function booted()

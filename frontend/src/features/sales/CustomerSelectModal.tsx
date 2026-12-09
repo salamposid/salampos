@@ -92,6 +92,7 @@ export const CustomerSelectModal: React.FC<CustomerSelectModalProps> = ({
               phone: c.phone || '-',
               type: resolveEffectiveTierName(explicitTier, pts, c.customer_type),
               points: pts,
+              store_credit_balance: Number(c.store_credit_balance || 0),
               recipients: recipientsList,
             };
           });

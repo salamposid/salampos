@@ -4,8 +4,11 @@ namespace App\Modules\Finance\Application\Services;
 
 use App\Core\Events\EventEnvelope;
 use App\Core\Outbox\OutboxService;
+use App\Core\Support\DocumentSequence;
 use App\Modules\Finance\Domain\Models\AccountMapping;
 use App\Modules\Finance\Domain\Models\Payable;
+use App\Modules\Procurement\Domain\Models\SupplierCreditNote;
+use App\Modules\Procurement\Domain\Models\SupplierCreditNoteRedemption;
 use App\Modules\Sales\Domain\Models\Payment;
 use App\Modules\Sales\Domain\Models\PaymentAllocation;
 use Illuminate\Support\Carbon;
@@ -234,6 +237,213 @@ class AccountsPayableService
                 'payable' => $payable->fresh(),
                 'financial_transaction' => $finTrx,
                 'journal_entry' => $journal,
+            ];
+        });
+    }
+
+    /**
+     * Gunakan saldo Supplier Credit Note untuk mengurangi tagihan Payable / Supplier Invoice pemasok yang sama.
+     * Jurnal: Dr Utang Usaha (2-1100) / Cr Klaim Kredit Pemasok (1-1500).
+     */
+    public function redeemCreditNote(
+        int $tenantId,
+        int $creditNoteId,
+        int $payableId,
+        float $amount,
+        ?int $userId = null,
+        ?string $idempotencyKey = null,
+        ?string $notes = null
+    ): array {
+        if ($amount <= 0) {
+            throw new InvalidArgumentException('Nominal penggunaan credit note harus lebih besar dari 0.');
+        }
+
+        $normalizedKey = $idempotencyKey !== null && trim($idempotencyKey) !== '' ? trim($idempotencyKey) : null;
+
+        return DB::transaction(function () use (
+            $tenantId,
+            $creditNoteId,
+            $payableId,
+            $amount,
+            $userId,
+            $normalizedKey,
+            $notes
+        ) {
+            if ($normalizedKey !== null) {
+                $existing = SupplierCreditNoteRedemption::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('idempotency_key', $normalizedKey)
+                    ->first();
+                if ($existing) {
+                    return [
+                        'redemption' => $existing,
+                        'credit_note' => SupplierCreditNote::withoutGlobalScopes()->find($existing->supplier_credit_note_id),
+                        'payable' => Payable::withoutGlobalScopes()->find($existing->payable_id),
+                        'idempotent' => true,
+                    ];
+                }
+            }
+
+            $creditNote = SupplierCreditNote::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $creditNoteId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if (!in_array($creditNote->status, ['active', 'partially_applied'], true) || (float) $creditNote->remaining_amount <= 0.0001) {
+                throw new RuntimeException('Nota kredit pemasok sudah habis atau tidak aktif.');
+            }
+
+            $payable = Payable::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('id', $payableId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ((int) $payable->supplier_id !== (int) $creditNote->supplier_id) {
+                throw new RuntimeException('Nota kredit hanya dapat digunakan untuk pemasok yang sama.');
+            }
+
+            if (in_array($payable->status, ['paid', 'voided'], true) || (float) $payable->remaining_amount <= 0.0001) {
+                throw new RuntimeException('Tagihan hutang / invoice sudah lunas atau dibatalkan.');
+            }
+
+            $redeemAmount = round($amount, 4);
+            if ($redeemAmount - (float) $creditNote->remaining_amount > 0.0001) {
+                throw new RuntimeException('Nominal melebihi sisa saldo nota kredit pemasok.');
+            }
+            if ($redeemAmount - (float) $payable->remaining_amount > 0.0001) {
+                throw new RuntimeException('Nominal melebihi sisa tagihan hutang yang dipilih.');
+            }
+
+            // 1. Kurangi sisa saldo SupplierCreditNote
+            $newCnRemaining = max(0.0, round((float) $creditNote->remaining_amount - $redeemAmount, 4));
+            $newCnStatus = $newCnRemaining <= 0.0001 ? 'fully_applied' : 'partially_applied';
+            if ($newCnStatus === 'fully_applied') {
+                $newCnRemaining = 0.0;
+            }
+            $creditNote->update([
+                'remaining_amount' => $newCnRemaining,
+                'status' => $newCnStatus,
+            ]);
+
+            // 2. Kurangi sisa hutang Payable & sinkronkan SupplierInvoice
+            $newPayableRemaining = max(0.0, round((float) $payable->remaining_amount - $redeemAmount, 4));
+            $newPayableStatus = $newPayableRemaining <= 0.0001 ? 'paid' : 'partially_paid';
+            if ($newPayableStatus === 'paid') {
+                $newPayableRemaining = 0.0;
+            }
+            $payable->update([
+                'remaining_amount' => $newPayableRemaining,
+                'status' => $newPayableStatus,
+            ]);
+
+            if ($payable->supplier_invoice_id) {
+                $invoice = DB::table('supplier_invoices')
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $payable->supplier_invoice_id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($invoice) {
+                    $newOutstanding = max(0.0, round((float) $invoice->outstanding_amount - $redeemAmount, 4));
+                    $invStatus = $newOutstanding <= 0.0001 ? 'paid' : 'partially_paid';
+                    DB::table('supplier_invoices')
+                        ->where('id', $invoice->id)
+                        ->update([
+                            'outstanding_amount' => $invStatus === 'paid' ? 0.0 : $newOutstanding,
+                            'status' => $invStatus,
+                            'updated_at' => Carbon::now(),
+                        ]);
+                }
+            }
+
+            // 3. Catat payable_adjustment & supplier_credit_note_redemption
+            $adjNumber = DocumentSequence::next($tenantId, 'payable_adjustments', 'adjustment_number', 'PADJ-' . date('Ymd') . '-', 4);
+            $adjId = DB::table('payable_adjustments')->insertGetId([
+                'tenant_id' => $tenantId,
+                'payable_id' => $payable->id,
+                'adjustment_number' => $adjNumber,
+                'adjustment_type' => 'credit_note',
+                'amount' => $redeemAmount,
+                'reason' => trim($notes ?: "Redeem Nota Kredit {$creditNote->credit_note_number}"),
+                'adjusted_by_user_id' => $userId,
+                'created_at' => Carbon::now(),
+                'updated_at' => Carbon::now(),
+            ]);
+
+            $redemption = SupplierCreditNoteRedemption::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'supplier_credit_note_id' => $creditNote->id,
+                'payable_id' => $payable->id,
+                'supplier_invoice_id' => $payable->supplier_invoice_id,
+                'payable_adjustment_id' => $adjId,
+                'idempotency_key' => $normalizedKey,
+                'amount' => $redeemAmount,
+                'redeemed_by_user_id' => $userId,
+                'notes' => $notes,
+            ]);
+
+            // 4. Posting Jurnal GL: Dr Utang Usaha (2-1100) / Cr Klaim Kredit Pemasok (1-1500)
+            $mappings = AccountMapping::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->pluck('account_id', 'event_type')
+                ->toArray();
+            if (empty($mappings['accounts_payable']) || empty($mappings['supplier_credit_note'])) {
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
+            }
+
+            $apAccId = $mappings['accounts_payable'] ?? null;
+            $scnAccId = $mappings['supplier_credit_note'] ?? null;
+            $journal = null;
+
+            if ($apAccId && $scnAccId) {
+                $journal = $this->glService->postJournal(
+                    tenantId: $tenantId,
+                    lines: [
+                        [
+                            'account_id' => $apAccId,
+                            'debit' => $redeemAmount,
+                            'credit' => 0.0,
+                            'description' => "Pengurangan Hutang via {$creditNote->credit_note_number}",
+                        ],
+                        [
+                            'account_id' => $scnAccId,
+                            'debit' => 0.0,
+                            'credit' => $redeemAmount,
+                            'description' => "Redeem Nota Kredit Pemasok {$creditNote->credit_note_number}",
+                        ],
+                    ],
+                    entryType: 'general',
+                    sourceType: 'supplier_credit_note_redemption',
+                    sourceId: $redemption->id,
+                    referenceNumber: $adjNumber,
+                    description: "Redeem Nota Kredit {$creditNote->credit_note_number} ke {$payable->payable_number}",
+                    branchId: $payable->branch_id,
+                    userId: $userId
+                );
+            }
+
+            $this->outboxService->record(EventEnvelope::create(
+                eventType: 'finance.credit_note.redeemed',
+                aggregateType: 'SupplierCreditNote',
+                aggregateId: $creditNote->id,
+                tenantId: $tenantId,
+                branchId: $payable->branch_id,
+                data: [
+                    'redemption_id' => $redemption->id,
+                    'credit_note_number' => $creditNote->credit_note_number,
+                    'payable_id' => $payable->id,
+                    'amount' => $redeemAmount,
+                    'remaining_amount' => $newCnRemaining,
+                ]
+            ));
+
+            return [
+                'redemption' => $redemption,
+                'credit_note' => $creditNote->fresh(),
+                'payable' => $payable->fresh(),
+                'journal_entry' => $journal,
+                'idempotent' => false,
             ];
         });
     }

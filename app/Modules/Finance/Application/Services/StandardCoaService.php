@@ -24,6 +24,7 @@ class StandardCoaService
                 ['code' => '1-1300', 'name' => 'Piutang Usaha (AR)', 'type' => 'asset', 'balance' => 'debit'],
                 ['code' => '1-1400', 'name' => 'Persediaan Barang Dagang', 'type' => 'asset', 'balance' => 'debit'],
                 ['code' => '1-1500', 'name' => 'Klaim / Kredit Pemasok (Supplier Credit Note)', 'type' => 'asset', 'balance' => 'debit'],
+                ['code' => '1-1600', 'name' => 'Pajak Dipungut Marketplace (Withheld Tax)', 'type' => 'asset', 'balance' => 'debit'],
                 
                 // Liabilities (Kewajiban / Utang)
                 ['code' => '2-1100', 'name' => 'Utang Usaha / Pemasok (AP)', 'type' => 'liability', 'balance' => 'credit'],
@@ -43,6 +44,7 @@ class StandardCoaService
                 // Expenses (Beban & HPP)
                 ['code' => '5-1100', 'name' => 'Beban Pokok Penjualan (HPP)', 'type' => 'expense', 'balance' => 'debit'],
                 ['code' => '6-1100', 'name' => 'Beban Operasional Toko & Kantor', 'type' => 'expense', 'balance' => 'debit'],
+                ['code' => '6-1200', 'name' => 'Beban Komisi & Biaya Marketplace', 'type' => 'expense', 'balance' => 'debit'],
             ];
 
             $createdCoa = [];
@@ -78,6 +80,8 @@ class StandardCoaService
                 'cash_account' => '1-1100',
                 'bank_account' => '1-1200',
                 'operational_expense' => '6-1100',
+                'marketplace_fee_expense' => '6-1200',
+                'marketplace_withheld_tax' => '1-1600',
                 'rounding_variance' => '4-2100',
             ];
 

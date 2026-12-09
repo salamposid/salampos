@@ -264,4 +264,229 @@ class PricingEngineService
         ->orderByDesc('price_list_items.min_quantity')
         ->first();
     }
+
+    /**
+     * Resolusi harga batch (O(1) query count) untuk banyak varian & satuan sekaligus.
+     * Mempertahankan 100% hirarki 7 tier + isolasi fallback generik dari resolvePrice().
+     *
+     * @param array<int, array{product_variant_id: int, unit_id?: int|null}> $pairs
+     * @return array<string, array{unit_price: float, evaluated_tier: string, price_list_id: int|null, price_list_name: string|null, min_quantity: float, max_quantity: float|null}>
+     */
+    public function resolvePricesBatch(
+        int $tenantId,
+        array $pairs,
+        ?int $branchId = null,
+        ?int $customerId = null,
+        ?int $salesChannelId = null,
+        float $quantity = 1.0
+    ): array {
+        if (empty($pairs)) {
+            return [];
+        }
+
+        $variantIds = array_values(array_unique(array_map(fn ($p) => (int) $p['product_variant_id'], $pairs)));
+
+        $entitlements = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class);
+        $details = $entitlements->getEntitlementDetails($tenantId);
+        $featuresMap = $details['features'] ?? [];
+        $hasMultiUnit = !empty($featuresMap['catalog.multi_unit']['enabled']);
+        $hasTieredPricing = !empty($featuresMap['catalog.tiered_pricing']['enabled']);
+        $hasBranchPricing = !empty($featuresMap['catalog.branch_pricing']['enabled']);
+
+        $effectiveQuantity = $hasTieredPricing ? $quantity : 1.0;
+        $effectiveCustomerId = $hasTieredPricing ? $customerId : null;
+        $effectiveBranchId = $hasBranchPricing ? $branchId : null;
+
+        $baseUnitMap = DB::table('product_variants')
+            ->where('tenant_id', $tenantId)
+            ->whereIn('id', $variantIds)
+            ->pluck('base_unit_id', 'id')
+            ->all();
+
+        $effectiveCustomerGroupId = null;
+        if ($effectiveCustomerId) {
+            $gid = DB::table('customer_group_assignments')
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $effectiveCustomerId)
+                ->value('customer_group_id');
+            $effectiveCustomerGroupId = $gid ? (int) $gid : null;
+        }
+
+        $now = now();
+
+        // Bulk Query 1: Semua assignment items untuk tenant & varian terkait
+        $assignedRows = DB::table('price_list_assignments as pla')
+            ->join('price_lists as pl', 'pla.price_list_id', '=', 'pl.id')
+            ->join('price_list_items as pli', 'pl.id', '=', 'pli.price_list_id')
+            ->where('pla.tenant_id', $tenantId)
+            ->where('pl.is_active', true)
+            ->whereIn('pli.product_variant_id', $variantIds)
+            ->where('pli.min_quantity', '<=', $effectiveQuantity)
+            ->where(function ($q) use ($effectiveQuantity) {
+                $q->whereNull('pli.max_quantity')
+                    ->orWhere('pli.max_quantity', '>=', $effectiveQuantity);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('pli.valid_from')
+                    ->orWhere('pli.valid_from', '<=', $now);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('pli.valid_until')
+                    ->orWhere('pli.valid_until', '>=', $now);
+            })
+            ->select(
+                'pli.*',
+                'pl.name as price_list_name',
+                'pla.priority',
+                'pla.customer_id as assign_customer_id',
+                'pla.customer_group_id as assign_customer_group_id',
+                'pla.branch_id as assign_branch_id',
+                'pla.sales_channel_id as assign_sales_channel_id'
+            )
+            ->orderByDesc('pla.priority')
+            ->orderByDesc('pli.min_quantity')
+            ->get()
+            ->groupBy('product_variant_id');
+
+        // Bulk Query 2: Daftar price_list_id yang terikat customer/group/branch/channel
+        $restrictedPriceListIds = DB::table('price_list_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where(function ($q) {
+                $q->whereNotNull('customer_id')
+                    ->orWhereNotNull('customer_group_id')
+                    ->orWhereNotNull('branch_id')
+                    ->orWhereNotNull('sales_channel_id');
+            })
+            ->pluck('price_list_id')
+            ->all();
+
+        // Bulk Query 3: Semua fallback items generik
+        $fallbackRows = DB::table('price_list_items as pli')
+            ->join('price_lists as pl', 'pli.price_list_id', '=', 'pl.id')
+            ->where('pli.tenant_id', $tenantId)
+            ->whereIn('pli.product_variant_id', $variantIds)
+            ->where('pl.is_active', true)
+            ->when(!empty($restrictedPriceListIds), fn ($q) => $q->whereNotIn('pl.id', $restrictedPriceListIds))
+            ->where('pli.min_quantity', '<=', $effectiveQuantity)
+            ->where(function ($q) use ($effectiveQuantity) {
+                $q->whereNull('pli.max_quantity')
+                    ->orWhere('pli.max_quantity', '>=', $effectiveQuantity);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('pli.valid_from')
+                    ->orWhere('pli.valid_from', '<=', $now);
+            })
+            ->where(function ($q) use ($now) {
+                $q->whereNull('pli.valid_until')
+                    ->orWhere('pli.valid_until', '>=', $now);
+            })
+            ->select('pli.*', 'pl.name as price_list_name')
+            ->orderByDesc('pli.min_quantity')
+            ->get()
+            ->groupBy('product_variant_id');
+
+        $tierScenarios = [];
+        if ($effectiveCustomerId && $salesChannelId) {
+            $tierScenarios['Tier 1 (Customer + Channel)'] = ['customer_id' => $effectiveCustomerId, 'sales_channel_id' => $salesChannelId];
+        }
+        if ($effectiveCustomerId) {
+            $tierScenarios['Tier 2 (Customer Specific)'] = ['customer_id' => $effectiveCustomerId, 'sales_channel_id' => null];
+        }
+        if ($effectiveCustomerGroupId && $salesChannelId) {
+            $tierScenarios['Tier 3 (Customer Group + Channel)'] = ['customer_group_id' => $effectiveCustomerGroupId, 'sales_channel_id' => $salesChannelId];
+        }
+        if ($effectiveCustomerGroupId) {
+            $tierScenarios['Tier 4 (Customer Group)'] = ['customer_group_id' => $effectiveCustomerGroupId, 'sales_channel_id' => null];
+        }
+        if ($salesChannelId) {
+            $tierScenarios['Tier 5 (Sales Channel)'] = ['sales_channel_id' => $salesChannelId, 'customer_id' => null, 'customer_group_id' => null];
+        }
+        if ($effectiveBranchId) {
+            $tierScenarios['Tier 6 (Branch Specific)'] = ['branch_id' => $effectiveBranchId, 'customer_id' => null, 'customer_group_id' => null, 'sales_channel_id' => null];
+        }
+        $tierScenarios['Tier 7 (Default Tenant Price List)'] = ['branch_id' => null, 'customer_id' => null, 'customer_group_id' => null, 'sales_channel_id' => null];
+
+        $results = [];
+
+        foreach ($pairs as $pair) {
+            $variantId = (int) $pair['product_variant_id'];
+            $requestedUnitId = isset($pair['unit_id']) && $pair['unit_id'] !== null ? (int) $pair['unit_id'] : null;
+            $baseUnitId = isset($baseUnitMap[$variantId]) ? (int) $baseUnitMap[$variantId] : null;
+            $effectiveUnitId = $hasMultiUnit ? ($requestedUnitId ?? $baseUnitId) : $baseUnitId;
+
+            $cacheKey = "{$variantId}:" . ($effectiveUnitId ?? 0);
+            if (isset($results[$cacheKey])) {
+                continue;
+            }
+
+            $variantAssigned = $assignedRows->get($variantId, collect());
+            $matched = null;
+            $matchedTier = null;
+
+            foreach ($tierScenarios as $tierName => $filters) {
+                $found = $variantAssigned->first(function ($row) use ($effectiveUnitId, $filters) {
+                    if ($effectiveUnitId && (int) $row->unit_id !== $effectiveUnitId) {
+                        return false;
+                    }
+                    foreach ($filters as $col => $val) {
+                        $rowVal = $row->{"assign_{$col}"} ?? null;
+                        if ($val === null) {
+                            if ($rowVal !== null) {
+                                return false;
+                            }
+                        } elseif ((int) $rowVal !== (int) $val) {
+                            return false;
+                        }
+                    }
+                    return true;
+                });
+
+                if ($found) {
+                    $matched = $found;
+                    $matchedTier = $tierName;
+                    break;
+                }
+            }
+
+            if ($matched) {
+                $results[$cacheKey] = [
+                    'unit_price' => (float) $matched->unit_price,
+                    'evaluated_tier' => $matchedTier,
+                    'price_list_id' => (int) $matched->price_list_id,
+                    'price_list_name' => $matched->price_list_name,
+                    'min_quantity' => (float) $matched->min_quantity,
+                    'max_quantity' => $matched->max_quantity !== null ? (float) $matched->max_quantity : null,
+                ];
+                continue;
+            }
+
+            $variantFallback = $fallbackRows->get($variantId, collect());
+            $fb = $variantFallback->first(function ($row) use ($effectiveUnitId) {
+                return !$effectiveUnitId || (int) $row->unit_id === $effectiveUnitId;
+            });
+
+            if ($fb) {
+                $results[$cacheKey] = [
+                    'unit_price' => (float) $fb->unit_price,
+                    'evaluated_tier' => 'Fallback (Direct Price List Item)',
+                    'price_list_id' => (int) $fb->price_list_id,
+                    'price_list_name' => $fb->price_list_name,
+                    'min_quantity' => (float) $fb->min_quantity,
+                    'max_quantity' => $fb->max_quantity !== null ? (float) $fb->max_quantity : null,
+                ];
+                continue;
+            }
+
+            $results[$cacheKey] = [
+                'unit_price' => 0.0,
+                'evaluated_tier' => 'None (Price Not Found)',
+                'price_list_id' => null,
+                'price_list_name' => null,
+                'min_quantity' => 1.0,
+                'max_quantity' => null,
+            ];
+        }
+
+        return $results;
+    }
 }

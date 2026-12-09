@@ -316,15 +316,49 @@ class GeneralLedgerService
         $taxAmount = round((float) ($sale->tax_amount ?? 0.0), 4);
         $paidAmount = min($grandTotal, max(0.0, round((float) $sale->paid_amount, 4)));
         $unpaidAmount = max(0.0, round($grandTotal - $paidAmount, 4));
+        $storeCreditUsed = min($paidAmount, max(0.0, round((float) ($sale->store_credit_amount ?? 0.0), 4)));
+        $marketplaceFee = max(0.0, round((float) ($sale->marketplace_fee_amount ?? 0.0), 4));
+        $taxWithheld = max(0.0, round((float) ($sale->tax_withheld_amount ?? 0.0), 4));
+        $cashOrBankPaid = max(0.0, round($paidAmount - $storeCreditUsed - $marketplaceFee - $taxWithheld, 4));
         $bankAccId = $mappings['bank_account'] ?? null;
         $settlementAccId = $cashAccId ?: $bankAccId;
+        $storeCreditAccId = $mappings['customer_store_credit'] ?? null;
+        $mpFeeAccId = $mappings['marketplace_fee_expense'] ?? null;
+        $mpTaxAccId = $mappings['marketplace_withheld_tax'] ?? null;
 
-        if ($paidAmount > 0.0001 && $settlementAccId) {
+        if ($cashOrBankPaid > 0.0001 && $settlementAccId) {
             $lines[] = [
                 'account_id' => $settlementAccId,
-                'debit' => $paidAmount,
+                'debit' => $cashOrBankPaid,
                 'credit' => 0.0,
                 'description' => "Penerimaan Kas/Bank Penjualan {$sale->invoice_number}",
+            ];
+        }
+
+        if ($storeCreditUsed > 0.0001 && $storeCreditAccId) {
+            $lines[] = [
+                'account_id' => $storeCreditAccId,
+                'debit' => $storeCreditUsed,
+                'credit' => 0.0,
+                'description' => "Redeem Store Credit Pelanggan {$sale->invoice_number}",
+            ];
+        }
+
+        if ($marketplaceFee > 0.0001 && $mpFeeAccId) {
+            $lines[] = [
+                'account_id' => $mpFeeAccId,
+                'debit' => $marketplaceFee,
+                'credit' => 0.0,
+                'description' => "Beban Komisi Marketplace {$sale->invoice_number}",
+            ];
+        }
+
+        if ($taxWithheld > 0.0001 && $mpTaxAccId) {
+            $lines[] = [
+                'account_id' => $mpTaxAccId,
+                'debit' => $taxWithheld,
+                'credit' => 0.0,
+                'description' => "Pajak Dipungut Marketplace {$sale->invoice_number}",
             ];
         }
 
@@ -582,6 +616,7 @@ class GeneralLedgerService
             'accounts_receivable' => ['1-1300', 'Piutang Usaha', 'asset', 'debit'],
             'inventory_asset' => ['1-1400', 'Persediaan Barang Dagang', 'asset', 'debit'],
             'supplier_credit_note' => ['1-1500', 'Klaim / Kredit Pemasok (Supplier Credit Note)', 'asset', 'debit'],
+            'marketplace_withheld_tax' => ['1-1600', 'Pajak Dipungut Marketplace (Withheld Tax)', 'asset', 'debit'],
             'accounts_payable' => ['2-1100', 'Utang Usaha', 'liability', 'credit'],
             'tax_payable' => ['2-1200', 'Utang PPN Keluaran', 'liability', 'credit'],
             'grni' => ['2-1300', 'Barang Diterima Belum Difakturkan (GRNI)', 'liability', 'credit'],
@@ -591,6 +626,7 @@ class GeneralLedgerService
             'sales_return' => ['4-1200', 'Retur Penjualan', 'revenue', 'debit'],
             'inventory_cogs' => ['5-1100', 'Beban Pokok Penjualan (HPP)', 'expense', 'debit'],
             'inventory_adjustment' => ['5-2900', 'Selisih Penyesuaian Persediaan', 'expense', 'debit'],
+            'marketplace_fee_expense' => ['6-1200', 'Beban Komisi & Biaya Marketplace', 'expense', 'debit'],
         ];
 
         $existingMappings = AccountMapping::withoutGlobalScopes()

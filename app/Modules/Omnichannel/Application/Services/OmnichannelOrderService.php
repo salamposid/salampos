@@ -405,7 +405,7 @@ class OmnichannelOrderService
                 ? 0.0
                 : (float) $order->tax_amount;
             $fee = max(0.0, $marketplaceFeeAmount);
-            $taxWithheld = $taxMode === 'withheld_by_marketplace' ? max(0.0, $taxWithheldAmount) : 0.0;
+            $taxWithheld = $taxMode === 'non_taxable' ? 0.0 : max(0.0, $taxWithheldAmount);
             $netPayout = max(0.0, (float) $order->grand_total - $fee - $taxWithheld);
 
             $extraNotes = [];
@@ -438,6 +438,10 @@ class OmnichannelOrderService
                 'discount_amount' => $order->discount_amount,
                 'tax_amount' => $effectiveTaxAmount,
                 'additional_charges_amount' => $order->shipping_cost,
+                'marketplace_fee_amount' => $fee,
+                'tax_withheld_amount' => $taxWithheld,
+                'tax_mode' => $taxMode,
+                'net_payout_amount' => $netPayout,
                 'rounding_amount' => 0.0,
                 'grand_total' => $order->grand_total,
                 'paid_amount' => $order->grand_total,
@@ -537,7 +541,7 @@ class OmnichannelOrderService
             // 4b. Auto-Journaling SAK EMKM & Buku Kas untuk Pesanan Online yang Dikonfirmasi (BF-OMNI-001)
             $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
             $glService->createSaleJournal($sale->load('items'));
-            if ((float) $order->grand_total > 0.0001) {
+            if ($netPayout > 0.0001) {
                 $finAccountId = $glService->resolveDefaultFinancialAccountId(
                     tenantId: $tenantId,
                     isCash: $isCashMethod,
@@ -547,7 +551,7 @@ class OmnichannelOrderService
                     tenantId: $tenantId,
                     financialAccountId: $finAccountId,
                     direction: 'in',
-                    amount: (float) $order->grand_total,
+                    amount: $netPayout,
                     sourceType: 'online_sale',
                     sourceId: (int) $sale->id,
                     paymentId: $createdPaymentId,
@@ -557,6 +561,10 @@ class OmnichannelOrderService
             }
 
             // 5. Update Status Pesanan Online
+            $order->marketplace_fee_amount = $fee;
+            $order->tax_withheld_amount = $taxWithheld;
+            $order->tax_mode = $taxMode;
+            $order->net_payout_amount = $netPayout;
             $order->status = 'confirmed';
             $order->payment_status = 'paid';
             $order->save();

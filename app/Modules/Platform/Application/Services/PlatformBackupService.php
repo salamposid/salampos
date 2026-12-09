@@ -27,7 +27,7 @@ class PlatformBackupService
 
     public function getOffsiteDiskName(): string
     {
-        return (string) env('BACKUP_OFFSITE_DISK', 'backup_offsite');
+        return (string) config('filesystems.backup_offsite_disk', 'backup_offsite');
     }
 
     public function getConfig(): array
@@ -196,18 +196,22 @@ class PlatformBackupService
                 }
             }
 
-            // Replikasi salinan ke lokasi terpisah (off-site disk)
+            // Replikasi salinan ke lokasi terpisah (off-site disk) secara streaming (tanpa File::get ke RAM)
             $offsiteDisk = $this->getOffsiteDiskName();
             $offsiteSynced = false;
             try {
-                $disk = Storage::disk($offsiteDisk);
-                $disk->put($finalFilename, File::get($finalPath));
+                $this->streamFileToDisk($offsiteDisk, $finalFilename, $finalPath);
                 if ($storageArchivePath && $storageArchiveFilename && File::exists($storageArchivePath)) {
-                    $disk->put($storageArchiveFilename, File::get($storageArchivePath));
+                    $this->streamFileToDisk($offsiteDisk, $storageArchiveFilename, $storageArchivePath);
                 }
                 $offsiteSynced = true;
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
                 $offsiteSynced = false;
+                \Illuminate\Support\Facades\Log::warning('[PlatformBackup] Offsite streaming upload gagal; salinan lokal tetap dipertahankan.', [
+                    'disk' => $offsiteDisk,
+                    'filename' => $finalFilename,
+                    'error' => $e->getMessage(),
+                ]);
             }
 
             $sizeBytes = File::size($finalPath) + ($storageArchivePath && File::exists($storageArchivePath) ? File::size($storageArchivePath) : 0);
@@ -741,9 +745,117 @@ class PlatformBackupService
         fclose($out);
     }
 
-    private function resolveEncryptionKey(): string
+    private function streamFileToDisk(string $diskName, string $remoteFilename, string $localPath): void
     {
-        $rawKey = (string) (env('BACKUP_ENCRYPTION_KEY') ?: config('app.key'));
+        $stream = fopen($localPath, 'rb');
+        if ($stream === false) {
+            throw new RuntimeException("Tidak dapat membuka file backup lokal untuk streaming: {$remoteFilename}");
+        }
+        try {
+            $ok = Storage::disk($diskName)->writeStream($remoteFilename, $stream);
+            if ($ok === false) {
+                throw new RuntimeException("Gagal menulis stream backup ke disk {$diskName}.");
+            }
+        } finally {
+            if (is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+    }
+
+    /**
+     * Verifikasi restore terisolasi (tanpa menyentuh database aktif):
+     * Cek checksum, tarik dari offsite jika lokal hilang, dekripsi & dekompresi stream, dan validasi struktur SQL.
+     */
+    public function verifyRestoreIsolated(int $id): array
+    {
+        $record = DB::table('platform_backups')->where('id', $id)->first();
+        if (!$record || $record->status !== 'completed') {
+            throw new RuntimeException('Data backup valid tidak ditemukan.');
+        }
+
+        $tempFiles = [];
+        try {
+            $sourcePath = $record->path;
+            if (!File::exists($sourcePath)) {
+                $offsiteDisk = $this->getOffsiteDiskName();
+                $disk = Storage::disk($offsiteDisk);
+                if (!$disk->exists($record->filename)) {
+                    throw new RuntimeException('File backup tidak ditemukan di penyimpanan lokal maupun offsite.');
+                }
+                $tempDownloaded = $this->getStorageDir() . DIRECTORY_SEPARATOR . 'verify_' . \Illuminate\Support\Str::random(8) . '_' . $record->filename;
+                $tempFiles[] = $tempDownloaded;
+                $readStream = $disk->readStream($record->filename);
+                $outStream = fopen($tempDownloaded, 'wb');
+                if ($readStream === false || $outStream === false) {
+                    throw new RuntimeException('Gagal mengunduh stream backup dari offsite.');
+                }
+                try {
+                    stream_copy_to_stream($readStream, $outStream);
+                } finally {
+                    if (is_resource($readStream)) {
+                        fclose($readStream);
+                    }
+                    if (is_resource($outStream)) {
+                        fclose($outStream);
+                    }
+                }
+                $sourcePath = $tempDownloaded;
+            }
+
+            $actualChecksum = hash_file('sha256', $sourcePath);
+            if ($record->checksum_sha256 && !hash_equals((string) $record->checksum_sha256, (string) $actualChecksum)) {
+                throw new RuntimeException('Checksum SHA-256 tidak cocok saat verifikasi restore.');
+            }
+
+            $workingPath = $sourcePath;
+            if ($record->is_encrypted) {
+                $decryptedPath = $this->getStorageDir() . DIRECTORY_SEPARATOR . 'verify_dec_' . \Illuminate\Support\Str::random(8) . '.sql.gz';
+                $tempFiles[] = $decryptedPath;
+                $this->decryptFileAes256($workingPath, $decryptedPath);
+                $workingPath = $decryptedPath;
+            }
+
+            $sqlPath = $this->getStorageDir() . DIRECTORY_SEPARATOR . 'verify_sql_' . \Illuminate\Support\Str::random(8) . '.sql';
+            $tempFiles[] = $sqlPath;
+            if (str_ends_with($workingPath, '.gz') || str_contains($record->filename, '.gz')) {
+                $this->decompressFileGzip($workingPath, $sqlPath);
+            } else {
+                File::copy($workingPath, $sqlPath);
+            }
+
+            $handle = fopen($sqlPath, 'rb');
+            if ($handle === false) {
+                throw new RuntimeException('Gagal membaca hasil dekripsi SQL.');
+            }
+            $sample = (string) fread($handle, 8192);
+            fclose($handle);
+
+            $looksLikeSql = str_contains($sample, 'CREATE TABLE')
+                || str_contains($sample, 'INSERT INTO')
+                || str_contains($sample, 'SET FOREIGN_KEY_CHECKS')
+                || str_contains($sample, '-- SalamPOS');
+            if (!$looksLikeSql) {
+                throw new RuntimeException('Konten SQL hasil dekripsi/dekompresi tidak valid.');
+            }
+
+            return [
+                'id' => (int) $record->id,
+                'restore_ready' => true,
+                'checksum_sha256' => $actualChecksum,
+                'decrypted_sql_bytes' => File::size($sqlPath),
+            ];
+        } finally {
+            foreach ($tempFiles as $tmp) {
+                if (File::exists($tmp)) {
+                    File::delete($tmp);
+                }
+            }
+        }
+    }
+
+    private function deriveKeyFromRaw(string $rawKey): string
+    {
         if (str_starts_with($rawKey, 'base64:')) {
             return base64_decode(substr($rawKey, 7), true) ?: hash('sha256', $rawKey, true);
         }
@@ -751,42 +863,236 @@ class PlatformBackupService
         return hash('sha256', $rawKey, true);
     }
 
-    private function encryptFileAes256(string $sourcePath, string $destPath): void
+    private function resolveEncryptionKey(): string
     {
-        $key = $this->resolveEncryptionKey();
-        $iv = random_bytes(16);
-        $plaintext = (string) File::get($sourcePath);
-        $ciphertext = openssl_encrypt($plaintext, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
-        if ($ciphertext === false) {
-            throw new RuntimeException('Gagal mengenkripsi file backup (AES-256-CBC).');
-        }
-
-        $hmac = hash_hmac('sha256', $iv . $ciphertext, $key, true);
-        File::put($destPath, $iv . $hmac . $ciphertext);
+        $rawKey = (string) (config('filesystems.backup_encryption_key') ?: config('app.key'));
+        return $this->deriveKeyFromRaw($rawKey);
     }
 
+    /**
+     * Daftar master key (aktif + kunci lama untuk rotasi) agar backup lama tetap dapat didekripsi.
+     *
+     * @return array<int, string>
+     */
+    private function resolveCandidateMasterKeys(): array
+    {
+        $keys = [$this->resolveEncryptionKey()];
+        $prevRaw = trim((string) config('filesystems.backup_previous_encryption_keys', ''));
+        if ($prevRaw !== '') {
+            foreach (explode(',', $prevRaw) as $candidate) {
+                $candidate = trim($candidate);
+                if ($candidate !== '') {
+                    $keys[] = $this->deriveKeyFromRaw($candidate);
+                }
+            }
+        }
+        return array_values(array_unique($keys));
+    }
+
+    /**
+     * Pemisahan kunci enkripsi (AES-256-CTR) dan autentikasi (HMAC-SHA256) via HKDF-SHA256.
+     *
+     * @return array{enc_key: string, mac_key: string}
+     */
+    private function deriveSubKeysV2(string $masterKey): array
+    {
+        return [
+            'enc_key' => hash_hkdf('sha256', $masterKey, 32, 'salampos-backup-enc-v2'),
+            'mac_key' => hash_hkdf('sha256', $masterKey, 32, 'salampos-backup-mac-v2'),
+        ];
+    }
+
+    /**
+     * Enkripsi file secara streaming (O(1) RAM) menggunakan AES-256-CTR + streaming HMAC-SHA256 dengan kunci terpisah (format SPENC2).
+     */
+    private function encryptFileAes256(string $sourcePath, string $destPath): void
+    {
+        $subKeys = $this->deriveSubKeysV2($this->resolveEncryptionKey());
+        $encKey = $subKeys['enc_key'];
+        $macKey = $subKeys['mac_key'];
+        $iv = random_bytes(16);
+        $header = 'SPENC2';
+
+        $in = fopen($sourcePath, 'rb');
+        $out = fopen($destPath, 'wb');
+        if ($in === false || $out === false) {
+            if (is_resource($in)) {
+                fclose($in);
+            }
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            throw new RuntimeException('Gagal membuka stream enkripsi file backup.');
+        }
+
+        try {
+            $hmacCtx = hash_init('sha256', HASH_HMAC, $macKey);
+            fwrite($out, $header . $iv);
+            hash_update($hmacCtx, $header . $iv);
+
+            $chunkSize = 524288; // 512 KB
+            $counterBlock = $iv;
+            while (!feof($in)) {
+                $chunk = fread($in, $chunkSize);
+                if ($chunk === false) {
+                    throw new RuntimeException('Gagal membaca stream file sumber enkripsi.');
+                }
+                if ($chunk === '') {
+                    break;
+                }
+                $cipherChunk = openssl_encrypt($chunk, 'AES-256-CTR', $encKey, OPENSSL_RAW_DATA | OPENSSL_ZERO_PADDING, $counterBlock);
+                if ($cipherChunk === false) {
+                    throw new RuntimeException('Gagal mengenkripsi chunk backup (AES-256-CTR).');
+                }
+                fwrite($out, $cipherChunk);
+                hash_update($hmacCtx, $cipherChunk);
+
+                // Increment 128-bit counter by number of 16-byte blocks processed
+                $blocks = (int) ceil(strlen($chunk) / 16);
+                $counterBlock = $this->incrementCtrIv($counterBlock, $blocks);
+            }
+
+            $hmac = hash_final($hmacCtx, true);
+            fwrite($out, $hmac);
+        } finally {
+            fclose($in);
+            fclose($out);
+        }
+    }
+
+    /**
+     * Dekripsi file secara streaming (mendukung format streaming SPENC2 dengan key separation + rotasi, serta legacy V1).
+     */
     private function decryptFileAes256(string $sourcePath, string $destPath): void
     {
-        $key = $this->resolveEncryptionKey();
-        $blob = (string) File::get($sourcePath);
-        if (strlen($blob) < 49) {
+        $candidateMasterKeys = $this->resolveCandidateMasterKeys();
+        $fileSize = File::size($sourcePath);
+        if ($fileSize < 49) {
             throw new RuntimeException('Format file backup terenkripsi tidak valid.');
         }
 
-        $iv = substr($blob, 0, 16);
-        $hmac = substr($blob, 16, 32);
-        $ciphertext = substr($blob, 48);
-
-        $expectedHmac = hash_hmac('sha256', $iv . $ciphertext, $key, true);
-        if (!hash_equals($expectedHmac, $hmac)) {
-            throw new RuntimeException('Verifikasi HMAC file backup terenkripsi gagal (kunci salah atau file rusak).');
+        $in = fopen($sourcePath, 'rb');
+        if ($in === false) {
+            throw new RuntimeException('Gagal membuka file backup terenkripsi.');
         }
 
-        $plaintext = openssl_decrypt($ciphertext, 'AES-256-CBC', $key, OPENSSL_RAW_DATA, $iv);
-        if ($plaintext === false) {
-            throw new RuntimeException('Gagal mendekripsi file backup (AES-256-CBC).');
+        $magic = fread($in, 6);
+        if ($magic !== 'SPENC2') {
+            fclose($in);
+            // Fallback legacy V1 (AES-256-CBC) dengan dukungan rotasi kunci
+            $blob = (string) File::get($sourcePath);
+            $iv = substr($blob, 0, 16);
+            $hmac = substr($blob, 16, 32);
+            $ciphertext = substr($blob, 48);
+
+            $matchedKey = null;
+            foreach ($candidateMasterKeys as $candKey) {
+                $expectedHmac = hash_hmac('sha256', $iv . $ciphertext, $candKey, true);
+                if (hash_equals($expectedHmac, $hmac)) {
+                    $matchedKey = $candKey;
+                    break;
+                }
+            }
+            if ($matchedKey === null) {
+                throw new RuntimeException('Verifikasi HMAC file backup terenkripsi gagal (kunci salah atau file rusak).');
+            }
+            $plaintext = openssl_decrypt($ciphertext, 'AES-256-CBC', $matchedKey, OPENSSL_RAW_DATA, $iv);
+            if ($plaintext === false) {
+                throw new RuntimeException('Gagal mendekripsi file backup (AES-256-CBC).');
+            }
+            File::put($destPath, $plaintext);
+            return;
         }
 
-        File::put($destPath, $plaintext);
+        if ($fileSize < 6 + 16 + 32) {
+            fclose($in);
+            throw new RuntimeException('Format file backup SPENC2 korup.');
+        }
+
+        $iv = (string) fread($in, 16);
+        $cipherLen = $fileSize - 6 - 16 - 32;
+        $chunkSize = 524288;
+
+        try {
+            // Pass 1: Verifikasi streaming HMAC-SHA256 (sebelum membuka file output plaintext)
+            $hmacContexts = [];
+            foreach ($candidateMasterKeys as $idx => $masterKey) {
+                $sub = $this->deriveSubKeysV2($masterKey);
+                $ctx = hash_init('sha256', HASH_HMAC, $sub['mac_key']);
+                hash_update($ctx, 'SPENC2' . $iv);
+                $hmacContexts[$idx] = ['ctx' => $ctx, 'enc_key' => $sub['enc_key']];
+            }
+
+            $remaining = $cipherLen;
+            while ($remaining > 0) {
+                $readLen = min($chunkSize, $remaining);
+                $buf = fread($in, $readLen);
+                if ($buf === false || strlen($buf) !== $readLen) {
+                    throw new RuntimeException('Gagal membaca ciphertext saat verifikasi HMAC.');
+                }
+                foreach ($hmacContexts as $entry) {
+                    hash_update($entry['ctx'], $buf);
+                }
+                $remaining -= $readLen;
+            }
+            $storedHmac = (string) fread($in, 32);
+
+            $matchedEncKey = null;
+            foreach ($hmacContexts as $entry) {
+                $expectedHmac = hash_final($entry['ctx'], true);
+                if (hash_equals($expectedHmac, $storedHmac)) {
+                    $matchedEncKey = $entry['enc_key'];
+                    break;
+                }
+            }
+            if ($matchedEncKey === null) {
+                throw new RuntimeException('Verifikasi HMAC file backup terenkripsi gagal (kunci salah atau file rusak).');
+            }
+
+            // Pass 2: Dekripsi streaming AES-256-CTR hanya setelah HMAC valid
+            fseek($in, 22);
+            $out = fopen($destPath, 'wb');
+            if ($out === false) {
+                throw new RuntimeException('Gagal membuat file tujuan dekripsi.');
+            }
+            try {
+                $remaining = $cipherLen;
+                $counterBlock = $iv;
+                while ($remaining > 0) {
+                    $readLen = min($chunkSize, $remaining);
+                    $cipherChunk = fread($in, $readLen);
+                    if ($cipherChunk === false || $cipherChunk === '') {
+                        break;
+                    }
+                    $plainChunk = openssl_decrypt($cipherChunk, 'AES-256-CTR', $matchedEncKey, OPENSSL_RAW_DATA | OPENSSL_ZERO_PADDING, $counterBlock);
+                    if ($plainChunk === false) {
+                        throw new RuntimeException('Gagal mendekripsi chunk backup (AES-256-CTR).');
+                    }
+                    fwrite($out, $plainChunk);
+                    $remaining -= strlen($cipherChunk);
+                    $blocks = (int) ceil(strlen($cipherChunk) / 16);
+                    $counterBlock = $this->incrementCtrIv($counterBlock, $blocks);
+                }
+            } finally {
+                fclose($out);
+            }
+        } finally {
+            fclose($in);
+        }
+    }
+
+    private function incrementCtrIv(string $iv, int $blocks): string
+    {
+        if ($blocks <= 0) {
+            return $iv;
+        }
+        $bytes = unpack('C16', $iv);
+        $carry = $blocks;
+        for ($i = 16; $i >= 1 && $carry > 0; $i--) {
+            $sum = $bytes[$i] + ($carry & 0xFF);
+            $bytes[$i] = $sum & 0xFF;
+            $carry = ($carry >> 8) + ($sum >> 8);
+        }
+        return pack('C16', ...array_values($bytes));
     }
 }

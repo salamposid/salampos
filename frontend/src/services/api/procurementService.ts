@@ -456,6 +456,27 @@ export const procurementService = {
     const data = res.data?.data || res.data;
     return Array.isArray(data) ? data : data?.data || [];
   },
+
+  async redeemCreditNote(
+    creditNoteId: number,
+    payload: { payable_id: number; amount: number; idempotency_key?: string; notes?: string }
+  ): Promise<any> {
+    const res: any = await apiClient.post(`/procurement/credit-notes/${creditNoteId}/redeem`, payload);
+    return res.data?.data || res.data;
+  },
+
+  async getCreditNoteRedemptions(creditNoteId: number): Promise<any[]> {
+    const res: any = await apiClient.get(`/procurement/credit-notes/${creditNoteId}/redemptions`);
+    const data = res.data?.data || res.data;
+    return Array.isArray(data) ? data : [];
+  },
+
+  async getOpenPayables(params?: { supplier_id?: number }): Promise<any[]> {
+    const res: any = await apiClient.get('/finance/payables', { params });
+    const data = res.data?.data || res.data;
+    const rows = Array.isArray(data) ? data : data?.data || [];
+    return rows.filter((p: any) => Number(p.remaining_amount || 0) > 0 && !['paid', 'voided'].includes(String(p.status)));
+  },
 };
 
 export interface QuickPurchaseListParams {

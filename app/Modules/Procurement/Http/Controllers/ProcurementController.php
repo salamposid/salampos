@@ -761,6 +761,49 @@ class ProcurementController
         return ApiResponse::success($notes, 'Daftar nota kredit pemasok.');
     }
 
+    public function redeemCreditNote(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'payable_id' => ['required', 'integer'],
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'idempotency_key' => ['nullable', 'string', 'max:100'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        try {
+            $result = app(\App\Modules\Finance\Application\Services\AccountsPayableService::class)->redeemCreditNote(
+                tenantId: $tenantId,
+                creditNoteId: $id,
+                payableId: (int) $validated['payable_id'],
+                amount: (float) $validated['amount'],
+                userId: $user?->id,
+                idempotencyKey: $validated['idempotency_key'] ?? $request->header('X-Idempotency-Key'),
+                notes: $validated['notes'] ?? null
+            );
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return ApiResponse::error('Tidak Ditemukan', 'Nota kredit atau tagihan hutang tidak ditemukan.', 404, 'ERR_CREDIT_NOTE_NOT_FOUND');
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return ApiResponse::error('Gagal Menggunakan Nota Kredit', $e->getMessage(), 422, 'ERR_CREDIT_NOTE_REDEEM_FAILED');
+        }
+
+        return ApiResponse::success($result, 'Nota kredit pemasok berhasil digunakan.');
+    }
+
+    public function creditNoteRedemptions(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $rows = \App\Modules\Procurement\Domain\Models\SupplierCreditNoteRedemption::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('supplier_credit_note_id', $id)
+            ->orderByDesc('id')
+            ->get();
+
+        return ApiResponse::success($rows, 'Riwayat penggunaan nota kredit pemasok.');
+    }
+
     /**
      * Resolusi cakupan cabang untuk daftar PO dan penerimaan barang.
      *

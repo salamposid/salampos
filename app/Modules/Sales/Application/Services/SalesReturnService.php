@@ -397,6 +397,32 @@ class SalesReturnService
                 if ($refundMethod === 'store_credit') {
                     // Store credit menjadi kewajiban pelanggan (liability), BUKAN pengeluaran kas/bank fisik
                     $storeCreditAmount = $cashRefund;
+                    if ($storeCreditAmount > 0.0001 && $sale->customer_id) {
+                        $cust = \App\Modules\CRM\Domain\Models\Customer::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('id', $sale->customer_id)
+                            ->lockForUpdate()
+                            ->first();
+                        if ($cust) {
+                            $balBefore = round((float) ($cust->store_credit_balance ?? 0), 4);
+                            $balAfter = round($balBefore + $storeCreditAmount, 4);
+                            $cust->update(['store_credit_balance' => $balAfter]);
+
+                            \App\Modules\CRM\Domain\Models\CustomerStoreCreditLedger::withoutGlobalScopes()->create([
+                                'tenant_id' => $tenantId,
+                                'customer_id' => $cust->id,
+                                'transaction_type' => 'credit_from_return',
+                                'amount' => $storeCreditAmount,
+                                'balance_before' => $balBefore,
+                                'balance_after' => $balAfter,
+                                'reference_type' => 'sales_return',
+                                'reference_id' => $salesReturn->id,
+                                'idempotency_key' => "sr_sc_{$salesReturn->id}",
+                                'created_by' => $userId,
+                                'notes' => "Store credit dari retur {$returnNumber}",
+                            ]);
+                        }
+                    }
                 } else {
                     $cashOutflowAmount = $cashRefund;
                     $isCashRefund = match ($refundMethod) {

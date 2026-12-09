@@ -38,6 +38,8 @@ Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->gr
         Route::post('/returns/{id}/complete', [ProcurementController::class, 'completeReturn'])->whereNumber('id');
         Route::post('/returns/{id}/cancel', [ProcurementController::class, 'cancelReturn'])->whereNumber('id');
         Route::get('/credit-notes', [ProcurementController::class, 'creditNotes']);
+        Route::post('/credit-notes/{id}/redeem', [ProcurementController::class, 'redeemCreditNote'])->whereNumber('id');
+        Route::get('/credit-notes/{id}/redemptions', [ProcurementController::class, 'creditNoteRedemptions'])->whereNumber('id');
     });
 
     Route::middleware('feature:procurement.supplier_invoice')->group(function () {

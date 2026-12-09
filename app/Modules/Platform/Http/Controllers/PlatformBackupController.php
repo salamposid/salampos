@@ -118,6 +118,9 @@ class PlatformBackupController extends Controller
             'auto_backup_enabled' => ['required', 'boolean'],
             'schedule_time' => ['required', 'regex:/^\d{2}:\d{2}$/'],
             'retention_days' => ['required', 'integer', 'min:1', 'max:365'],
+            'weekly_retention_weeks' => ['sometimes', 'integer', 'min:0', 'max:52'],
+            'monthly_retention_months' => ['sometimes', 'integer', 'min:0', 'max:36'],
+            'include_storage' => ['sometimes', 'boolean'],
             'encrypt_backups' => ['required', 'boolean'],
         ]);
 

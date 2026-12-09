@@ -268,6 +268,7 @@ class PosCashierController extends Controller
             'recipient_phone' => 'sometimes|nullable|string|max:30',
             'recipient_notes' => 'sometimes|nullable|string|max:255',
             'redeem_points' => 'sometimes|nullable|numeric|min:0',
+            'redeem_store_credit' => 'sometimes|nullable|numeric|min:0',
             'order_type' => 'sometimes|string',
             'offline_sale_id' => 'sometimes|nullable|string|max:100',
             'offline_sale_uuid' => 'sometimes|nullable|string|max:100',

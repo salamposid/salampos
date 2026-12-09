@@ -82,6 +82,7 @@ export interface CachedCustomer {
   phone: string;
   type: string;
   points: number;
+  store_credit_balance?: number;
   recipients?: CustomerRecipientOption[];
 }
 
@@ -95,6 +96,7 @@ interface PosState {
   customerPhone: string;
   customerTier: string;
   customerPoints: number;
+  customerStoreCredit: number;
   recipientId: number | null;
   recipientName: string;
   recipientPhone: string;
@@ -167,7 +169,7 @@ interface PosState {
   setActiveShift: (shift: CashierShiftData | null) => void;
   setSelectedCategory: (cat: string) => void;
   setCustomerName: (name: string) => void;
-  setCustomer: (customer: { id?: number; name: string; phone?: string; type?: string; points?: number }) => void;
+  setCustomer: (customer: { id?: number; name: string; phone?: string; type?: string; points?: number; store_credit_balance?: number }) => void;
   setRecipient: (recipient: { id?: number | null; name: string; phone?: string; notes?: string } | null) => void;
   setCustomerRecipients: (recipients: any[]) => void;
   clearCustomerRecipients: () => void;
@@ -264,6 +266,7 @@ export const usePosStore = create<PosState>((set, get) => ({
   customerPhone: initialCartSnapshot.customerPhone,
   customerTier: initialCartSnapshot.customerTier,
   customerPoints: initialCartSnapshot.customerPoints,
+  customerStoreCredit: 0,
   recipientId: initialCartSnapshot.recipientId,
   recipientName: initialCartSnapshot.recipientName,
   recipientPhone: initialCartSnapshot.recipientPhone,
@@ -631,6 +634,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       customerPhone: cust.phone && cust.phone !== '-' ? cust.phone : '',
       customerTier: cust.type || 'Reguler',
       customerPoints: cust.points || 0,
+      customerStoreCredit: Number(cust.store_credit_balance || 0),
       recipientId: null,
       recipientName: '',
       recipientPhone: '',
@@ -744,6 +748,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       customerId: null,
       customerName: 'Pelanggan Umum',
       customerPoints: 0,
+      customerStoreCredit: 0,
       recipientId: null,
       recipientName: '',
       recipientPhone: '',
@@ -1068,6 +1073,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       customerPhone: '',
       customerTier: 'Reguler',
       customerPoints: 0,
+      customerStoreCredit: 0,
       recipientId: null,
       recipientName: '',
       recipientPhone: '',
@@ -1088,6 +1094,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       customerPhone: '',
       customerTier: 'Reguler',
       customerPoints: 0,
+      customerStoreCredit: 0,
       recipientId: null,
       recipientName: '',
       recipientPhone: '',

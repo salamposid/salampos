@@ -414,6 +414,42 @@ class PosSalesService
             }
 
             $grandTotal = (float) $calcResult['grand_total'];
+
+            // Validasi & kunci saldo Store Credit pelanggan jika digunakan sebagai pembayaran
+            $requestedStoreCredit = max(0.0, round((float) ($payload['redeem_store_credit'] ?? 0.0), 4));
+            $storeCreditUsed = 0.0;
+            $lockedStoreCreditCustomer = null;
+            if ($requestedStoreCredit > 0.0001) {
+                if (!$customerId) {
+                    throw ValidationException::withMessages([
+                        'customer_id' => ['Penggunaan Store Credit wajib memilih pelanggan yang terdaftar.'],
+                    ]);
+                }
+                $lockedStoreCreditCustomer = \App\Modules\CRM\Domain\Models\Customer::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $customerId)
+                    ->lockForUpdate()
+                    ->first();
+                if (!$lockedStoreCreditCustomer || $lockedStoreCreditCustomer->is_general_guest) {
+                    throw ValidationException::withMessages([
+                        'customer_id' => ['Pelanggan umum/tamu tidak dapat menggunakan saldo Store Credit.'],
+                    ]);
+                }
+                $availCredit = round((float) ($lockedStoreCreditCustomer->store_credit_balance ?? 0.0), 4);
+                if ($requestedStoreCredit - $availCredit > 0.0001) {
+                    throw ValidationException::withMessages([
+                        'redeem_store_credit' => ["Saldo Store Credit tidak mencukupi (tersedia Rp " . number_format($availCredit, 0, ',', '.') . ")."],
+                    ]);
+                }
+                if ($requestedStoreCredit - $grandTotal > 0.0001) {
+                    throw ValidationException::withMessages([
+                        'redeem_store_credit' => ['Nominal Store Credit tidak boleh melebihi total tagihan.'],
+                    ]);
+                }
+                $storeCreditUsed = min($grandTotal, $requestedStoreCredit);
+            }
+
+            $remainingAfterStoreCredit = max(0.0, round($grandTotal - $storeCreditUsed, 4));
             $hasCashPayment = false;
             foreach ($nonTempoPayments as $pCheck) {
                 $pmCheck = $this->resolveTenantPaymentMethod($tenantId, (int) ($pCheck['payment_method_id'] ?? 0));
@@ -428,15 +464,16 @@ class PosSalesService
             }
 
             // Tolak lebih bayar pada transaksi murni non-tunai (Transfer/QRIS tidak memiliki uang kembalian) — BF-PAY-001
-            if (!$hasCashPayment && $totalTender > ($grandTotal + 0.009)) {
+            if (!$hasCashPayment && $totalTender > ($remainingAfterStoreCredit + 0.009)) {
                 throw ValidationException::withMessages([
-                    'payments' => ['Nominal pembayaran non-tunai tidak boleh melebihi total tagihan.'],
+                    'payments' => ['Nominal pembayaran non-tunai tidak boleh melebihi sisa tagihan.'],
                 ]);
             }
 
-            $changeAmount = $hasCashPayment ? max(0.0, $totalTender - $grandTotal) : 0.0;
-            $paidAmount = min($totalTender, $grandTotal);
-            $unpaidAmount = max(0.0, $grandTotal - $paidAmount);
+            $changeAmount = $hasCashPayment ? max(0.0, round($totalTender - $remainingAfterStoreCredit, 4)) : 0.0;
+            $cashOrBankApplied = min($totalTender, $remainingAfterStoreCredit);
+            $paidAmount = round($storeCreditUsed + $cashOrBankApplied, 4);
+            $unpaidAmount = max(0.0, round($grandTotal - $paidAmount, 4));
 
             if ($unpaidAmount > 0.009 && !$hasTempoPayment) {
                 throw ValidationException::withMessages([
@@ -500,6 +537,7 @@ class PosSalesService
                 'rounding_amount' => $calcResult['rounding_amount'],
                 'grand_total' => $grandTotal,
                 'paid_amount' => $paidAmount,
+                'store_credit_amount' => $storeCreditUsed,
                 'change_amount' => $changeAmount,
                 'payment_status' => $paymentStatus,
                 'status' => 'completed',
@@ -609,8 +647,27 @@ class PosSalesService
                 ]);
             }
 
-            // 7. Simpan Pembayaran & Alokasi (non-tempo)
-            $remainingToAllocate = $grandTotal;
+            // 7. Simpan Pembayaran & Alokasi (non-tempo) + Potong Store Credit jika dipakai
+            if ($storeCreditUsed > 0.0001 && $lockedStoreCreditCustomer) {
+                $scBefore = round((float) ($lockedStoreCreditCustomer->store_credit_balance ?? 0.0), 4);
+                $scAfter = max(0.0, round($scBefore - $storeCreditUsed, 4));
+                $lockedStoreCreditCustomer->update(['store_credit_balance' => $scAfter]);
+                \App\Modules\CRM\Domain\Models\CustomerStoreCreditLedger::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'customer_id' => $lockedStoreCreditCustomer->id,
+                    'transaction_type' => 'redemption',
+                    'amount' => $storeCreditUsed,
+                    'balance_before' => $scBefore,
+                    'balance_after' => $scAfter,
+                    'reference_type' => 'sale',
+                    'reference_id' => $sale->id,
+                    'idempotency_key' => "sale_sc_{$sale->id}",
+                    'created_by' => $userId,
+                    'notes' => "Pembayaran POS {$invoiceNumber}",
+                ]);
+            }
+
+            $remainingToAllocate = $remainingAfterStoreCredit;
             foreach ($nonTempoPayments as $idx => $pInput) {
                 $pmId = (int) $pInput['payment_method_id'];
                 $tender = (float) ($pInput['tender_amount'] ?? 0.0);
