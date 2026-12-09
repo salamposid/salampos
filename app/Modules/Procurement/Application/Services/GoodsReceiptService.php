@@ -4,6 +4,7 @@ namespace App\Modules\Procurement\Application\Services;
 
 use App\Core\Events\EventEnvelope;
 use App\Core\Outbox\OutboxService;
+use App\Modules\Finance\Application\Services\GeneralLedgerService;
 use App\Modules\Inventory\Application\Services\InventoryService;
 use App\Modules\Procurement\Domain\Models\GoodsReceipt;
 use App\Modules\Procurement\Domain\Models\GoodsReceiptItem;
@@ -18,7 +19,8 @@ class GoodsReceiptService
 {
     public function __construct(
         protected InventoryService $inventoryService,
-        protected OutboxService $outboxService
+        protected OutboxService $outboxService,
+        protected GeneralLedgerService $glService
     ) {}
 
     /**
@@ -115,6 +117,8 @@ class GoodsReceiptService
                 ->toArray();
 
             $totalInboundValue = 0.0;
+            $totalReceivedValue = 0.0;
+
             foreach ($receivedItems as $itemInput) {
                 $accepted = (float) $itemInput['received_qty'] - (float) ($itemInput['rejected_qty'] ?? 0);
                 $poItemIdForVal = (int) ($itemInput['purchase_order_item_id'] ?? 0);
@@ -135,6 +139,8 @@ class GoodsReceiptService
                     'allocation_method' => 'value',
                 ]);
             }
+
+            $totalReceivedValue = 0.0;
 
             foreach ($receivedItems as $itemInput) {
                 $poItemId = (int) $itemInput['purchase_order_item_id'];
@@ -231,6 +237,43 @@ class GoodsReceiptService
                         referenceId: $goodsReceipt->id,
                         userId: $userId,
                         notes: "Penerimaan BPB {$receiptNumber} dari PO {$po->po_number}"
+                    );
+                    $totalReceivedValue = round($totalReceivedValue + $lineTotalCost, 4);
+                }
+            }
+
+            // 3b. Posting Jurnal GRNI (Debit: Persediaan Barang, Kredit: GRNI) — CRIT-05
+            if ($totalReceivedValue > 0.0001) {
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
+                $inventoryCoaId = (int) ($mappings['inventory_asset'] ?? 0);
+                $grniCoaId = (int) ($mappings['grni'] ?? 0);
+
+                if ($inventoryCoaId > 0 && $grniCoaId > 0) {
+                    $this->glService->postJournal(
+                        tenantId: $tenantId,
+                        lines: [
+                            [
+                                'account_id' => $inventoryCoaId,
+                                'debit' => $totalReceivedValue,
+                                'credit' => 0.0,
+                                'description' => "Penerimaan Persediaan BPB {$receiptNumber} (PO {$po->po_number})",
+                                'branch_id' => $po->branch_id,
+                            ],
+                            [
+                                'account_id' => $grniCoaId,
+                                'debit' => 0.0,
+                                'credit' => $totalReceivedValue,
+                                'description' => "Pengakuan GRNI BPB {$receiptNumber}",
+                                'branch_id' => $po->branch_id,
+                            ],
+                        ],
+                        entryType: 'auto',
+                        sourceType: 'goods_receipt',
+                        sourceId: (int) $goodsReceipt->id,
+                        referenceNumber: $receiptNumber,
+                        description: "Jurnal Penerimaan Barang {$receiptNumber} dari PO {$po->po_number}",
+                        branchId: $po->branch_id ? (int) $po->branch_id : null,
+                        userId: $userId
                     );
                 }
             }

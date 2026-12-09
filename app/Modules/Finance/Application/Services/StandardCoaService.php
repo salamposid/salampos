@@ -27,6 +27,8 @@ class StandardCoaService
                 // Liabilities (Kewajiban / Utang)
                 ['code' => '2-1100', 'name' => 'Utang Usaha / Pemasok (AP)', 'type' => 'liability', 'balance' => 'credit'],
                 ['code' => '2-1200', 'name' => 'Utang Pajak PPN', 'type' => 'liability', 'balance' => 'credit'],
+                ['code' => '2-1300', 'name' => 'Barang Diterima Belum Difakturkan (GRNI)', 'type' => 'liability', 'balance' => 'credit'],
+                ['code' => '2-1400', 'name' => 'Deposit / Store Credit Pelanggan', 'type' => 'liability', 'balance' => 'credit'],
                 
                 // Equity (Modal)
                 ['code' => '3-1100', 'name' => 'Modal Disetor', 'type' => 'equity', 'balance' => 'credit'],
@@ -34,6 +36,7 @@ class StandardCoaService
                 
                 // Revenue (Pendapatan)
                 ['code' => '4-1100', 'name' => 'Pendapatan Penjualan Barang', 'type' => 'revenue', 'balance' => 'credit'],
+                ['code' => '4-1200', 'name' => 'Retur Penjualan', 'type' => 'revenue', 'balance' => 'debit'],
                 ['code' => '4-2100', 'name' => 'Selisih Pembulatan Kasir', 'type' => 'revenue', 'balance' => 'credit'],
                 
                 // Expenses (Beban & HPP)
@@ -62,11 +65,14 @@ class StandardCoaService
             // Pemetaan Akun Otomatis (Account Mappings)
             $mappings = [
                 'sales_revenue' => '4-1100',
+                'sales_return' => '4-1200',
                 'inventory_cogs' => '5-1100',
                 'inventory_asset' => '1-1400',
                 'tax_payable' => '2-1200',
                 'accounts_receivable' => '1-1300',
                 'accounts_payable' => '2-1100',
+                'grni' => '2-1300',
+                'customer_store_credit' => '2-1400',
                 'cash_account' => '1-1100',
                 'bank_account' => '1-1200',
                 'operational_expense' => '6-1100',

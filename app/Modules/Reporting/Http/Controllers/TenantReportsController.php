@@ -1632,6 +1632,7 @@ class TenantReportsController extends Controller
         string $tenantTz,
         string $appTz
     ): array {
+        // 1. Kas Keluar: Beban Operasional (expenses)
         $expQ = DB::table('expenses')
             ->where('tenant_id', $tenantId)
             ->whereNull('deleted_at')
@@ -1647,7 +1648,9 @@ class TenantReportsController extends Controller
             });
         }
 
-        $expenseRows = $expQ->orderByDesc('expense_date')
+        $totalExpenseOut = (float) (clone $expQ)->sum('total_amount');
+
+        $expenseRows = (clone $expQ)->orderByDesc('expense_date')
             ->limit(150)
             ->get()
             ->map(fn ($e) => [
@@ -1658,7 +1661,7 @@ class TenantReportsController extends Controller
                 'amount' => round(-(float) $e->total_amount, 2),
             ])->values()->all();
 
-        // Pembayaran Quick Purchase (dari financial_transactions, tidak duplikat dengan expenses)
+        // 2. Kas Keluar: Pembayaran Quick Purchase (dari financial_transactions, tidak duplikat dengan expenses)
         $qpPayQ = DB::table('financial_transactions as ft')
             ->join('goods_receipts as gr', function ($join) use ($tenantId) {
                 $join->on('gr.id', '=', 'ft.source_id')
@@ -1680,7 +1683,9 @@ class TenantReportsController extends Controller
             });
         }
 
-        $qpOutRows = $qpPayQ->orderByDesc('ft.id')
+        $totalQpOut = (float) (clone $qpPayQ)->sum('ft.amount');
+
+        $qpOutRows = (clone $qpPayQ)->orderByDesc('ft.id')
             ->limit(150)
             ->get([
                 'ft.transaction_date',
@@ -1697,7 +1702,7 @@ class TenantReportsController extends Controller
                 'amount' => round(-(float) $ft->amount, 2),
             ])->values()->all();
 
-        // Pelunasan Utang Usaha Supplier (dari financial_transactions pada tanggal pembayaran)
+        // 3. Kas Keluar: Pelunasan Utang Usaha Supplier (dari financial_transactions)
         $apPayQ = DB::table('financial_transactions as ft')
             ->join('payables as p', function ($join) use ($tenantId) {
                 $join->on('p.id', '=', 'ft.source_id')
@@ -1718,7 +1723,9 @@ class TenantReportsController extends Controller
             });
         }
 
-        $apOutRows = $apPayQ->orderByDesc('ft.id')
+        $totalApOut = (float) (clone $apPayQ)->sum('ft.amount');
+
+        $apOutRows = (clone $apPayQ)->orderByDesc('ft.id')
             ->limit(150)
             ->get([
                 'ft.transaction_date',
@@ -1735,38 +1742,170 @@ class TenantReportsController extends Controller
                 'amount' => round(-(float) $ft->amount, 2),
             ])->values()->all();
 
-        $outRows = array_merge($expenseRows, $qpOutRows, $apOutRows);
-
-        $salesQ = DB::table('sales')
-            ->where('tenant_id', $tenantId)
-            ->where('status', 'completed');
-        $this->applyTimestampBounds($salesQ, $startBound, $exclusiveEndBound, 'sale_date', 'created_at');
-        $this->applyIdScope($salesQ, 'branch_id', $branchIds);
+        // 4. Kas Keluar: Refund Retur Penjualan (dari financial_transactions)
+        $retOutQ = DB::table('financial_transactions as ft')
+            ->join('sales_returns as sr', function ($join) use ($tenantId) {
+                $join->on('sr.id', '=', 'ft.source_id')
+                    ->where('sr.tenant_id', $tenantId);
+            })
+            ->leftJoin('sales as s_ret', function ($join) use ($tenantId) {
+                $join->on('s_ret.id', '=', 'sr.sale_id')
+                    ->where('s_ret.tenant_id', $tenantId);
+            })
+            ->where('ft.tenant_id', $tenantId)
+            ->where('ft.direction', 'out')
+            ->where('ft.source_type', 'sales_return')
+            ->where('ft.transaction_date', '>=', $startBound)
+            ->where('ft.transaction_date', '<', $exclusiveEndBound);
+        $this->applyIdScope($retOutQ, 'sr.branch_id', $branchIds);
+        $this->applyIdScope($retOutQ, 's_ret.warehouse_id', $warehouseIds);
 
         if ($search !== '') {
-            $salesQ->where('invoice_number', 'like', "%{$search}%");
+            $retOutQ->where(function ($sub) use ($search) {
+                $sub->where('ft.transaction_number', 'like', "%{$search}%")
+                    ->orWhere('sr.return_number', 'like', "%{$search}%")
+                    ->orWhere('ft.notes', 'like', "%{$search}%");
+            });
         }
 
-        $incomeRows = $salesQ->orderByDesc('id')
+        $totalReturnOut = (float) (clone $retOutQ)->sum('ft.amount');
+
+        $returnOutRows = (clone $retOutQ)->orderByDesc('ft.id')
             ->limit(150)
-            ->get()
+            ->get([
+                'ft.transaction_date',
+                'ft.transaction_number',
+                'sr.return_number',
+                'ft.amount',
+                'ft.notes',
+            ])
+            ->map(fn ($ft) => [
+                'tx_date' => $this->toTenantDateString($ft->transaction_date, $tenantTz, $appTz),
+                'ref_number' => $ft->return_number ?: $ft->transaction_number,
+                'tx_type' => 'Kas Keluar (Refund Retur)',
+                'description' => $ft->notes ?: 'Pengembalian dana retur penjualan',
+                'amount' => round(-(float) $ft->amount, 2),
+            ])->values()->all();
+
+        $outRows = array_merge($expenseRows, $qpOutRows, $apOutRows, $returnOutRows);
+
+        // 5. Kas Masuk: Penjualan (bersih tanpa uang kembalian & tanpa menghitung ulang pelunasan AR yang dicatat terpisah)
+        $arCollectedPerSaleSub = DB::table('financial_transactions as ft_ar')
+            ->join('receivables as r_ar', function ($join) use ($tenantId) {
+                $join->on('r_ar.id', '=', 'ft_ar.source_id')
+                    ->where('r_ar.tenant_id', $tenantId);
+            })
+            ->where('ft_ar.tenant_id', $tenantId)
+            ->where('ft_ar.direction', 'in')
+            ->where('ft_ar.source_type', 'receivable_payment')
+            ->whereNotNull('r_ar.sale_id')
+            ->groupBy('r_ar.sale_id')
+            ->selectRaw('r_ar.sale_id, SUM(ft_ar.amount) as ar_collected_amount');
+
+        $salePaymentsSub = DB::table('payment_allocations as pa')
+            ->join('payments as pay', function ($join) use ($tenantId) {
+                $join->on('pay.id', '=', 'pa.payment_id')
+                    ->where('pay.tenant_id', $tenantId);
+            })
+            ->where('pa.tenant_id', $tenantId)
+            ->where('pa.allocatable_type', 'sale')
+            ->where('pay.payment_type', 'sale')
+            ->where('pay.status', 'completed')
+            ->groupBy('pa.allocatable_id')
+            ->selectRaw('pa.allocatable_id as sale_id, SUM(pa.amount) as initial_net_paid');
+
+        $salesQ = DB::table('sales as s')
+            ->leftJoinSub($salePaymentsSub, 'sp_init', function ($join) {
+                $join->on('sp_init.sale_id', '=', 's.id');
+            })
+            ->leftJoinSub($arCollectedPerSaleSub, 'ar_col', function ($join) {
+                $join->on('ar_col.sale_id', '=', 's.id');
+            })
+            ->where('s.tenant_id', $tenantId)
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned'])
+            ->whereNull('s.deleted_at');
+        $this->applyTimestampBounds($salesQ, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
+        $this->applyIdScope($salesQ, 's.branch_id', $branchIds);
+        $this->applyIdScope($salesQ, 's.warehouse_id', $warehouseIds);
+
+        if ($search !== '') {
+            $salesQ->where('s.invoice_number', 'like', "%{$search}%");
+        }
+
+        $netSaleCashExpr = 'COALESCE(sp_init.initial_net_paid, GREATEST(0, LEAST(GREATEST(0, COALESCE(s.paid_amount, 0) - COALESCE(s.change_amount, 0)), COALESCE(s.grand_total, 0)) - COALESCE(ar_col.ar_collected_amount, 0)))';
+
+        $totalSalesIn = (float) (clone $salesQ)
+            ->selectRaw("COALESCE(SUM({$netSaleCashExpr}), 0) as total_in")
+            ->value('total_in');
+
+        $saleInRows = (clone $salesQ)
+            ->whereRaw("{$netSaleCashExpr} > 0.0001")
+            ->orderByDesc('s.id')
+            ->limit(150)
+            ->get([
+                's.sale_date',
+                's.created_at',
+                's.invoice_number',
+                DB::raw("{$netSaleCashExpr} as net_cash_in"),
+            ])
             ->map(fn ($s) => [
                 'tx_date' => $this->toTenantDateString($s->sale_date ?: $s->created_at, $tenantTz, $appTz),
                 'ref_number' => $s->invoice_number,
                 'tx_type' => 'Kas Masuk (Penjualan)',
-                'description' => 'Pelunasan penjualan kasir',
-                'amount' => round((float) $s->paid_amount, 2),
+                'description' => 'Penerimaan penjualan kasir',
+                'amount' => round((float) $s->net_cash_in, 2),
             ])->values()->all();
 
+        // 6. Kas Masuk: Pelunasan Piutang Pelanggan (dari financial_transactions pada tanggal pelunasan)
+        $arInQ = DB::table('financial_transactions as ft')
+            ->join('receivables as r', function ($join) use ($tenantId) {
+                $join->on('r.id', '=', 'ft.source_id')
+                    ->where('r.tenant_id', $tenantId);
+            })
+            ->where('ft.tenant_id', $tenantId)
+            ->where('ft.direction', 'in')
+            ->where('ft.source_type', 'receivable_payment')
+            ->where('ft.transaction_date', '>=', $startBound)
+            ->where('ft.transaction_date', '<', $exclusiveEndBound);
+        $this->applyIdScope($arInQ, 'r.branch_id', $branchIds);
+
+        if ($search !== '') {
+            $arInQ->where(function ($sub) use ($search) {
+                $sub->where('ft.transaction_number', 'like', "%{$search}%")
+                    ->orWhere('r.receivable_number', 'like', "%{$search}%")
+                    ->orWhere('ft.notes', 'like', "%{$search}%");
+            });
+        }
+
+        $totalArIn = (float) (clone $arInQ)->sum('ft.amount');
+
+        $arInRows = (clone $arInQ)->orderByDesc('ft.id')
+            ->limit(150)
+            ->get([
+                'ft.transaction_date',
+                'ft.transaction_number',
+                'r.receivable_number',
+                'ft.amount',
+                'ft.notes',
+            ])
+            ->map(fn ($ft) => [
+                'tx_date' => $this->toTenantDateString($ft->transaction_date, $tenantTz, $appTz),
+                'ref_number' => $ft->receivable_number ?: $ft->transaction_number,
+                'tx_type' => 'Kas Masuk (Pelunasan Piutang)',
+                'description' => $ft->notes ?: 'Penerimaan pelunasan piutang pelanggan',
+                'amount' => round((float) $ft->amount, 2),
+            ])->values()->all();
+
+        $incomeRows = array_merge($saleInRows, $arInRows);
         $rows = array_merge($incomeRows, $outRows);
         usort($rows, fn ($a, $b) => strcmp($b['tx_date'], $a['tx_date']));
 
-        $totalIn = array_sum(array_column($incomeRows, 'amount'));
-        $totalOut = abs(array_sum(array_column($outRows, 'amount')));
+        $totalIn = $totalSalesIn + $totalArIn;
+        $totalOut = $totalExpenseOut + $totalQpOut + $totalApOut + $totalReturnOut;
 
         return [
             'title' => 'Laporan Arus Kas Masuk & Keluar',
-            'subtitle' => 'Penerimaan penjualan serta kas keluar beban, pembelian cepat, dan pelunasan utang',
+            'subtitle' => 'Penerimaan penjualan, pelunasan piutang, serta kas keluar beban, pembelian cepat, pelunasan utang, dan refund retur',
             'kpis' => [
                 ['label' => 'Total Kas Masuk', 'value' => round($totalIn, 2), 'format' => 'currency'],
                 ['label' => 'Total Kas Keluar', 'value' => round($totalOut, 2), 'format' => 'currency'],

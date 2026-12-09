@@ -58,9 +58,28 @@ class FinancialReportService
         }
 
         // 2. Ambil akun Beban (Expenses & HPP)
+        // Identifikasi akun HPP berdasarkan pemetaan COA aktual ('inventory_cogs') atau sub-kelompok 5-1xxx,
+        // sedangkan 5-2xxx (mis. 5-2900 Selisih Penyesuaian Persediaan) dan 6-xxxx masuk ke Beban Operasional.
+        $mappedAccounts = DB::table('account_mappings')
+            ->where('tenant_id', $tenantId)
+            ->pluck('account_id', 'event_type')
+            ->toArray();
+
+        $cogsAccountIds = [];
+        if (!empty($mappedAccounts['inventory_cogs'])) {
+            $cogsAccountIds[] = (int) $mappedAccounts['inventory_cogs'];
+        }
+
+        $nonCogsMappedIds = [];
+        foreach (['inventory_adjustment', 'operational_expense'] as $nonCogsEvent) {
+            if (!empty($mappedAccounts[$nonCogsEvent])) {
+                $nonCogsMappedIds[] = (int) $mappedAccounts[$nonCogsEvent];
+            }
+        }
+
         $expenseAccounts = ChartOfAccount::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
-            ->where('type', 'expense')
+            ->whereIn('type', ['expense', 'cogs'])
             ->where('is_active', true)
             ->get();
 
@@ -91,7 +110,13 @@ class FinancialReportService
                 'amount' => round($balance, 2),
             ];
 
-            if (str_starts_with($acc->account_code, '5-')) {
+            $accId = (int) $acc->id;
+            $isMappedCogs = in_array($accId, $cogsAccountIds, true);
+            $isNonCogsMapped = in_array($accId, $nonCogsMappedIds, true);
+            $isCogsByStructure = !$isNonCogsMapped
+                && ($acc->type === 'cogs' || str_starts_with((string) $acc->account_code, '5-1'));
+
+            if ($isMappedCogs || $isCogsByStructure) {
                 $cogsItems[] = $item;
                 $totalCogs += $balance;
             } else {

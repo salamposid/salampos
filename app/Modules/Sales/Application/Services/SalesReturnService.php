@@ -357,7 +357,12 @@ class SalesReturnService
                 'total_refund_amount' => $effectiveTotalCredit,
             ]);
 
-            // Buat catatan Payment Refund jika ada dana tunai/bank yang dikembalikan
+            // Buat catatan Payment Refund jika ada dana tunai/bank atau store credit yang dikembalikan
+            $cashOutflowAmount = 0.0;
+            $storeCreditAmount = 0.0;
+            $settlementCoaId = null;
+            $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+
             if ($cashRefund > 0.0001) {
                 $refundNumber = sprintf('REF-%s-%04d', $dateStr, $countToday);
                 PaymentRefund::withoutGlobalScopes()->create([
@@ -373,41 +378,59 @@ class SalesReturnService
                     'created_by_user_id' => $userId,
                 ]);
 
-                // Catat arus keluar di Buku Kas Terpadu
-                $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
-                $finAccountId = $glService->resolveDefaultFinancialAccountId(
-                    tenantId: $tenantId,
-                    isCash: $refundMethod === 'cash',
-                    branchId: $branchId
-                );
-                $glService->recordFinancialTransaction(
-                    tenantId: $tenantId,
-                    financialAccountId: $finAccountId,
-                    direction: 'out',
-                    amount: $cashRefund,
-                    sourceType: 'sales_return',
-                    sourceId: (int) $salesReturn->id,
-                    notes: "Refund Retur Penjualan {$returnNumber}",
-                    userId: $userId
-                );
+                if ($refundMethod === 'store_credit') {
+                    // Store credit menjadi kewajiban pelanggan (liability), BUKAN pengeluaran kas/bank fisik
+                    $storeCreditAmount = $cashRefund;
+                } else {
+                    $cashOutflowAmount = $cashRefund;
+                    $isCashRefund = match ($refundMethod) {
+                        'cash' => true,
+                        'bank_transfer' => false,
+                        default => (bool) (DB::table('payment_allocations as pa')
+                            ->join('payments as p', 'p.id', '=', 'pa.payment_id')
+                            ->join('payment_methods as pm', 'pm.id', '=', 'p.payment_method_id')
+                            ->where('pa.tenant_id', $tenantId)
+                            ->where('pa.allocatable_type', 'sale')
+                            ->where('pa.allocatable_id', $sale->id)
+                            ->orderBy('pa.id')
+                            ->value('pm.is_cash') ?? true),
+                    };
 
-                // Jika refund tunai pada shift yang masih terbuka, kurangi expected_cash shift
-                if ($refundMethod === 'cash' && $sale->cashier_shift_id) {
-                    $shift = \App\Modules\Sales\Domain\Models\CashierShift::withoutGlobalScopes()
-                        ->where('tenant_id', $tenantId)
-                        ->where('id', $sale->cashier_shift_id)
-                        ->where('status', 'open')
-                        ->lockForUpdate()
-                        ->first();
-                    if ($shift) {
-                        $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashRefund);
-                        $shift->save();
+                    $finAccountId = $glService->resolveDefaultFinancialAccountId(
+                        tenantId: $tenantId,
+                        isCash: $isCashRefund,
+                        branchId: $branchId
+                    );
+                    $settlementCoaId = $glService->resolveSettlementCoaId($tenantId, $finAccountId);
+
+                    $glService->recordFinancialTransaction(
+                        tenantId: $tenantId,
+                        financialAccountId: $finAccountId,
+                        direction: 'out',
+                        amount: $cashRefund,
+                        sourceType: 'sales_return',
+                        sourceId: (int) $salesReturn->id,
+                        notes: "Refund Retur Penjualan {$returnNumber}",
+                        userId: $userId
+                    );
+
+                    // Jika refund tunai pada shift yang masih terbuka, kurangi expected_cash shift
+                    if ($isCashRefund && $sale->cashier_shift_id) {
+                        $shift = \App\Modules\Sales\Domain\Models\CashierShift::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('id', $sale->cashier_shift_id)
+                            ->where('status', 'open')
+                            ->lockForUpdate()
+                            ->first();
+                        if ($shift) {
+                            $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashRefund);
+                            $shift->save();
+                        }
                     }
                 }
             }
 
-            // 3. Posting Jurnal Pembalik Retur Penjualan SAK EMKM (BF-RET-002)
-            $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
+            // 3. Posting Jurnal Pembalik Retur Penjualan SAK EMKM (BF-RET-002 & CRIT-04)
             if ($totalReturnTax <= 0.0001 && (float) $sale->grand_total > 0.0001 && (float) $sale->tax_amount > 0.0001) {
                 $totalReturnTax = round($effectiveTotalCredit * ((float) $sale->tax_amount / (float) $sale->grand_total), 4);
             }
@@ -421,7 +444,11 @@ class SalesReturnService
                 restockedCogs: $totalRestockedCogs,
                 reducesReceivable: $arReduction > 0.0001 && $cashRefund <= 0.0001,
                 branchId: $branchId,
-                userId: $userId
+                userId: $userId,
+                arReductionAmount: $arReduction,
+                cashRefundAmount: $cashOutflowAmount,
+                storeCreditAmount: $storeCreditAmount,
+                settlementCoaId: $settlementCoaId
             );
 
             // 4. Perbarui status Sale ('returned' vs 'partially_returned')

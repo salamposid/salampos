@@ -22,13 +22,13 @@ class AccountingController extends Controller
     ) {}
 
     /**
-     * Dapatkan Daftar Bagan Akun (Chart of Accounts)
+     * Dapatkan Daftar Bagan Akun (Chart of Accounts) — bersifat tenant-wide
      */
     public function getCoa(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
         $accounts = ChartOfAccount::withoutGlobalScopes()
-            ->where('tenant_id', $user->tenant_id)
+            ->where('tenant_id', $tenantId)
             ->where('is_active', true)
             ->orderBy('account_code')
             ->get();
@@ -42,10 +42,12 @@ class AccountingController extends Controller
     public function setupStandardCoa(Request $request): JsonResponse
     {
         $user = $request->user();
-        $branchId = (int) ($request->input('branch_id') ?: $user->branch_id);
+        $tenantId = $this->resolveTenantId($request);
+        $rawBranch = $request->input('branch_id') ?? $request->header('X-Branch-ID') ?? $user?->branch_id;
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $rawBranch);
 
         $result = $this->coaService->setupStandardAccounts(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             branchId: $branchId
         );
 
@@ -58,6 +60,7 @@ class AccountingController extends Controller
     public function postManualJournal(Request $request): JsonResponse
     {
         $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
             'branch_id' => 'sometimes|nullable|integer',
             'entry_type' => 'sometimes|in:manual,adjusting',
@@ -71,16 +74,27 @@ class AccountingController extends Controller
             'lines.*.description' => 'sometimes|nullable|string',
         ]);
 
+        $rawBranch = $validated['branch_id'] ?? $request->header('X-Branch-ID') ?? $user?->branch_id;
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $rawBranch);
+        $allowedBranchIds = $user?->accessibleBranchIds($tenantId);
+        if ($branchId === null && $allowedBranchIds !== null) {
+            if (count($allowedBranchIds) === 1) {
+                $branchId = $allowedBranchIds[0];
+            } else {
+                abort(403, 'Cabang transaksi jurnal wajib ditentukan sesuai hak akses Anda.');
+            }
+        }
+
         $entry = $this->glService->postJournal(
-            tenantId: $user->tenant_id,
+            tenantId: $tenantId,
             lines: $validated['lines'],
             entryType: $validated['entry_type'] ?? 'manual',
             sourceType: 'manual',
             sourceId: null,
             referenceNumber: $validated['reference_number'] ?? null,
             description: $validated['description'],
-            branchId: $validated['branch_id'] ?? $user->branch_id,
-            userId: $user->id,
+            branchId: $branchId,
+            userId: $user?->id,
             entryDate: $validated['entry_date'] ?? null
         );
 
@@ -93,8 +107,10 @@ class AccountingController extends Controller
     public function getJournalEntries(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        $tenantId = $this->resolveTenantId($request);
         $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
+        $allowedBranchIds = $user?->accessibleBranchIds($tenantId);
+
         $query = JournalEntry::withoutGlobalScopes()
             ->with(['lines.account'])
             ->where('tenant_id', $tenantId)
@@ -102,6 +118,12 @@ class AccountingController extends Controller
 
         if ($branchId !== null) {
             $query->where('branch_id', $branchId);
+        } elseif ($allowedBranchIds !== null) {
+            if (empty($allowedBranchIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('branch_id', $allowedBranchIds);
+            }
         }
 
         $entries = $query->paginate(20);
@@ -168,6 +190,17 @@ class AccountingController extends Controller
         return ApiResponse::success($tb, 'Laporan Neraca Saldo (Trial Balance).');
     }
 
+    private function resolveTenantId(Request $request): int
+    {
+        $user = $request->user();
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            abort(403, 'Tenant aktif tidak teridentifikasi atau akses ditolak.');
+        }
+
+        return $tenantId;
+    }
+
     private function resolveValidatedBranchId(Request $request, int $tenantId, mixed $rawBranch): ?int
     {
         if ($rawBranch === null || $rawBranch === '' || $rawBranch === 'all') {
@@ -190,7 +223,9 @@ class AccountingController extends Controller
     public function getTaxAndRoundingSummary(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($request->header('X-Tenant-ID') ?? $user?->tenant_id ?? 1);
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
+        $allowedBranchIds = $user?->accessibleBranchIds($tenantId);
         $startDate = $request->query('start_date');
         $endDate = $request->query('end_date');
 
@@ -198,6 +233,16 @@ class AccountingController extends Controller
             ->where('tenant_id', $tenantId)
             ->where('status', 'completed')
             ->whereNull('deleted_at');
+
+        if ($branchId !== null) {
+            $query->where('branch_id', $branchId);
+        } elseif ($allowedBranchIds !== null) {
+            if (empty($allowedBranchIds)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('branch_id', $allowedBranchIds);
+            }
+        }
 
         if ($startDate) {
             $query->whereDate('sale_date', '>=', $startDate);

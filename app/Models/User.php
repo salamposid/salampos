@@ -55,10 +55,12 @@ class User extends Authenticatable
      */
     public function resolveActiveTenantId(): ?int
     {
-        // Header X-Tenant-ID sudah divalidasi middleware ValidateTenantHeader (keanggotaan tenant aktif)
+        // Validasi header X-Tenant-ID terhadap keanggotaan tenant aktif sebagai defense-in-depth
         if (request()->header('X-Tenant-ID')) {
             $headerTenantId = (int) request()->header('X-Tenant-ID');
-            return $headerTenantId > 0 ? $headerTenantId : null;
+            return ($headerTenantId > 0 && $this->canAccessTenant($headerTenantId))
+                ? $headerTenantId
+                : null;
         }
 
         $abilities = $this->currentAccessToken()?->abilities;

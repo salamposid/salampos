@@ -575,6 +575,8 @@ class GeneralLedgerService
             'inventory_asset' => ['1-1400', 'Persediaan Barang Dagang', 'asset', 'debit'],
             'accounts_payable' => ['2-1100', 'Utang Usaha', 'liability', 'credit'],
             'tax_payable' => ['2-1200', 'Utang PPN Keluaran', 'liability', 'credit'],
+            'grni' => ['2-1300', 'Barang Diterima Belum Difakturkan (GRNI)', 'liability', 'credit'],
+            'customer_store_credit' => ['2-1400', 'Deposit / Store Credit Pelanggan', 'liability', 'credit'],
             'retained_earnings' => ['3-1200', 'Laba Ditahan', 'equity', 'credit'],
             'sales_revenue' => ['4-1100', 'Pendapatan Penjualan', 'revenue', 'credit'],
             'sales_return' => ['4-1200', 'Retur Penjualan', 'revenue', 'debit'],
@@ -727,12 +729,19 @@ class GeneralLedgerService
         float $restockedCogs = 0.0,
         bool $reducesReceivable = false,
         ?int $branchId = null,
-        ?int $userId = null
+        ?int $userId = null,
+        float $arReductionAmount = 0.0,
+        float $cashRefundAmount = 0.0,
+        float $storeCreditAmount = 0.0,
+        ?int $settlementCoaId = null
     ): ?JournalEntry {
         $totalRefundAmount = round($totalRefundAmount, 4);
         $taxRefund = round(max(0.0, $taxRefund), 4);
         $netRefundRevenue = round(max(0.0, $netRefundRevenue), 4);
         $restockedCogs = round(max(0.0, $restockedCogs), 4);
+        $arReductionAmount = round(max(0.0, $arReductionAmount), 4);
+        $cashRefundAmount = round(max(0.0, $cashRefundAmount), 4);
+        $storeCreditAmount = round(max(0.0, $storeCreditAmount), 4);
 
         if ($totalRefundAmount <= 0.0001 && $restockedCogs <= 0.0001) {
             return null;
@@ -741,9 +750,9 @@ class GeneralLedgerService
         $mappings = $this->ensureDefaultAccountMappings($tenantId);
         $returnAccId = $mappings['sales_return'] ?? $mappings['sales_revenue'];
         $taxAccId = $mappings['tax_payable'] ?? null;
-        $settlementAccId = $reducesReceivable
-            ? ($mappings['accounts_receivable'] ?? $mappings['cash_account'])
-            : ($mappings['cash_account'] ?? $mappings['bank_account']);
+        $arAccId = $mappings['accounts_receivable'] ?? $mappings['cash_account'];
+        $cashOrBankAccId = $settlementCoaId ?: ($mappings['cash_account'] ?? $mappings['bank_account']);
+        $storeCreditAccId = $mappings['customer_store_credit'] ?? $mappings['accounts_payable'];
         $invAccId = $mappings['inventory_asset'];
         $cogsAccId = $mappings['inventory_cogs'];
 
@@ -771,14 +780,43 @@ class GeneralLedgerService
                 ];
             }
 
-            $lines[] = [
-                'account_id' => $settlementAccId,
-                'debit' => 0.0,
-                'credit' => $totalRefundAmount,
-                'description' => $reducesReceivable
-                    ? "Pengurangan Piutang Retur {$returnNumber}"
-                    : "Pengembalian Dana Retur {$returnNumber}",
-            ];
+            $splitTotal = round($arReductionAmount + $cashRefundAmount + $storeCreditAmount, 4);
+            if ($splitTotal > 0.0001) {
+                if ($arReductionAmount > 0.0001) {
+                    $lines[] = [
+                        'account_id' => $arAccId,
+                        'debit' => 0.0,
+                        'credit' => $arReductionAmount,
+                        'description' => "Pengurangan Piutang Retur {$returnNumber}",
+                    ];
+                }
+                if ($cashRefundAmount > 0.0001) {
+                    $lines[] = [
+                        'account_id' => $cashOrBankAccId,
+                        'debit' => 0.0,
+                        'credit' => $cashRefundAmount,
+                        'description' => "Pengembalian Dana Retur {$returnNumber}",
+                    ];
+                }
+                if ($storeCreditAmount > 0.0001) {
+                    $lines[] = [
+                        'account_id' => $storeCreditAccId,
+                        'debit' => 0.0,
+                        'credit' => $storeCreditAmount,
+                        'description' => "Kewajiban Store Credit Pelanggan Retur {$returnNumber}",
+                    ];
+                }
+            } else {
+                $fallbackAccId = $reducesReceivable ? $arAccId : $cashOrBankAccId;
+                $lines[] = [
+                    'account_id' => $fallbackAccId,
+                    'debit' => 0.0,
+                    'credit' => $totalRefundAmount,
+                    'description' => $reducesReceivable
+                        ? "Pengurangan Piutang Retur {$returnNumber}"
+                        : "Pengembalian Dana Retur {$returnNumber}",
+                ];
+            }
         }
 
         if ($restockedCogs > 0.0001) {

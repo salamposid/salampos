@@ -305,7 +305,8 @@ class SupplierInvoiceService
             );
 
             // 7. Posting Jurnal Double-Entry SAK EMKM ke General Ledger secara atomik (tanpa menelan error)
-            // Debit: Persediaan Barang / Beban Pembelian, Kredit: Utang Usaha
+            // Jika invoice terhubung ke Goods Receipt: Debit GRNI (menutup akrual BPB), Kredit Utang Usaha (+ varians jika berbeda)
+            // Jika invoice langsung tanpa Goods Receipt: Debit Persediaan Barang, Kredit Utang Usaha
             $mappings = \App\Modules\Finance\Domain\Models\AccountMapping::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
                 ->pluck('account_id', 'event_type')
@@ -334,6 +335,9 @@ class SupplierInvoiceService
                     })
                     ->value('id') ?? 0);
 
+            $hasLinkedGr = !empty($validatedGrIds)
+                || collect($calculatedItems)->contains(fn (array $ci): bool => !empty($ci['goods_receipt_item_id']));
+
             if ($totalAmount > 0.0001) {
                 if ($inventoryCoaId <= 0 || $payableCoaId <= 0) {
                     throw new RuntimeException(
@@ -341,24 +345,103 @@ class SupplierInvoiceService
                     );
                 }
 
-                $this->glService->postJournal(
-                    tenantId: $tenantId,
-                    lines: [
-                        [
+                $journalLines = [];
+                if ($hasLinkedGr) {
+                    $grniCoaId = !empty($mappings['grni'])
+                        ? (int) $mappings['grni']
+                        : (int) (ChartOfAccount::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('is_active', true)
+                            ->where(function ($q) {
+                                $q->where('account_code', '2-1300')
+                                  ->orWhere('account_name', 'like', '%GRNI%');
+                            })
+                            ->value('id') ?? 0);
+
+                    if ($grniCoaId <= 0) {
+                        $ensured = $this->glService->ensureDefaultAccountMappings($tenantId);
+                        $grniCoaId = (int) ($ensured['grni'] ?? 0);
+                    }
+
+                    // Hitung nilai GRNI barang pokok (tidak termasuk landed cost terpisah yang dicatat lewat recordLandedCost)
+                    $grniClearedAmount = 0.0;
+                    $hasItemGrLinks = false;
+                    foreach ($calculatedItems as $ci) {
+                        if (!empty($ci['goods_receipt_item_id'])) {
+                            $hasItemGrLinks = true;
+                            $grItemRow = GoodsReceiptItem::withoutGlobalScopes()
+                                ->where('tenant_id', $tenantId)
+                                ->where('id', (int) $ci['goods_receipt_item_id'])
+                                ->first();
+                            if ($grItemRow && (float) $grItemRow->accepted_qty > 0) {
+                                $allocatedLanded = (float) PurchaseLandedCostAllocation::withoutGlobalScopes()
+                                    ->where('tenant_id', $tenantId)
+                                    ->where('goods_receipt_item_id', $grItemRow->id)
+                                    ->sum('allocated_amount');
+                                $baseGrTotal = max(0.0, (float) $grItemRow->total_cost - $allocatedLanded);
+                                $baseGrUnitCost = $baseGrTotal / (float) $grItemRow->accepted_qty;
+                                $grniClearedAmount += round($baseGrUnitCost * (float) $ci['quantity'], 4);
+                            }
+                        }
+                    }
+
+                    if (!$hasItemGrLinks) {
+                        $grniClearedAmount = $totalAmount;
+                    }
+                    $grniClearedAmount = round($grniClearedAmount, 4);
+
+                    if ($grniCoaId > 0 && $grniClearedAmount > 0.0001) {
+                        $journalLines[] = [
+                            'account_id' => $grniCoaId,
+                            'debit' => $grniClearedAmount,
+                            'credit' => 0.0,
+                            'description' => "Penyelesaian GRNI Faktur {$invoiceNumber} dari {$supplier->name}",
+                            'branch_id' => $branchId,
+                        ];
+
+                        $variance = round($totalAmount - $grniClearedAmount, 4);
+                        if (abs($variance) > 0.0001) {
+                            $varianceCoaId = !empty($mappings['inventory_adjustment'])
+                                ? (int) $mappings['inventory_adjustment']
+                                : $inventoryCoaId;
+                            $journalLines[] = [
+                                'account_id' => $varianceCoaId,
+                                'debit' => $variance > 0 ? $variance : 0.0,
+                                'credit' => $variance < 0 ? abs($variance) : 0.0,
+                                'description' => "Selisih Harga/Pajak Faktur {$invoiceNumber} vs GRNI",
+                                'branch_id' => $branchId,
+                            ];
+                        }
+                    } else {
+                        $journalLines[] = [
                             'account_id' => $inventoryCoaId,
                             'debit' => $totalAmount,
                             'credit' => 0.0,
                             'description' => "Pengakuan Pembelian Barang {$invoiceNumber} dari {$supplier->name}",
                             'branch_id' => $branchId,
-                        ],
-                        [
-                            'account_id' => $payableCoaId,
-                            'debit' => 0.0,
-                            'credit' => $totalAmount,
-                            'description' => "Kewajiban Utang Tagihan {$supplierInvoiceNumber}",
-                            'branch_id' => $branchId,
-                        ],
-                    ],
+                        ];
+                    }
+                } else {
+                    $journalLines[] = [
+                        'account_id' => $inventoryCoaId,
+                        'debit' => $totalAmount,
+                        'credit' => 0.0,
+                        'description' => "Pengakuan Pembelian Barang {$invoiceNumber} dari {$supplier->name}",
+                        'branch_id' => $branchId,
+                    ];
+                }
+
+                $journalLines[] = [
+                    'account_id' => $payableCoaId,
+                    'debit' => 0.0,
+                    'credit' => $totalAmount,
+                    'description' => "Kewajiban Utang Tagihan {$supplierInvoiceNumber}",
+                    'branch_id' => $branchId,
+                ];
+
+                $this->glService->postJournal(
+                    tenantId: $tenantId,
+                    lines: $journalLines,
                     entryType: 'auto',
                     sourceType: 'purchase_invoice',
                     sourceId: $invoice->id,
@@ -443,6 +526,9 @@ class SupplierInvoiceService
                 }
             }
 
+            $totalCapitalizedToInventory = 0.0;
+            $totalExpensedToCogs = 0.0;
+
             if ($totalBase > 0) {
                 foreach ($gr->items as $item) {
                     $itemBase = ($allocationMethod === 'quantity')
@@ -487,8 +573,65 @@ class SupplierInvoiceService
                                 'moving_average_cost' => $newMovingAvg,
                                 'last_calculated_at' => now(),
                             ]);
+
+                            $totalCapitalizedToInventory = round($totalCapitalizedToInventory + $capitalizedValue, 4);
+                            $uncapitalizedValue = max(0.0, round($allocatedAmount - $capitalizedValue, 4));
+                            $totalExpensedToCogs = round($totalExpensedToCogs + $uncapitalizedValue, 4);
+                        } else {
+                            // Seluruh barang dari GR sudah terjual sebelum landed cost dicatat -> akui ke COGS
+                            $totalExpensedToCogs = round($totalExpensedToCogs + $allocatedAmount, 4);
                         }
                     }
+                }
+            }
+
+            // Posting Jurnal Landed Cost (Debit Persediaan / COGS, Kredit GRNI / Akrual Biaya Pengadaan) — CRIT-05
+            $totalJournalAmount = round($totalCapitalizedToInventory + $totalExpensedToCogs, 4);
+            if ($totalJournalAmount > 0.0001) {
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
+                $invCoaId = (int) ($mappings['inventory_asset'] ?? 0);
+                $cogsCoaId = (int) ($mappings['inventory_cogs'] ?? 0);
+                $grniCoaId = (int) ($mappings['grni'] ?? 0);
+
+                if ($invCoaId > 0 && $grniCoaId > 0) {
+                    $lcLines = [];
+                    if ($totalCapitalizedToInventory > 0.0001) {
+                        $lcLines[] = [
+                            'account_id' => $invCoaId,
+                            'debit' => $totalCapitalizedToInventory,
+                            'credit' => 0.0,
+                            'description' => "Kapitalisasi Landed Cost ({$costName}) ke Persediaan BPB {$gr->receipt_number}",
+                            'branch_id' => $gr->branch_id,
+                        ];
+                    }
+                    if ($totalExpensedToCogs > 0.0001 && $cogsCoaId > 0) {
+                        $lcLines[] = [
+                            'account_id' => $cogsCoaId,
+                            'debit' => $totalExpensedToCogs,
+                            'credit' => 0.0,
+                            'description' => "Alokasi Landed Cost ({$costName}) atas barang terjual BPB {$gr->receipt_number}",
+                            'branch_id' => $gr->branch_id,
+                        ];
+                    }
+                    $lcLines[] = [
+                        'account_id' => $grniCoaId,
+                        'debit' => 0.0,
+                        'credit' => $totalJournalAmount,
+                        'description' => "Akrual Biaya Pengadaan Landed Cost ({$costName}) BPB {$gr->receipt_number}",
+                        'branch_id' => $gr->branch_id,
+                    ];
+
+                    $this->glService->postJournal(
+                        tenantId: $tenantId,
+                        lines: $lcLines,
+                        entryType: 'auto',
+                        sourceType: 'purchase_landed_cost',
+                        sourceId: (int) $landedCost->id,
+                        referenceNumber: "LC-{$gr->receipt_number}-{$landedCost->id}",
+                        description: "Jurnal Landed Cost ({$costName}) BPB {$gr->receipt_number}",
+                        branchId: $gr->branch_id ? (int) $gr->branch_id : null,
+                        userId: $gr->received_by_user_id ? (int) $gr->received_by_user_id : null
+                    );
                 }
             }
 
