@@ -175,11 +175,11 @@ class TenantReportsController extends Controller
 
         $payload = match ($report) {
             // 1. PENJUALAN
-            'sales_by_payment' => $this->salesByPayment($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
-            'sales_by_cashier' => $this->salesByCashier($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
-            'sales_by_product' => $this->salesByProduct($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
-            'sales_by_customer' => $this->salesByCustomer($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search),
-            'sales_discounts_returns' => $this->salesDiscountsTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
+            'sales_by_payment' => $this->salesByPayment($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $effectiveWarehouseIds),
+            'sales_by_cashier' => $this->salesByCashier($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $effectiveWarehouseIds),
+            'sales_by_product' => $this->salesByProduct($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $effectiveWarehouseIds),
+            'sales_by_customer' => $this->salesByCustomer($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $effectiveWarehouseIds),
+            'sales_discounts_returns' => $this->salesDiscountsTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz, $effectiveWarehouseIds),
             'sales_returns' => $this->salesReturns($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
 
             // 2. STOK & GUDANG
@@ -197,7 +197,7 @@ class TenantReportsController extends Controller
             'procurement_by_supplier' => $this->procurementBySupplier($tenantId, $startDate, $endDate, $effectiveBranchIds, $effectiveWarehouseIds, $selectedWarehouseId, $search),
 
             // 4. KEUANGAN & PAJAK
-            'finance_pnl' => $this->financePnl($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds),
+            'finance_pnl' => $this->financePnl($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds, $effectiveWarehouseIds),
             'finance_cashflow' => $this->financeCashflow($tenantId, $startDate, $endDate, $startBound, $exclusiveEndBound, $effectiveBranchIds, $effectiveWarehouseIds, $search, $tenantTz, $appTz),
             'finance_ar_ap' => $this->financeArAp($tenantId, $effectiveBranchIds, $search),
             'finance_tax' => $this->financeTax($tenantId, $startBound, $exclusiveEndBound, $effectiveBranchIds, $search, $tenantTz, $appTz),
@@ -559,6 +559,7 @@ class TenantReportsController extends Controller
             DB::raw('COALESCE(b.name, "-") as branch_name'),
             's.subtotal',
             's.discount_amount',
+            's.additional_charges_amount',
             's.tax_amount',
             's.grand_total',
         ]);
@@ -585,7 +586,40 @@ class TenantReportsController extends Controller
             $grouped[$key]['gross_sales'] += (float) $r->subtotal;
             $grouped[$key]['discounts'] += (float) $r->discount_amount;
             $grouped[$key]['taxes'] += (float) $r->tax_amount;
-            $grouped[$key]['net_sales'] += max(0.0, (float) $r->subtotal - (float) $r->discount_amount);
+            $grouped[$key]['net_sales'] += max(0.0, (float) $r->subtotal - (float) $r->discount_amount + (float) ($r->additional_charges_amount ?? 0));
+        }
+
+        // Kurangi retur penjualan pada periode & cabang/gudang yang sama (AUD3-HIGH-02)
+        $retQ = DB::table('sales_returns as sr')
+            ->join('sales as s', 's.id', '=', 'sr.sale_id')
+            ->leftJoin('branches as b', 'b.id', '=', 'sr.branch_id')
+            ->where('sr.tenant_id', $tenantId)
+            ->where('sr.status', '!=', 'cancelled');
+        $this->applyTimestampBounds($retQ, $startBound, $exclusiveEndBound, 'sr.return_date', 'sr.created_at');
+        $this->applyIdScope($retQ, 'sr.branch_id', $branchIds);
+        if ($warehouseId !== null && $warehouseId > 0) {
+            $retQ->where('s.warehouse_id', $warehouseId);
+        }
+        if ($search !== '') {
+            $retQ->where('b.name', 'like', "%{$search}%");
+        }
+        $retRows = $retQ->get(['sr.return_date', 'sr.created_at', DB::raw('COALESCE(b.name, "-") as branch_name'), 'sr.total_refund_amount']);
+        foreach ($retRows as $rr) {
+            $retDay = $this->toTenantDateString($rr->return_date ?: $rr->created_at, $tenantTz, $appTz);
+            $branchName = (string) ($rr->branch_name ?? '-');
+            $key = $retDay . '|' . $branchName;
+            if (!isset($grouped[$key])) {
+                $grouped[$key] = [
+                    'sale_day' => $retDay,
+                    'branch_name' => $branchName,
+                    'orders' => 0,
+                    'gross_sales' => 0.0,
+                    'discounts' => 0.0,
+                    'taxes' => 0.0,
+                    'net_sales' => 0.0,
+                ];
+            }
+            $grouped[$key]['net_sales'] -= (float) $rr->total_refund_amount;
         }
 
         $rows = array_map(static function (array $g): array {
@@ -637,7 +671,8 @@ class TenantReportsController extends Controller
         string $startBound,
         string $exclusiveEndBound,
         ?array $branchIds,
-        string $search
+        string $search,
+        ?array $warehouseIds = null
     ): array {
         $q = DB::table('payment_allocations as pa')
             ->join('payments as p', 'p.id', '=', 'pa.payment_id')
@@ -645,9 +680,10 @@ class TenantReportsController extends Controller
             ->join('sales as s', 's.id', '=', 'pa.allocatable_id')
             ->where('pa.allocatable_type', 'like', '%Sale%')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed');
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned']);
         $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($q, 's.branch_id', $branchIds);
+        $this->applyIdScope($q, 's.warehouse_id', $warehouseIds);
 
         if ($search !== '') {
             $q->where('pm.name', 'like', "%{$search}%");
@@ -692,15 +728,17 @@ class TenantReportsController extends Controller
         string $startBound,
         string $exclusiveEndBound,
         ?array $branchIds,
-        string $search
+        string $search,
+        ?array $warehouseIds = null
     ): array {
         $q = DB::table('sales as s')
             ->leftJoin('users as u', 'u.id', '=', 's.user_id')
             ->leftJoin('branches as b', 'b.id', '=', 's.branch_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed');
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned']);
         $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($q, 's.branch_id', $branchIds);
+        $this->applyIdScope($q, 's.warehouse_id', $warehouseIds);
 
         if ($search !== '') {
             $q->where('u.name', 'like', "%{$search}%");
@@ -745,7 +783,8 @@ class TenantReportsController extends Controller
         string $startBound,
         string $exclusiveEndBound,
         ?array $branchIds,
-        string $search
+        string $search,
+        ?array $warehouseIds = null
     ): array {
         $baseQ = DB::table('sale_items as si')
             ->join('sales as s', 's.id', '=', 'si.sale_id')
@@ -753,9 +792,10 @@ class TenantReportsController extends Controller
             ->leftJoin('products as p', 'p.id', '=', 'pv.product_id')
             ->leftJoin('product_categories as pc', 'pc.id', '=', 'p.product_category_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed');
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned']);
         $this->applyTimestampBounds($baseQ, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($baseQ, 's.branch_id', $branchIds);
+        $this->applyIdScope($baseQ, 's.warehouse_id', $warehouseIds);
 
         if ($search !== '') {
             $baseQ->where(function ($sub) use ($search) {
@@ -775,8 +815,10 @@ class TenantReportsController extends Controller
             )
             ->count();
 
+        $netItemExpr = "CASE WHEN s.order_type = 'online' THEN si.subtotal ELSE GREATEST(0, si.subtotal - si.discount_amount) END";
+
         $totals = (clone $baseQ)
-            ->selectRaw('COALESCE(SUM(si.quantity), 0) as total_qty, COALESCE(SUM(GREATEST(0, si.subtotal - si.discount_amount)), 0) as total_net, COALESCE(SUM(si.quantity * si.unit_cost), 0) as total_cogs')
+            ->selectRaw("COALESCE(SUM(si.quantity), 0) as total_qty, COALESCE(SUM({$netItemExpr}), 0) as total_net, COALESCE(SUM(si.quantity * si.unit_cost), 0) as total_cogs")
             ->first();
 
         $totalQty = round((float) ($totals->total_qty ?? 0), 2);
@@ -785,7 +827,7 @@ class TenantReportsController extends Controller
         $totalProfit = round($totalNet - $totalCogs, 2);
 
         $rows = (clone $baseQ)
-            ->selectRaw('COALESCE(pv.sku, "-") as sku, si.product_name, COALESCE(pc.name, "Umum") as category_name, SUM(si.quantity) as qty_sold, SUM(GREATEST(0, si.subtotal - si.discount_amount)) as net_sales, SUM(si.quantity * si.unit_cost) as cogs')
+            ->selectRaw("COALESCE(pv.sku, \"-\") as sku, si.product_name, COALESCE(pc.name, \"Umum\") as category_name, SUM(si.quantity) as qty_sold, SUM({$netItemExpr}) as net_sales, SUM(si.quantity * si.unit_cost) as cogs")
             ->groupBy('pv.sku', 'si.product_name', 'pc.name')
             ->orderByDesc('net_sales')
             ->limit(200)
@@ -835,14 +877,16 @@ class TenantReportsController extends Controller
         string $startBound,
         string $exclusiveEndBound,
         ?array $branchIds,
-        string $search
+        string $search,
+        ?array $warehouseIds = null
     ): array {
         $q = DB::table('sales as s')
             ->join('customers as c', 'c.id', '=', 's.customer_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed');
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned']);
         $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($q, 's.branch_id', $branchIds);
+        $this->applyIdScope($q, 's.warehouse_id', $warehouseIds);
 
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
@@ -891,17 +935,19 @@ class TenantReportsController extends Controller
         ?array $branchIds,
         string $search,
         string $tenantTz,
-        string $appTz
+        string $appTz,
+        ?array $warehouseIds = null
     ): array {
         $q = DB::table('sales as s')
             ->leftJoin('customers as c', 'c.id', '=', 's.customer_id')
             ->where('s.tenant_id', $tenantId)
-            ->where('s.status', 'completed')
+            ->whereIn('s.status', ['completed', 'partially_returned', 'returned'])
             ->where(function ($w) {
                 $w->where('s.discount_amount', '>', 0)->orWhere('s.tax_amount', '>', 0);
             });
         $this->applyTimestampBounds($q, $startBound, $exclusiveEndBound, 's.sale_date', 's.created_at');
         $this->applyIdScope($q, 's.branch_id', $branchIds);
+        $this->applyIdScope($q, 's.warehouse_id', $warehouseIds);
 
         if ($search !== '') {
             $q->where(function ($sub) use ($search) {
@@ -1563,17 +1609,30 @@ class TenantReportsController extends Controller
         string $end,
         string $startBound,
         string $exclusiveEndBound,
-        ?array $branchIds
+        ?array $branchIds,
+        ?array $warehouseIds = null
     ): array {
         $salesQ = DB::table('sales')
             ->where('tenant_id', $tenantId)
-            ->where('status', 'completed');
+            ->whereIn('status', ['completed', 'partially_returned', 'returned']);
         $this->applyTimestampBounds($salesQ, $startBound, $exclusiveEndBound, 'sale_date', 'created_at');
         $this->applyIdScope($salesQ, 'branch_id', $branchIds);
+        $this->applyIdScope($salesQ, 'warehouse_id', $warehouseIds);
 
         $grossSales = (float) (clone $salesQ)->sum('subtotal');
         $discounts = (float) (clone $salesQ)->sum('discount_amount');
-        $netSales = max(0.0, $grossSales - $discounts);
+        $additionalCharges = (float) (clone $salesQ)->sum('additional_charges_amount');
+
+        $retPnlQ = DB::table('sales_returns as sr')
+            ->join('sales as s', 's.id', '=', 'sr.sale_id')
+            ->where('sr.tenant_id', $tenantId)
+            ->where('sr.status', '!=', 'cancelled');
+        $this->applyTimestampBounds($retPnlQ, $startBound, $exclusiveEndBound, 'sr.return_date', 'sr.created_at');
+        $this->applyIdScope($retPnlQ, 'sr.branch_id', $branchIds);
+        $this->applyIdScope($retPnlQ, 's.warehouse_id', $warehouseIds);
+        $returnsTotal = (float) $retPnlQ->sum('sr.total_refund_amount');
+
+        $netSales = max(0.0, $grossSales - $discounts + $additionalCharges - $returnsTotal);
 
         $saleIds = (clone $salesQ)->pluck('id')->all();
         $cogs = empty($saleIds) ? 0.0 : (float) DB::table('sale_items')

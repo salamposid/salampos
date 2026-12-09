@@ -340,6 +340,11 @@ class SalesReturnService
                 $openReceivable->status = $newArRemaining <= 0.0001 ? 'paid' : 'partially_paid';
                 $openReceivable->notes = trim(($openReceivable->notes ? $openReceivable->notes . ' | ' : '') . "Potong Retur {$returnNumber}: Rp " . number_format($arReduction, 0, ',', '.'));
                 $openReceivable->save();
+
+                if ($newArRemaining <= 0.0001) {
+                    $sale->payment_status = 'paid';
+                    $sale->save();
+                }
             }
 
             // 2. Sisa nilai retur setelah pemotongan piutang dikembalikan sebagai refund tunai/bank
@@ -414,14 +419,26 @@ class SalesReturnService
                         userId: $userId
                     );
 
-                    // Jika refund tunai pada shift yang masih terbuka, kurangi expected_cash shift
-                    if ($isCashRefund && $sale->cashier_shift_id) {
-                        $shift = \App\Modules\Sales\Domain\Models\CashierShift::withoutGlobalScopes()
-                            ->where('tenant_id', $tenantId)
-                            ->where('id', $sale->cashier_shift_id)
-                            ->where('status', 'open')
-                            ->lockForUpdate()
-                            ->first();
+                    // Jika refund tunai dan ada shift terbuka (shift transaksi atau shift aktif cabang saat ini), kurangi expected_cash shift
+                    if ($isCashRefund) {
+                        $shift = null;
+                        if ($sale->cashier_shift_id) {
+                            $shift = \App\Modules\Sales\Domain\Models\CashierShift::withoutGlobalScopes()
+                                ->where('tenant_id', $tenantId)
+                                ->where('id', $sale->cashier_shift_id)
+                                ->where('status', 'open')
+                                ->lockForUpdate()
+                                ->first();
+                        }
+                        if (!$shift) {
+                            $shift = \App\Modules\Sales\Domain\Models\CashierShift::withoutGlobalScopes()
+                                ->where('tenant_id', $tenantId)
+                                ->where('branch_id', $branchId)
+                                ->where('status', 'open')
+                                ->orderByDesc('id')
+                                ->lockForUpdate()
+                                ->first();
+                        }
                         if ($shift) {
                             $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashRefund);
                             $shift->save();

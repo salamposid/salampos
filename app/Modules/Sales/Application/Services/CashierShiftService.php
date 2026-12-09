@@ -225,13 +225,27 @@ class CashierShiftService
                 ->where('p.status', 'completed')
                 ->sum('pa.amount');
 
-            // Kurangi refund tunai untuk penjualan di shift ini agar expected_cash tidak menyebabkan selisih kurang palsu (BF-SHIFT-001)
+            // Kurangi refund tunai untuk penjualan di shift ini maupun retur lintas shift yang dibayar tunai saat shift ini aktif
             $cashRefundsTotal = (float) DB::table('payment_refunds as pr')
                 ->join('sales as s', 's.id', '=', 'pr.sale_id')
+                ->leftJoin('cashier_shifts as orig_shift', 'orig_shift.id', '=', 's.cashier_shift_id')
                 ->where('pr.tenant_id', $tenantId)
-                ->where('s.cashier_shift_id', $shiftId)
                 ->where('pr.refund_method', 'cash')
                 ->where('pr.status', 'completed')
+                ->where(function ($q) use ($shiftId, $shift) {
+                    $q->where('s.cashier_shift_id', $shiftId)
+                        ->orWhere(function ($cross) use ($shiftId, $shift) {
+                            $cross->where('s.branch_id', $shift->branch_id)
+                                ->where(function ($ns) use ($shiftId) {
+                                    $ns->whereNull('s.cashier_shift_id')
+                                        ->orWhere(function ($closedOrig) use ($shiftId) {
+                                            $closedOrig->where('s.cashier_shift_id', '!=', $shiftId)
+                                                ->where('orig_shift.status', 'closed');
+                                        });
+                                })
+                                ->where('pr.created_at', '>=', $shift->opened_at);
+                        });
+                })
                 ->sum('pr.refund_amount');
 
             $expectedCash = (float) $shift->opening_cash + $cashPayments + $cashInTotal - $cashOutTotal - $cashRefundsTotal;

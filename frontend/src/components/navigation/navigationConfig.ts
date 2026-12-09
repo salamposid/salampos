@@ -299,6 +299,34 @@ export function getUnifiedNavigationItems(
   }));
 }
 
+export function getEntitledBusinessTabIds(
+  config: ExperienceConfiguration | null,
+  userRole: UserRole
+): Set<BusinessTab> {
+  if (!config) {
+    return new Set(
+      FALLBACK_NAV_ITEMS
+        .filter((item) => canAccessBusinessTab(userRole, item.id))
+        .map((item) => item.id)
+    );
+  }
+
+  const allowed = new Set<BusinessTab>();
+  for (const item of config.navigation ?? []) {
+    if (canAccessBusinessTab(userRole, item.id)) {
+      allowed.add(item.id);
+    }
+  }
+  for (const hiddenId of config.hidden_by_mode ?? []) {
+    const tabId = hiddenId as BusinessTab;
+    if (canAccessBusinessTab(userRole, tabId)) {
+      allowed.add(tabId);
+    }
+  }
+
+  return allowed;
+}
+
 /**
  * Mengelompokkan item navigasi untuk BusinessSidebar (desktop).
  */

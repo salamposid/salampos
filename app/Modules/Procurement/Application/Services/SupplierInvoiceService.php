@@ -130,17 +130,28 @@ class SupplierInvoiceService
                 }
             }
 
-            // 1. Generate Nomor Tagihan Internal
+            // 1. Generate Nomor Tagihan Internal (menggunakan tanggal invoice & lock suffix agar aman paralel)
             $dateStr = Carbon::parse($invoiceDate)->format('Ymd');
-            $countToday = SupplierInvoice::withoutGlobalScopes()
+            $prefix = "BILL-{$dateStr}-";
+            $existingNumbers = SupplierInvoice::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-            $invoiceNumber = sprintf('BILL-%s-%04d', $dateStr, $countToday);
+                ->where('invoice_number', 'like', "{$prefix}%")
+                ->lockForUpdate()
+                ->pluck('invoice_number');
+            $maxSeq = 0;
+            foreach ($existingNumbers as $num) {
+                $seqVal = (int) substr((string) $num, strlen($prefix));
+                if ($seqVal > $maxSeq) {
+                    $maxSeq = $seqVal;
+                }
+            }
+            $invoiceNumber = sprintf('%s%04d', $prefix, $maxSeq + 1);
 
             // 2. Hitung Nilai Subtotal & Validasi 3-Way Matching (PO -> Goods Receipt -> Invoice)
             $subtotal = 0.0;
+            $itemsNetTotal = 0.0;
             $calculatedItems = [];
+            $poItemBilledInThisInvoice = [];
             $variantBilledInThisInvoice = [];
 
             foreach ($items as $itemInput) {
@@ -149,6 +160,7 @@ class SupplierInvoiceService
                 $disc = (float) ($itemInput['discount_amount'] ?? 0.0);
                 $taxRate = (float) ($itemInput['tax_rate'] ?? 0.0);
                 $grItemId = !empty($itemInput['goods_receipt_item_id']) ? (int) $itemInput['goods_receipt_item_id'] : null;
+                $poItemIdInput = !empty($itemInput['purchase_order_item_id']) ? (int) $itemInput['purchase_order_item_id'] : null;
                 $variantId = !empty($itemInput['product_variant_id']) ? (int) $itemInput['product_variant_id'] : null;
 
                 if ($qty <= 0) {
@@ -166,6 +178,7 @@ class SupplierInvoiceService
                 }
 
                 // PRO-03: 3-Way Matching per GoodsReceiptItem jika disuplai
+                $matchedPoItemId = $poItemIdInput;
                 if ($grItemId !== null) {
                     $grItem = GoodsReceiptItem::withoutGlobalScopes()
                         ->where('tenant_id', $tenantId)
@@ -193,9 +206,15 @@ class SupplierInvoiceService
                             "Kuantitas tagihan ({$qty}) melebihi sisa kuantitas barang diterima pada BPB (Maks: {$remaining})."
                         );
                     }
+
+                    if ($matchedPoItemId === null && $grItem->purchase_order_item_id) {
+                        $matchedPoItemId = (int) $grItem->purchase_order_item_id;
+                    }
                 }
 
-                if ($variantId !== null) {
+                if ($matchedPoItemId !== null) {
+                    $poItemBilledInThisInvoice[$matchedPoItemId] = ($poItemBilledInThisInvoice[$matchedPoItemId] ?? 0.0) + $qty;
+                } elseif ($variantId !== null) {
                     $variantBilledInThisInvoice[$variantId] = ($variantBilledInThisInvoice[$variantId] ?? 0.0) + $qty;
                 }
 
@@ -204,6 +223,7 @@ class SupplierInvoiceService
                 $lineTotal = round($lineSubtotal - $disc + $lineTax, 4);
 
                 $subtotal += $lineSubtotal;
+                $itemsNetTotal += $lineTotal;
 
                 $calculatedItems[] = [
                     'goods_receipt_item_id' => $grItemId,
@@ -218,8 +238,38 @@ class SupplierInvoiceService
                 ];
             }
 
-            // PRO-03: Validasi 3-Way Matching tingkat PO (total ditagihkan tidak boleh melebihi total diterima pada PO)
-            if ($purchaseOrder && !empty($variantBilledInThisInvoice)) {
+            // PRO-03: Validasi 3-Way Matching tingkat PO (utamakan purchase_order_item_id agar aman bila ada baris varian duplikat)
+            if ($purchaseOrder && (!empty($poItemBilledInThisInvoice) || !empty($variantBilledInThisInvoice))) {
+                foreach ($poItemBilledInThisInvoice as $poItemId => $billQty) {
+                    $poItem = DB::table('purchase_order_items')
+                        ->where('tenant_id', $tenantId)
+                        ->where('purchase_order_id', $purchaseOrder->id)
+                        ->where('id', $poItemId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$poItem) {
+                        throw new RuntimeException("Item PO #{$poItemId} tidak terdaftar pada PO {$purchaseOrder->po_number}.");
+                    }
+
+                    $receivedQty = (float) $poItem->received_qty;
+                    $billedQty = (float) $poItem->billed_qty;
+
+                    if ($billedQty + $billQty > $receivedQty + 0.0001) {
+                        $remainingBillable = max(0.0, $receivedQty - $billedQty);
+                        throw new RuntimeException(
+                            "3-Way Matching gagal: kuantitas ditagihkan ({$billQty}) melebihi kuantitas yang sudah diterima pada PO {$purchaseOrder->po_number} (Sisa dapat ditagih: {$remainingBillable})."
+                        );
+                    }
+
+                    DB::table('purchase_order_items')
+                        ->where('id', $poItem->id)
+                        ->update([
+                            'billed_qty' => round($billedQty + $billQty, 4),
+                            'updated_at' => now(),
+                        ]);
+                }
+
                 foreach ($variantBilledInThisInvoice as $variantId => $billQty) {
                     $poItem = DB::table('purchase_order_items')
                         ->where('tenant_id', $tenantId)
@@ -251,7 +301,7 @@ class SupplierInvoiceService
                 }
             }
 
-            $totalAmount = max(0.0, round($subtotal - $discountAmount + $taxAmount, 4));
+            $totalAmount = max(0.0, round($itemsNetTotal - $discountAmount + $taxAmount, 4));
 
             // 3. Simpan Header Supplier Invoice
             $invoice = SupplierInvoice::withoutGlobalScopes()->create([

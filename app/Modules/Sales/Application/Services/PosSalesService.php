@@ -1143,7 +1143,7 @@ class PosSalesService
                 }
             }
 
-            if ($cashToReverse > 0.0001 && $sale->cashier_shift_id) {
+            if ($sale->cashier_shift_id) {
                 $shift = CashierShift::withoutGlobalScopes()
                     ->where('tenant_id', $tenantId)
                     ->where('id', $sale->cashier_shift_id)
@@ -1151,17 +1151,44 @@ class PosSalesService
                     ->lockForUpdate()
                     ->first();
                 if ($shift) {
-                    $shift->total_sales_amount = max(0.0, (float) $shift->total_sales_amount - $cashToReverse);
-                    $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashToReverse);
+                    $shift->total_sales_amount = max(0.0, (float) $shift->total_sales_amount - (float) $sale->grand_total);
+                    if ($cashToReverse > 0.0001) {
+                        $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashToReverse);
+                    }
                     $shift->save();
                 }
             }
 
-            // 3. Batalkan piutang terbuka (jika penjualan tempo)
+            // 3. Batalkan piutang terbuka & balikkan alokasi pembayaran piutang (jika penjualan tempo)
+            $receivableIds = DB::table('receivables')
+                ->where('tenant_id', $tenantId)
+                ->where('sale_id', $sale->id)
+                ->pluck('id')
+                ->all();
+
+            if (!empty($receivableIds)) {
+                $arAllocations = DB::table('payment_allocations as pa')
+                    ->join('payments as p', 'pa.payment_id', '=', 'p.id')
+                    ->where('pa.tenant_id', $tenantId)
+                    ->where('pa.allocatable_type', 'receivable')
+                    ->whereIn('pa.allocatable_id', $receivableIds)
+                    ->where('p.status', 'completed')
+                    ->pluck('p.id')
+                    ->unique()
+                    ->all();
+
+                if (!empty($arAllocations)) {
+                    DB::table('payments')
+                        ->where('tenant_id', $tenantId)
+                        ->whereIn('id', $arAllocations)
+                        ->update(['status' => 'voided', 'updated_at' => Carbon::now()]);
+                }
+            }
+
             DB::table('receivables')
                 ->where('tenant_id', $tenantId)
                 ->where('sale_id', $sale->id)
-                ->whereNotIn('status', ['paid', 'voided'])
+                ->whereNotIn('status', ['voided'])
                 ->update([
                     'remaining_amount' => 0.0,
                     'status' => 'voided',

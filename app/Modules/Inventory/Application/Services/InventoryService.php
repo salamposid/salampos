@@ -805,12 +805,21 @@ class InventoryService
                     ]);
                 }
 
+                $transferUnitCost = (float) $item->unit_cost;
+                if ($transferUnitCost <= 0) {
+                    $transferUnitCost = (float) (DB::table('inventory_cost_balances')
+                        ->where('tenant_id', $tenantId)
+                        ->where('warehouse_id', (int) $transfer->source_warehouse_id)
+                        ->where('product_variant_id', (int) $item->product_variant_id)
+                        ->value('moving_average_cost') ?? 0.0);
+                }
+
                 $this->recordStockIn(
                     tenantId: $tenantId,
                     warehouseId: (int) $transfer->destination_warehouse_id,
                     productVariantId: (int) $item->product_variant_id,
                     quantity: $qty,
-                    unitCost: (float) $item->unit_cost,
+                    unitCost: $transferUnitCost > 0 ? $transferUnitCost : null,
                     transactionType: 'transfer_in',
                     referenceType: 'stock_transfer_receipts',
                     referenceId: (int) $receiptId,

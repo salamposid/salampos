@@ -274,15 +274,19 @@ class ProcurementController
         $branchId = $this->resolveBranchId($request, $tenantId);
         $user = $request->user();
 
-        $po = $this->poService->createPurchaseOrder(
-            tenantId: $tenantId,
-            branchId: $branchId,
-            supplierId: (int) $validated['supplier_id'],
-            items: $validated['items'],
-            expectedDeliveryDate: $validated['expected_delivery_date'] ?? null,
-            notes: $validated['notes'] ?? null,
-            userId: $user?->id
-        );
+        try {
+            $po = $this->poService->createPurchaseOrder(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                supplierId: (int) $validated['supplier_id'],
+                items: $validated['items'],
+                expectedDeliveryDate: $validated['expected_delivery_date'] ?? null,
+                notes: $validated['notes'] ?? null,
+                userId: $user?->id
+            );
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return ApiResponse::error('Gagal Membuat Purchase Order', $e->getMessage(), 422, 'ERR_PO_CREATE_FAILED');
+        }
 
         return ApiResponse::success($po, 'Purchase Order berhasil diterbitkan.', Response::HTTP_CREATED);
     }
@@ -497,21 +501,25 @@ class ProcurementController
         $branchId = $this->resolveBranchId($request, $tenantId);
         $user = $request->user();
 
-        $invoice = $this->invoiceService->createSupplierInvoice(
-            tenantId: $tenantId,
-            branchId: $branchId,
-            supplierId: (int) $validated['supplier_id'],
-            supplierInvoiceNumber: $validated['supplier_invoice_number'],
-            invoiceDate: $validated['invoice_date'],
-            dueDate: $validated['due_date'],
-            purchaseOrderId: isset($validated['purchase_order_id']) ? (int) $validated['purchase_order_id'] : null,
-            items: $validated['items'],
-            goodsReceiptIds: $validated['goods_receipt_ids'] ?? [],
-            discountAmount: (float) ($validated['discount_amount'] ?? 0.0),
-            taxAmount: (float) ($validated['tax_amount'] ?? 0.0),
-            notes: $validated['notes'] ?? null,
-            userId: $user?->id
-        );
+        try {
+            $invoice = $this->invoiceService->createSupplierInvoice(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                supplierId: (int) $validated['supplier_id'],
+                supplierInvoiceNumber: $validated['supplier_invoice_number'],
+                invoiceDate: $validated['invoice_date'],
+                dueDate: $validated['due_date'],
+                purchaseOrderId: isset($validated['purchase_order_id']) ? (int) $validated['purchase_order_id'] : null,
+                items: $validated['items'],
+                goodsReceiptIds: $validated['goods_receipt_ids'] ?? [],
+                discountAmount: (float) ($validated['discount_amount'] ?? 0.0),
+                taxAmount: (float) ($validated['tax_amount'] ?? 0.0),
+                notes: $validated['notes'] ?? null,
+                userId: $user?->id
+            );
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return ApiResponse::error('Gagal Membuat Faktur Pemasok', $e->getMessage(), 422, 'ERR_INVOICE_CREATE_FAILED');
+        }
 
         return ApiResponse::success($invoice, 'Faktur tagihan pemasok berhasil diterbitkan dan kewajiban utang usaha telah dicatat.', Response::HTTP_CREATED);
     }

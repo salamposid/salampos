@@ -66,6 +66,7 @@ import { resolveTenantIdFromUser } from './stores/posPersistence';
 import { usePlatformStore, type PlatformTabType } from './stores/usePlatformStore';
 import { useExperienceStore } from './stores/useExperienceStore';
 import {
+  getEntitledBusinessTabIds,
   getUnifiedNavigationItems,
   resolveUnifiedTabTitle,
 } from './components/navigation/navigationConfig';
@@ -165,18 +166,25 @@ export const App: React.FC = () => {
     [unifiedNavItems]
   );
 
+  // Mode pengalaman (Simple/Business/Professional) hanya menyederhanakan menu sidebar,
+  // TIDAK boleh memblokir akses ke fitur yang berhak digunakan tenant (AUD3-HIGH-03).
+  const entitledBusinessTabIds = useMemo(
+    () => getEntitledBusinessTabIds(experienceConfig, userRole),
+    [experienceConfig, userRole]
+  );
+
   const activeTabTitle = useMemo(
     () => resolveUnifiedTabTitle(activeTab, unifiedNavItems, tabTitles),
     [activeTab, unifiedNavItems]
   );
 
-  // Safe navigation with RBAC + EML/Entitlement check and Hash updating
+  // Safe navigation with RBAC + Entitlement check (tanpa memblokir fitur hidden_by_mode)
   const navigateToBusinessTab = useCallback(
     (tab: BusinessTab) => {
       const roleAllowed = canAccessBusinessTab(userRole, tab);
-      const emlAllowed = !experienceConfig || visibleBusinessTabIds.has(tab);
+      const entitlementAllowed = !experienceConfig || entitledBusinessTabIds.has(tab);
 
-      if (!roleAllowed || !emlAllowed) {
+      if (!roleAllowed || !entitlementAllowed) {
         const fallbackTab: BusinessTab = visibleBusinessTabIds.has('pos')
           ? 'pos'
           : unifiedNavItems[0]?.id || 'pos';
@@ -187,7 +195,7 @@ export const App: React.FC = () => {
       setActiveTabState(tab);
       setHashRoute('tenant', tab);
     },
-    [userRole, experienceConfig, visibleBusinessTabIds, unifiedNavItems]
+    [userRole, experienceConfig, entitledBusinessTabIds, visibleBusinessTabIds, unifiedNavItems]
   );
 
   const navigateToPlatformTab = useCallback(
@@ -364,10 +372,10 @@ export const App: React.FC = () => {
       });
   }, [isAuthChecked, currentUser, appContext, impersonatedTenant?.id, demoSession?.tenant?.id, fetchExperienceConfig]);
 
-  // Jika mode pengalaman berubah dan tab aktif saat ini disembunyikan, alihkan ke tab valid
+  // Alihkan hanya jika tab aktif memang tidak diizinkan oleh RBAC/entitlement (bukan karena mode Simple)
   useEffect(() => {
     if (!experienceConfig || appContext !== 'tenant') return;
-    if (!visibleBusinessTabIds.has(activeTab)) {
+    if (!entitledBusinessTabIds.has(activeTab)) {
       const fallbackTab: BusinessTab = visibleBusinessTabIds.has('dashboard')
         ? 'dashboard'
         : visibleBusinessTabIds.has('pos')
@@ -376,7 +384,7 @@ export const App: React.FC = () => {
       setActiveTabState(fallbackTab);
       setHashRoute('tenant', fallbackTab);
     }
-  }, [experienceConfig, appContext, activeTab, visibleBusinessTabIds, unifiedNavItems]);
+  }, [experienceConfig, appContext, activeTab, entitledBusinessTabIds, visibleBusinessTabIds, unifiedNavItems]);
 
   // Global Ctrl + K for Command Palette
   useEffect(() => {

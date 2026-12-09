@@ -1311,16 +1311,15 @@ class ProductCatalogController
             ? trim((string) $validated['barcode'])
             : null;
 
-        $this->assertUniqueCatalogIdentifiers(
-            tenantId: $tenantId,
-            productCode: $newProductCode,
-            sku: $newSku,
-            barcode: $newBarcode,
-            ignoreProductId: (int) $product->id,
-            ignoreVariantId: $defaultVariant ? (int) $defaultVariant->id : null
-        );
-
         DB::transaction(function () use ($request, $tenantId, $product, $defaultVariant, $validated, $newProductCode, $newSku, $newBarcode, $user) {
+            $this->assertUniqueCatalogIdentifiers(
+                tenantId: $tenantId,
+                productCode: $newProductCode,
+                sku: $newSku,
+                barcode: $newBarcode,
+                ignoreProductId: (int) $product->id,
+                ignoreVariantId: $defaultVariant ? (int) $defaultVariant->id : null
+            );
             $productUpdates = [];
             if (array_key_exists('product_name', $validated)) {
                 $productUpdates['product_name'] = trim((string) $validated['product_name']);
@@ -1559,6 +1558,10 @@ class ProductCatalogController
                 DB::table('inventory_balances')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
                 DB::table('inventory_cost_balances')->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->delete();
                 DB::table('product_variants')->where('tenant_id', $tenantId)->whereIn('id', $variantIds)->delete();
+            }
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('product_media')) {
+                DB::table('product_media')->where('tenant_id', $tenantId)->where('product_id', $product->id)->delete();
             }
 
             $productName = $product->product_name;
@@ -1810,12 +1813,28 @@ class ProductCatalogController
         }
 
         DB::transaction(function () use ($tenantId, $variant, $id) {
+            $wasDefault = (bool) $variant->is_default;
             DB::table('product_unit_conversions')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
             DB::table('product_barcodes')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
             DB::table('price_list_items')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
             DB::table('inventory_balances')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
             DB::table('inventory_cost_balances')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            if (\Illuminate\Support\Facades\Schema::hasTable('product_media')) {
+                DB::table('product_media')->where('tenant_id', $tenantId)->where('product_variant_id', $variant->id)->delete();
+            }
             $variant->delete();
+
+            if ($wasDefault) {
+                $nextDefaultId = DB::table('product_variants')
+                    ->where('tenant_id', $tenantId)
+                    ->where('product_id', $id)
+                    ->orderByDesc('is_active')
+                    ->orderBy('id')
+                    ->value('id');
+                if ($nextDefaultId) {
+                    DB::table('product_variants')->where('id', $nextDefaultId)->update(['is_default' => true, 'updated_at' => now()]);
+                }
+            }
 
             $remaining = DB::table('product_variants')->where('tenant_id', $tenantId)->where('product_id', $id)->count();
             if ($remaining <= 1) {
@@ -2026,10 +2045,24 @@ class ProductCatalogController
             'purchase_order_items',
             'goods_receipt_items',
             'sales_order_items',
+            'stock_transfer_items',
+            'stock_count_items',
+            'inventory_reservations',
+            'product_compositions',
+            'product_recipe_items',
+            'product_channel_listings',
         ];
 
         foreach ($tables as $table) {
-            if (DB::table($table)->where('tenant_id', $tenantId)->whereIn('product_variant_id', $variantIds)->exists()) {
+            if (!\Illuminate\Support\Facades\Schema::hasTable($table)
+                || !\Illuminate\Support\Facades\Schema::hasColumn($table, 'product_variant_id')) {
+                continue;
+            }
+            $q = DB::table($table)->whereIn('product_variant_id', $variantIds);
+            if (\Illuminate\Support\Facades\Schema::hasColumn($table, 'tenant_id')) {
+                $q->where('tenant_id', $tenantId);
+            }
+            if ($q->exists()) {
                 return true;
             }
         }

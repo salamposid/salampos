@@ -229,8 +229,8 @@ class StockOpnameService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if ($stockCount->status === 'adjusted') {
-                throw new RuntimeException("Sesi stok opname {$stockCount->count_number} sudah pernah disesuaikan (adjusted).");
+            if ($stockCount->status !== 'completed') {
+                throw new RuntimeException("Sesi stok opname {$stockCount->count_number} berstatus '{$stockCount->status}' dan harus berstatus 'completed' sebelum direkonsiliasi.");
             }
 
             $totalVarianceQty = 0.0;
@@ -303,14 +303,11 @@ class StockOpnameService
 
             // Posting Jurnal Penyesuaian SAK EMKM Otomatis jika terdapat selisih nilai persediaan
             if (abs($totalVarianceCost) > 0.0001) {
-                $mappings = AccountMapping::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->pluck('account_id', 'event_type')
-                    ->toArray();
+                $mappings = $this->glService->ensureDefaultAccountMappings($tenantId);
 
                 $inventoryAccId = $mappings['inventory_asset'] ?? null;
-                $expenseAccId = $mappings['operational_expense'] ?? ($mappings['inventory_cogs'] ?? null);
-                $cogsOrGainAccId = $mappings['inventory_cogs'] ?? ($mappings['operational_expense'] ?? null);
+                $expenseAccId = $mappings['inventory_adjustment'] ?? ($mappings['operational_expense'] ?? ($mappings['inventory_cogs'] ?? null));
+                $cogsOrGainAccId = $mappings['inventory_adjustment'] ?? ($mappings['inventory_cogs'] ?? ($mappings['operational_expense'] ?? null));
 
                 $absAmount = round(abs($totalVarianceCost), 2);
                 if ($totalVarianceCost < 0 && $inventoryAccId && $expenseAccId) {

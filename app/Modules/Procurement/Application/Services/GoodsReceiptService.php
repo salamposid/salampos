@@ -183,7 +183,9 @@ class GoodsReceiptService
                         'received_qty' => "Kuantitas diterima ({$acceptedQty}) melebihi sisa pesanan PO (Maks: {$remainingQty}).",
                     ]);
                 }
-                $baseUnitCost = (float) ($itemInput['unit_cost'] ?? $poItem->unit_price);
+                $baseUnitCost = isset($itemInput['unit_cost']) && $itemInput['unit_cost'] !== '' && $itemInput['unit_cost'] !== null
+                    ? (float) $itemInput['unit_cost']
+                    : (float) $poItem->unit_price;
 
                 // Alokasi Landed Cost proporsional jika ada ongkos kirim
                 $allocatedLandedCostPerUnit = 0.0;
