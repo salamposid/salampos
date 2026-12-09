@@ -2,6 +2,7 @@
 
 use App\Modules\Omnichannel\Http\Controllers\OmnichannelOrderController;
 use App\Modules\Omnichannel\Http\Controllers\PublicStorefrontController;
+use App\Modules\Omnichannel\Http\Controllers\ShippingController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/ping', function () {
@@ -61,5 +62,15 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
         Route::get('/settings', [OmnichannelOrderController::class, 'getSettings']);
         Route::post('/settings', [OmnichannelOrderController::class, 'updateSettings']);
         Route::post('/settings/qris-image', [OmnichannelOrderController::class, 'uploadQrisImage']);
+
+        // Shipping CRUD (Kurir & Tarif Pengiriman)
+        Route::get('/shipping/providers', [ShippingController::class, 'indexProviders']);
+        Route::post('/shipping/providers', [ShippingController::class, 'storeProvider'])->middleware('role:owner,admin,supervisor');
+        Route::put('/shipping/providers/{id}', [ShippingController::class, 'updateProvider'])->whereNumber('id')->middleware('role:owner,admin,supervisor');
+        Route::delete('/shipping/providers/{id}', [ShippingController::class, 'destroyProvider'])->whereNumber('id')->middleware('role:owner,admin,supervisor');
+        Route::get('/shipping/rates', [ShippingController::class, 'indexRates']);
+        Route::post('/shipping/rates', [ShippingController::class, 'storeRate'])->middleware('role:owner,admin,supervisor');
+        Route::put('/shipping/rates/{id}', [ShippingController::class, 'updateRate'])->whereNumber('id')->middleware('role:owner,admin,supervisor');
+        Route::delete('/shipping/rates/{id}', [ShippingController::class, 'destroyRate'])->whereNumber('id')->middleware('role:owner,admin,supervisor');
     });
 });

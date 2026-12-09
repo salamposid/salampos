@@ -16,7 +16,11 @@ export const catalogService = {
   /**
    * Sinkronkan produk katalog POS terbaru dari server dan simpan ke Dexie.
    */
-  async syncPosProducts(branchId?: number, warehouseId?: number | null): Promise<OfflineProduct[]> {
+  async syncPosProducts(
+    branchId?: number,
+    warehouseId?: number | null,
+    customerId?: number | null
+  ): Promise<OfflineProduct[]> {
     if (!window.navigator.onLine) {
       return this.getCachedPosProducts();
     }
@@ -28,19 +32,24 @@ export const catalogService = {
     if (warehouseId && warehouseId > 0) {
       params.warehouse_id = warehouseId;
     }
+    if (customerId && customerId > 0) {
+      params.customer_id = customerId;
+    }
 
     const response: any = await apiClient.get('/catalog/products', { params });
 
     const items: OfflineProduct[] = Array.isArray(response.data) ? response.data : [];
-    // Selalu sinkronkan cache Dexie dengan data server (termasuk jika kosong saat toko baru)
-    offlineDb
-      .transaction('rw', offlineDb.products, async () => {
-        await offlineDb.products.clear();
-        if (items.length > 0) {
-          await offlineDb.products.bulkPut(items);
-        }
-      })
-      .catch((err) => console.warn('[CatalogService] Gagal menulis cache Dexie:', err));
+    // Sinkronkan cache Dexie hanya untuk harga tamu (non-customer-specific) agar harga pelanggan tidak mencemari cache offline
+    if (!customerId) {
+      offlineDb
+        .transaction('rw', offlineDb.products, async () => {
+          await offlineDb.products.clear();
+          if (items.length > 0) {
+            await offlineDb.products.bulkPut(items);
+          }
+        })
+        .catch((err) => console.warn('[CatalogService] Gagal menulis cache Dexie:', err));
+    }
 
     return items;
   },
@@ -107,40 +116,44 @@ export const catalogService = {
   async lookupLocalBarcode(
     code: string,
     branchId?: number,
-    warehouseId?: number | null
+    warehouseId?: number | null,
+    customerId?: number | null
   ): Promise<OfflineProduct | null> {
     const trimmed = code.trim();
     if (!trimmed) return null;
 
-    // 1. Cari exact barcode utama di Dexie
-    let found = await offlineDb.products.where('barcode').equals(trimmed).first();
-    if (found) {
-      return { ...found, selected_unit_id: found.base_unit_id ?? null };
-    }
+    if (!customerId) {
+      // 1. Cari exact barcode utama di Dexie
+      let found = await offlineDb.products.where('barcode').equals(trimmed).first();
+      if (found) {
+        return { ...found, selected_unit_id: found.base_unit_id ?? null };
+      }
 
-    // 2. Fallback ke SKU di Dexie
-    found = await offlineDb.products.where('sku').equalsIgnoreCase(trimmed).first();
-    if (found) {
-      return { ...found, selected_unit_id: found.base_unit_id ?? null };
-    }
+      // 2. Fallback ke SKU di Dexie
+      found = await offlineDb.products.where('sku').equalsIgnoreCase(trimmed).first();
+      if (found) {
+        return { ...found, selected_unit_id: found.base_unit_id ?? null };
+      }
 
-    // 3. Fallback ke barcode satuan non-dasar (unit_barcodes) di Dexie
-    const allCached = await offlineDb.products.toArray();
-    for (const prod of allCached) {
-      if (Array.isArray(prod.unit_barcodes)) {
-        const matched = prod.unit_barcodes.find((ub) => ub.barcode === trimmed);
-        if (matched) {
-          return { ...prod, selected_unit_id: Number(matched.unit_id) };
+      // 3. Fallback ke barcode satuan non-dasar (unit_barcodes) di Dexie
+      const allCached = await offlineDb.products.toArray();
+      for (const prod of allCached) {
+        if (Array.isArray(prod.unit_barcodes)) {
+          const matched = prod.unit_barcodes.find((ub) => ub.barcode === trimmed);
+          if (matched) {
+            return { ...prod, selected_unit_id: Number(matched.unit_id) };
+          }
         }
       }
     }
 
-    // 4. Fallback online lookup jika belum ada di Dexie
+    // 4. Fallback online lookup jika belum ada di Dexie atau saat customerId aktif
     if (window.navigator.onLine) {
       try {
         const params: Record<string, any> = {};
         if (branchId && branchId > 0) params.branch_id = branchId;
         if (warehouseId && warehouseId > 0) params.warehouse_id = warehouseId;
+        if (customerId && customerId > 0) params.customer_id = customerId;
         const res: any = await apiClient.get(`/catalog/barcode/${encodeURIComponent(trimmed)}`, {
           params,
         });
@@ -166,7 +179,9 @@ export const catalogService = {
               ? [{ barcode: String(res.data.barcode), unit_id: Number(matchedUnitId) }]
               : [],
           };
-          await offlineDb.products.put(itemToCache);
+          if (!customerId) {
+            await offlineDb.products.put(itemToCache);
+          }
           return { ...itemToCache, selected_unit_id: matchedUnitId ? Number(matchedUnitId) : null };
         }
       } catch {
@@ -175,5 +190,78 @@ export const catalogService = {
     }
 
     return null;
+  },
+
+  // --- Customer Price Lists CRUD ---
+  async getPriceLists(params?: { q?: string; is_active?: boolean; type?: string }) {
+    const res: any = await apiClient.get('/catalog/price-lists', { params });
+    return res.data;
+  },
+
+  async getPriceList(id: number) {
+    const res: any = await apiClient.get(`/catalog/price-lists/${id}`);
+    return res.data;
+  },
+
+  async createPriceList(payload: {
+    name: string;
+    code: string;
+    description?: string;
+    is_active?: boolean;
+  }) {
+    const res: any = await apiClient.post('/catalog/price-lists', payload);
+    return res.data;
+  },
+
+  async updatePriceList(
+    id: number,
+    payload: Partial<{
+      name: string;
+      code: string;
+      description: string;
+      is_active: boolean;
+    }>
+  ) {
+    const res: any = await apiClient.put(`/catalog/price-lists/${id}`, payload);
+    return res.data;
+  },
+
+  async deletePriceList(id: number) {
+    const res: any = await apiClient.delete(`/catalog/price-lists/${id}`);
+    return res.data;
+  },
+
+  async upsertPriceListItem(
+    priceListId: number,
+    payload: {
+      product_variant_id: number;
+      unit_id?: number | null;
+      min_quantity?: number;
+      max_quantity?: number | null;
+      unit_price: number;
+      valid_from?: string | null;
+      valid_until?: string | null;
+    }
+  ) {
+    const res: any = await apiClient.post(`/catalog/price-lists/${priceListId}/items`, payload);
+    return res.data;
+  },
+
+  async deletePriceListItem(priceListId: number, itemId: number) {
+    const res: any = await apiClient.delete(`/catalog/price-lists/${priceListId}/items/${itemId}`);
+    return res.data;
+  },
+
+  async assignPriceList(
+    priceListId: number,
+    payload: { customer_id?: number | null; customer_group_id?: number | null; branch_id?: number | null }
+  ) {
+    const res: any = await apiClient.post(`/catalog/price-lists/${priceListId}/assignments`, payload);
+    return res.data;
+  },
+
+  async unassignPriceList(priceListId: number, assignmentId: number) {
+    const res: any = await apiClient.delete(`/catalog/price-lists/${priceListId}/assignments/${assignmentId}`);
+    return res.data;
   },
 };

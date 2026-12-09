@@ -30,6 +30,14 @@ Route::middleware(['auth:sanctum', 'tenant', 'role:owner,admin,supervisor'])->gr
         Route::get('/receipts', [ProcurementController::class, 'receipts']);
         Route::post('/receipts', [ProcurementController::class, 'receiveGoods']);
         Route::post('/receipts/{id}/landed-costs', [ProcurementController::class, 'recordLandedCost']);
+
+        // Purchase Returns & Supplier Credit Notes (Phase 4)
+        Route::get('/returns', [ProcurementController::class, 'returns']);
+        Route::post('/returns', [ProcurementController::class, 'storeReturn']);
+        Route::post('/returns/{id}/approve', [ProcurementController::class, 'approveReturn'])->whereNumber('id');
+        Route::post('/returns/{id}/complete', [ProcurementController::class, 'completeReturn'])->whereNumber('id');
+        Route::post('/returns/{id}/cancel', [ProcurementController::class, 'cancelReturn'])->whereNumber('id');
+        Route::get('/credit-notes', [ProcurementController::class, 'creditNotes']);
     });
 
     Route::middleware('feature:procurement.supplier_invoice')->group(function () {

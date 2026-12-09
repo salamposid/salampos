@@ -148,18 +148,25 @@ class ProductCatalogController
                     ->value('price_list_id')
                 : null;
 
-            $assignedBranchPriceListIds = DB::table('price_list_assignments')
+            $assignedRestrictedPriceListIds = DB::table('price_list_assignments')
                 ->where('tenant_id', $tenantId)
-                ->whereNotNull('branch_id')
+                ->where(function ($q) {
+                    $q->whereNotNull('branch_id')
+                        ->orWhereNotNull('customer_id')
+                        ->orWhereNotNull('customer_group_id')
+                        ->orWhereNotNull('sales_channel_id');
+                })
                 ->pluck('price_list_id')
                 ->toArray();
 
             $basePriceListId = DB::table('price_lists')
                 ->where('tenant_id', $tenantId)
                 ->where('is_active', true)
-                ->when(!empty($assignedBranchPriceListIds), fn ($q) => $q->whereNotIn('id', $assignedBranchPriceListIds))
+                ->when(!empty($assignedRestrictedPriceListIds), fn ($q) => $q->whereNotIn('id', $assignedRestrictedPriceListIds))
                 ->orderBy('id')
                 ->value('id');
+
+            $customerId = $request->query('customer_id') ? (int) $request->query('customer_id') : null;
 
             $query = DB::table('product_variants as pv')
                 ->join('products as p', 'pv.product_id', '=', 'p.id')
@@ -271,8 +278,22 @@ class ProductCatalogController
                     ->groupBy('product_variant_id');
             }
 
-            $items = $items->map(function ($item) use ($hasMultiUnit, $conversionsByVariant, $barcodesByVariant, $tenantId, $branchId) {
+            $items = $items->map(function ($item) use ($hasMultiUnit, $conversionsByVariant, $barcodesByVariant, $tenantId, $branchId, $customerId) {
                 $item->base_unit_id = $item->base_unit_id !== null ? (int) $item->base_unit_id : null;
+                if ($customerId) {
+                    $custResolved = $this->pricingEngine->resolvePrice(
+                        tenantId: $tenantId,
+                        productVariantId: (int) $item->product_variant_id,
+                        quantity: 1.0,
+                        unitId: $item->base_unit_id,
+                        branchId: $branchId > 0 ? $branchId : null,
+                        customerId: $customerId
+                    );
+                    if (!empty($custResolved['price_list_id']) && (float) ($custResolved['unit_price'] ?? 0) > 0) {
+                        $item->price = (int) round((float) $custResolved['unit_price']);
+                        $item->price_list_name = $custResolved['price_list_name'] ?? null;
+                    }
+                }
                 $item->unit_barcodes = $barcodesByVariant
                     ->get((int) $item->product_variant_id, collect())
                     ->map(fn ($b) => [
@@ -291,7 +312,8 @@ class ProductCatalogController
                             productVariantId: (int) $item->product_variant_id,
                             quantity: 1.0,
                             unitId: $convUnitId,
-                            branchId: $branchId > 0 ? $branchId : null
+                            branchId: $branchId > 0 ? $branchId : null,
+                            customerId: $customerId
                         );
                         $convPrice = (float) ($resolved['unit_price'] ?? 0);
                         $isAvailable = !empty($resolved['price_list_id']) && $convPrice > 0;

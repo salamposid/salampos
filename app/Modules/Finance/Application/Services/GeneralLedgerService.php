@@ -566,6 +566,7 @@ class GeneralLedgerService
             'bank_account' => ['1-1200', 'Bank Operasional', 'asset', 'debit'],
             'accounts_receivable' => ['1-1300', 'Piutang Usaha', 'asset', 'debit'],
             'inventory_asset' => ['1-1400', 'Persediaan Barang Dagang', 'asset', 'debit'],
+            'supplier_credit_note' => ['1-1500', 'Klaim / Kredit Pemasok (Supplier Credit Note)', 'asset', 'debit'],
             'accounts_payable' => ['2-1100', 'Utang Usaha', 'liability', 'credit'],
             'tax_payable' => ['2-1200', 'Utang PPN Keluaran', 'liability', 'credit'],
             'grni' => ['2-1300', 'Barang Diterima Belum Difakturkan (GRNI)', 'liability', 'credit'],

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ShippingManagementPanel } from './ShippingManagementPanel';
 import {
   Globe,
   ShoppingBag,
@@ -90,7 +91,7 @@ export const OmnichannelScreen: React.FC = () => {
   const canVerifyPaymentProofs = ['owner', 'admin', 'super_admin', 'supervisor', 'finance'].includes(currentUserRole);
   const [proofVerificationOrder, setProofVerificationOrder] = useState<OmnichannelOrder | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'omni_settings'>(() => {
+  const [activeTab, setActiveTab] = useState<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'shipping' | 'omni_settings'>(() => {
     if (hasFeature('omnichannel.order_queue')) return 'orders';
     if (hasFeature('omnichannel.online_store')) return 'store_settings';
     if (hasFeature('omnichannel.marketplace_sync')) return 'channels';
@@ -309,12 +310,13 @@ export const OmnichannelScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    const allowed: Array<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'omni_settings'> = [];
+    const allowed: Array<'orders' | 'channels' | 'store_settings' | 'store_appearance' | 'shipping' | 'omni_settings'> = [];
     if (canOrderQueue) allowed.push('orders');
     if (canMarketplace) allowed.push('channels');
     if (canOnlineStore) {
       allowed.push('store_settings');
       allowed.push('store_appearance');
+      allowed.push('shipping');
     }
     allowed.push('omni_settings');
 
@@ -921,6 +923,21 @@ export const OmnichannelScreen: React.FC = () => {
               >
                 <LayoutTemplate className="w-4 h-4" />
                 <span>Tampilan Toko</span>
+              </button>
+            )}
+
+            {canOnlineStore && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('shipping')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'shipping'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Truck className="w-4 h-4" />
+                <span>Kurir &amp; Tarif</span>
               </button>
             )}
 
@@ -1995,6 +2012,8 @@ export const OmnichannelScreen: React.FC = () => {
         {/* TAB 4: PENGATURAN OPERASIONAL OMNICHANNEL */}
         {/* ========================================================================= */}
         {activeTab === 'store_appearance' && canOnlineStore && <StoreAppearancePanel />}
+
+        {activeTab === 'shipping' && canOnlineStore && <ShippingManagementPanel />}
 
         {activeTab === 'omni_settings' && (
           <form

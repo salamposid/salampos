@@ -9,6 +9,9 @@ import {
   OptionalFormattedNumberInput,
 } from '../../components/common/FormattedNumberInput';
 import { QuickAddStockModal } from '../inventory/QuickAddStockModal';
+import { PriceListManagementPanel } from './PriceListManagementPanel';
+import { DataImportExportModal } from '../../components/common/DataImportExportModal';
+import type { ImportExportEntity } from '../../services/api/importExportService';
 import type { OfflineProduct } from '../../services/storage/offlineDb';
 import {
   Package,
@@ -32,6 +35,8 @@ import {
   Loader2,
   Trash2,
   Power,
+  Tags,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 export const CatalogManagementScreen: React.FC = () => {
@@ -50,6 +55,9 @@ export const CatalogManagementScreen: React.FC = () => {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [isLoading, setIsLoading] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [catalogTab, setCatalogTab] = useState<'products' | 'price_lists'>('products');
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importEntity, setImportEntity] = useState<ImportExportEntity>('products');
   const [notification, setNotification] = useState<string | null>(null);
   const [copiedBarcode, setCopiedBarcode] = useState<string | null>(null);
 
@@ -429,6 +437,18 @@ export const CatalogManagementScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                setImportEntity('products');
+                setIsImportModalOpen(true);
+              }}
+              className="px-3.5 py-2.5 bg-white border border-slate-200 hover:border-teal-600 text-slate-700 hover:text-teal-700 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-1.5 transition-all cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-teal-600" />
+              <span>Import / Export</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setQuickStockVariantId(products[0]?.product_variant_id ?? null);
                 setIsQuickStockOpen(true);
               }}
@@ -456,6 +476,62 @@ export const CatalogManagementScreen: React.FC = () => {
           </div>
         )}
 
+        {/* Sub-tab Switcher: Produk | Customer Price List */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex bg-white p-1 rounded-2xl border border-slate-200 shadow-2xs">
+            <button
+              type="button"
+              onClick={() => setCatalogTab('products')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer ${
+                catalogTab === 'products'
+                  ? 'bg-[#0D9488] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Package className="w-4 h-4" />
+              <span>Master Produk</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCatalogTab('price_lists')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-2 transition-all cursor-pointer ${
+                catalogTab === 'price_lists'
+                  ? 'bg-[#0D9488] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Tags className="w-4 h-4" />
+              <span>Customer Price List</span>
+            </button>
+          </div>
+          {catalogTab === 'products' && (
+            <div className="flex items-center gap-2 text-xs">
+              <span className="text-slate-500 font-medium">Import/Export:</span>
+              <select
+                value={importEntity}
+                onChange={(e) => setImportEntity(e.target.value as ImportExportEntity)}
+                className="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-700"
+              >
+                <option value="products">Produk</option>
+                <option value="categories">Kategori</option>
+                <option value="variants">Varian Produk</option>
+                <option value="opening_stock">Persediaan Awal</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => setIsImportModalOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 font-semibold"
+              >
+                Buka CSV
+              </button>
+            </div>
+          )}
+        </div>
+
+        {catalogTab === 'price_lists' ? (
+          <PriceListManagementPanel />
+        ) : (
+        <>
         {/* Filter & Search Bar */}
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3">
           <div className="flex flex-col sm:flex-row gap-3">
@@ -828,7 +904,17 @@ export const CatalogManagementScreen: React.FC = () => {
             <p className="text-xs text-slate-400 mt-0.5">Silakan ganti kata kunci atau pilih kategori lain.</p>
           </div>
         )}
+        </>
+        )}
       </div>
+
+      <DataImportExportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        entity={importEntity}
+        title="Import / Export Katalog & Stok"
+        onImportCompleted={() => loadProducts(selectedBranchId)}
+      />
 
       {/* Modal Add Product (Simple Mode: Tambah Barang Cepat + Pengaturan Lainnya; Business/Pro: Master Produk) */}
       {isAddModalOpen && (

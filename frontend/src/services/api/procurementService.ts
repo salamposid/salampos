@@ -405,6 +405,57 @@ export const procurementService = {
     const res: any = await apiClient.get(`/procurement/quick-purchases/${id}`);
     return res.data?.data || res.data;
   },
+
+  // --- Purchase Return & Supplier Credit Notes ---
+  async getPurchaseReturns(params?: { status?: string; supplier_id?: number }): Promise<any[]> {
+    const res: any = await apiClient.get('/procurement/returns', { params });
+    const data = res.data?.data || res.data;
+    return Array.isArray(data) ? data : data?.data || [];
+  },
+
+  async createPurchaseReturn(payload: {
+    supplier_id: number;
+    purchase_order_id?: number | null;
+    goods_receipt_id?: number | null;
+    supplier_invoice_id?: number | null;
+    warehouse_id?: number | null;
+    return_date?: string;
+    reason: string;
+    notes?: string;
+    items: Array<{
+      product_id: number;
+      product_variant_id?: number | null;
+      goods_receipt_item_id?: number | null;
+      unit_id?: number | null;
+      quantity: number;
+      unit_cost?: number;
+      condition_notes?: string;
+    }>;
+  }): Promise<any> {
+    const res: any = await apiClient.post('/procurement/returns', payload);
+    return res.data?.data || res.data;
+  },
+
+  async approvePurchaseReturn(id: number): Promise<any> {
+    const res: any = await apiClient.post(`/procurement/returns/${id}/approve`);
+    return res.data?.data || res.data;
+  },
+
+  async completePurchaseReturn(id: number): Promise<any> {
+    const res: any = await apiClient.post(`/procurement/returns/${id}/complete`);
+    return res.data?.data || res.data;
+  },
+
+  async cancelPurchaseReturn(id: number, reason?: string): Promise<any> {
+    const res: any = await apiClient.post(`/procurement/returns/${id}/cancel`, { reason });
+    return res.data?.data || res.data;
+  },
+
+  async getSupplierCreditNotes(params?: { supplier_id?: number }): Promise<any[]> {
+    const res: any = await apiClient.get('/procurement/credit-notes', { params });
+    const data = res.data?.data || res.data;
+    return Array.isArray(data) ? data : data?.data || [];
+  },
 };
 
 export interface QuickPurchaseListParams {

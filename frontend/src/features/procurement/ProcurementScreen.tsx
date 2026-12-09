@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { PurchaseReturnPanel } from './PurchaseReturnPanel';
 import {
   Truck,
   Plus,
@@ -52,7 +53,7 @@ export const ProcurementScreen: React.FC = () => {
   const canSuppliers = hasFeature('procurement.suppliers');
   const canInvoices = hasFeature('procurement.supplier_invoice');
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'receipts' | 'quickPurchases' | 'suppliers' | 'invoices'>(() =>
+  const [activeTab, setActiveTab] = useState<'orders' | 'receipts' | 'returns' | 'quickPurchases' | 'suppliers' | 'invoices'>(() =>
     hasFeature('procurement.purchase_order') ? 'orders' : 'quickPurchases'
   );
   const [quickPurchaseRefreshKey, setQuickPurchaseRefreshKey] = useState(0);
@@ -218,9 +219,12 @@ export const ProcurementScreen: React.FC = () => {
   };
 
   useEffect(() => {
-    const allowed: Array<'orders' | 'receipts' | 'quickPurchases' | 'suppliers' | 'invoices'> = [];
+    const allowed: Array<'orders' | 'receipts' | 'returns' | 'quickPurchases' | 'suppliers' | 'invoices'> = [];
     if (canPo) allowed.push('orders');
-    if (canGrn) allowed.push('receipts');
+    if (canGrn) {
+      allowed.push('receipts');
+      allowed.push('returns');
+    }
     if (canInvoices) allowed.push('invoices');
     if (canSuppliers) allowed.push('suppliers');
     allowed.push('quickPurchases');
@@ -772,10 +776,25 @@ export const ProcurementScreen: React.FC = () => {
               <ShoppingBag className="w-4 h-4" />
               <span>Pembelian Cepat</span>
             </button>
+
+            {canGrn && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('returns')}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 whitespace-nowrap cursor-pointer ${
+                  activeTab === 'returns'
+                    ? 'bg-[#0D9488] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Truck className="w-4 h-4" />
+                <span>Retur Pembelian</span>
+              </button>
+            )}
           </div>
 
           {/* Search Bar */}
-          {activeTab !== 'quickPurchases' && (
+          {activeTab !== 'quickPurchases' && activeTab !== 'returns' && (
           <div className="relative min-w-[260px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -1321,6 +1340,10 @@ export const ProcurementScreen: React.FC = () => {
             onOpenCreate={() => setIsQuickPurchaseOpen(true)}
             refreshTrigger={quickPurchaseRefreshKey}
           />
+        )}
+
+        {activeTab === 'returns' && canGrn && (
+          <PurchaseReturnPanel suppliers={suppliers} goodsReceipts={receipts} />
         )}
         </div>
       </div>

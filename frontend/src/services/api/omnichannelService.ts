@@ -637,4 +637,81 @@ export const omnichannelService = {
     });
     return res.data?.data || res.data;
   },
+
+  // --- Shipping CRUD (Kurir & Tarif Pengiriman) ---
+  async getShippingProviders(params?: { is_active?: boolean; q?: string }): Promise<any[]> {
+    const res: any = await apiClient.get('/omnichannel/shipping/providers', { params });
+    return res.data?.data || res.data || [];
+  },
+
+  async createShippingProvider(payload: {
+    code: string;
+    name: string;
+    service_type?: 'standard' | 'express' | 'same_day' | 'instant';
+    tracking_url_template?: string | null;
+    is_active?: boolean;
+  }): Promise<any> {
+    const res: any = await apiClient.post('/omnichannel/shipping/providers', payload);
+    return res.data?.data || res.data;
+  },
+
+  async updateShippingProvider(
+    id: number,
+    payload: Partial<{
+      code: string;
+      name: string;
+      service_type: 'standard' | 'express' | 'same_day' | 'instant';
+      tracking_url_template: string | null;
+      is_active: boolean;
+    }>
+  ): Promise<any> {
+    const res: any = await apiClient.put(`/omnichannel/shipping/providers/${id}`, payload);
+    return res.data?.data || res.data;
+  },
+
+  async deleteShippingProvider(id: number): Promise<any> {
+    const res: any = await apiClient.delete(`/omnichannel/shipping/providers/${id}`);
+    return res.data?.data || res.data;
+  },
+
+  async getShippingRates(params?: { shipping_provider_id?: number; only_active?: boolean }): Promise<any[]> {
+    const res: any = await apiClient.get('/omnichannel/shipping/rates', { params });
+    return res.data?.data || res.data || [];
+  },
+
+  async createShippingRate(payload: {
+    shipping_provider_id: number;
+    origin_city?: string | null;
+    destination_city?: string | null;
+    rate_type: 'flat' | 'per_kg' | 'per_km';
+    base_rate: number;
+    per_kg_rate?: number;
+    estimated_delivery_days?: string | null;
+    is_active?: boolean;
+  }): Promise<any> {
+    const res: any = await apiClient.post('/omnichannel/shipping/rates', payload);
+    return res.data?.data || res.data;
+  },
+
+  async updateShippingRate(
+    id: number,
+    payload: Partial<{
+      shipping_provider_id: number;
+      origin_city: string | null;
+      destination_city: string | null;
+      rate_type: 'flat' | 'per_kg' | 'per_km';
+      base_rate: number;
+      per_kg_rate: number;
+      estimated_delivery_days: string | null;
+      is_active: boolean;
+    }>
+  ): Promise<any> {
+    const res: any = await apiClient.put(`/omnichannel/shipping/rates/${id}`, payload);
+    return res.data?.data || res.data;
+  },
+
+  async deleteShippingRate(id: number): Promise<any> {
+    const res: any = await apiClient.delete(`/omnichannel/shipping/rates/${id}`);
+    return res.data?.data || res.data;
+  },
 };

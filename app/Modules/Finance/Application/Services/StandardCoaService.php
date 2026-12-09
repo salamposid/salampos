@@ -23,6 +23,7 @@ class StandardCoaService
                 ['code' => '1-1200', 'name' => 'Rekening Bank Operasional', 'type' => 'asset', 'balance' => 'debit'],
                 ['code' => '1-1300', 'name' => 'Piutang Usaha (AR)', 'type' => 'asset', 'balance' => 'debit'],
                 ['code' => '1-1400', 'name' => 'Persediaan Barang Dagang', 'type' => 'asset', 'balance' => 'debit'],
+                ['code' => '1-1500', 'name' => 'Klaim / Kredit Pemasok (Supplier Credit Note)', 'type' => 'asset', 'balance' => 'debit'],
                 
                 // Liabilities (Kewajiban / Utang)
                 ['code' => '2-1100', 'name' => 'Utang Usaha / Pemasok (AP)', 'type' => 'liability', 'balance' => 'credit'],
@@ -71,6 +72,7 @@ class StandardCoaService
                 'tax_payable' => '2-1200',
                 'accounts_receivable' => '1-1300',
                 'accounts_payable' => '2-1100',
+                'supplier_credit_note' => '1-1500',
                 'grni' => '2-1300',
                 'customer_store_credit' => '2-1400',
                 'cash_account' => '1-1100',

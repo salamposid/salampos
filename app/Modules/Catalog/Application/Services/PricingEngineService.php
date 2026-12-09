@@ -73,6 +73,14 @@ class PricingEngineService
         $effectiveCustomerId = $hasTieredPricing ? $customerId : null;
         $effectiveCustomerGroupId = $hasTieredPricing ? $customerGroupId : null;
 
+        if ($effectiveCustomerId && !$effectiveCustomerGroupId) {
+            $effectiveCustomerGroupId = DB::table('customer_group_assignments')
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $effectiveCustomerId)
+                ->value('customer_group_id');
+            $effectiveCustomerGroupId = $effectiveCustomerGroupId ? (int) $effectiveCustomerGroupId : null;
+        }
+
         // Enforce catalog.branch_pricing for Tier 6 (Branch Specific)
         $hasBranchPricing = $entitlements->hasFeature($tenantId, 'catalog.branch_pricing');
         $effectiveBranchId = $hasBranchPricing ? $branchId : null;
@@ -147,13 +155,25 @@ class PricingEngineService
             }
         }
 
-        // Fallback jika tidak ada price list assignment sama sekali, cari item di price_list manapun yang aktif & masih berlaku (CRM-06)
+        // Fallback hanya dari price_list umum (yang tidak diikat ke customer/group/branch khusus) (CRM-06 & Phase 4)
         $now = now();
+        $restrictedPriceListIds = DB::table('price_list_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where(function ($q) {
+                $q->whereNotNull('customer_id')
+                    ->orWhereNotNull('customer_group_id')
+                    ->orWhereNotNull('branch_id')
+                    ->orWhereNotNull('sales_channel_id');
+            })
+            ->pluck('price_list_id')
+            ->all();
+
         $fallbackItem = DB::table('price_list_items')
             ->join('price_lists', 'price_list_items.price_list_id', '=', 'price_lists.id')
             ->where('price_list_items.tenant_id', $tenantId)
             ->where('price_list_items.product_variant_id', $productVariantId)
             ->where('price_lists.is_active', true)
+            ->when(!empty($restrictedPriceListIds), fn ($q) => $q->whereNotIn('price_lists.id', $restrictedPriceListIds))
             ->where(function ($q) use ($now) {
                 $q->whereNull('price_list_items.valid_from')
                     ->orWhere('price_list_items.valid_from', '<=', $now);

@@ -10,6 +10,7 @@ import { usePosStore } from '../../stores/usePosStore';
 import { CustomerSettingsPanel } from './CustomerSettingsPanel';
 import { ResellerApplicationsPanel } from './ResellerApplicationsPanel';
 import { ResellerShareModal } from './ResellerShareModal';
+import { DataImportExportModal } from '../../components/common/DataImportExportModal';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
 import { useExperience } from '../../hooks/useExperience';
 import {
@@ -38,6 +39,7 @@ import {
   Trash2,
   RotateCcw,
   ShieldAlert,
+  FileSpreadsheet,
 } from 'lucide-react';
 
 export const CustomerCrmScreen: React.FC = () => {
@@ -54,6 +56,7 @@ export const CustomerCrmScreen: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isCustomerImportOpen, setIsCustomerImportOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<any | null>(null);
   const [deletingCustomer, setDeletingCustomer] = useState<any | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -456,6 +459,14 @@ export const CustomerCrmScreen: React.FC = () => {
                   </button>
                 )}
                 <button
+                  type="button"
+                  onClick={() => setIsCustomerImportOpen(true)}
+                  className="px-3.5 py-2.5 bg-white border border-slate-200 hover:border-teal-500 text-slate-700 hover:text-teal-700 rounded-xl text-xs font-bold shadow-xs flex items-center space-x-2 transition-all cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 text-teal-600" />
+                  <span>Import / Export CSV</span>
+                </button>
+                <button
                   onClick={openAddModal}
                   className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 flex items-center space-x-2 transition-all cursor-pointer"
                 >
@@ -851,6 +862,14 @@ export const CustomerCrmScreen: React.FC = () => {
           </>
         )}
       </div>
+
+      <DataImportExportModal
+        isOpen={isCustomerImportOpen}
+        onClose={() => setIsCustomerImportOpen(false)}
+        entity="customers"
+        title="Import / Export Pelanggan"
+        onImportCompleted={loadData}
+      />
 
       {/* Modal Add / Edit Customer */}
       {isAddModalOpen && (

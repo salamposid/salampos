@@ -27,6 +27,7 @@ export const ProductCatalogGrid: React.FC = () => {
     lastSale,
     activeBranchId,
     activeWarehouseId,
+    customerId,
     allowNegativeStock,
     stockWarning,
     setStockWarning,
@@ -63,7 +64,8 @@ export const ProductCatalogGrid: React.FC = () => {
     try {
       const items = await catalogService.syncPosProducts(
         activeBranchId && activeBranchId > 0 ? activeBranchId : undefined,
-        activeWarehouseId
+        activeWarehouseId,
+        customerId
       );
       if (items && items.length > 0) {
         setProducts(items);
@@ -84,7 +86,7 @@ export const ProductCatalogGrid: React.FC = () => {
 
   useEffect(() => {
     loadProducts(true);
-  }, [activeBranchId, activeWarehouseId]);
+  }, [activeBranchId, activeWarehouseId, customerId]);
 
   useEffect(() => {
     if (!lastSale?.invoice_number) return;
@@ -149,7 +151,8 @@ export const ProductCatalogGrid: React.FC = () => {
     const found = await catalogService.lookupLocalBarcode(
       query,
       activeBranchId && activeBranchId > 0 ? activeBranchId : undefined,
-      activeWarehouseId
+      activeWarehouseId,
+      customerId
     );
     const duration = (performance.now() - startTime).toFixed(1);
 

@@ -5,6 +5,7 @@ namespace App\Modules\Procurement\Http\Controllers;
 use App\Core\Api\ApiResponse;
 use App\Modules\Procurement\Application\Services\GoodsReceiptService;
 use App\Modules\Procurement\Application\Services\PurchaseOrderService;
+use App\Modules\Procurement\Application\Services\PurchaseReturnService;
 use App\Modules\Procurement\Application\Services\SupplierInvoiceService;
 use App\Modules\Procurement\Domain\Models\GoodsReceipt;
 use App\Modules\Procurement\Domain\Models\PurchaseOrder;
@@ -22,7 +23,8 @@ class ProcurementController
     public function __construct(
         protected PurchaseOrderService $poService,
         protected GoodsReceiptService $grService,
-        protected SupplierInvoiceService $invoiceService
+        protected SupplierInvoiceService $invoiceService,
+        protected PurchaseReturnService $returnService
     ) {}
 
     /**
@@ -631,6 +633,132 @@ class ProcurementController
         }
 
         return $branchId;
+    }
+
+    /**
+     * Daftar Retur Pembelian (Purchase Returns)
+     * GET /api/v2/procurement/returns
+     */
+    public function returns(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $scope = $this->resolveBranchScope(
+            $request,
+            $tenantId,
+            $request->header('X-Branch-ID') ?? $request->query('branch_id')
+        );
+
+        $returns = $this->returnService->listReturns(
+            tenantId: $tenantId,
+            branchId: $scope['branch_id'],
+            allowedBranchIds: $scope['allowed_branch_ids'],
+            supplierId: $request->query('supplier_id') ? (int) $request->query('supplier_id') : null,
+            status: $request->query('status')
+        );
+
+        return ApiResponse::success($returns, 'Daftar retur pembelian.');
+    }
+
+    /**
+     * Buat Retur Pembelian Baru
+     * POST /api/v2/procurement/returns
+     */
+    public function storeReturn(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'supplier_id' => ['required', 'integer'],
+            'warehouse_id' => ['required', 'integer'],
+            'goods_receipt_id' => ['nullable', 'integer'],
+            'return_date' => ['nullable', 'date'],
+            'reason' => ['nullable', 'string', 'max:255'],
+            'items' => ['required', 'array', 'min:1'],
+            'items.*.product_variant_id' => ['required', 'integer'],
+            'items.*.quantity' => ['required', 'numeric', 'min:0.0001'],
+            'items.*.unit_cost' => ['nullable', 'numeric', 'min:0'],
+            'items.*.reason' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $tenantId = $this->resolveTenantId($request);
+        $branchId = $this->resolveBranchId($request, $tenantId);
+        $user = $request->user();
+
+        if ($user && !$user->canAccessWarehouse((int) $validated['warehouse_id'], $branchId, $tenantId)) {
+            return ApiResponse::error('Akses Gudang Ditolak', 'Anda tidak memiliki akses ke gudang yang dipilih.', 403, 'ERR_FORBIDDEN_WAREHOUSE_ACCESS');
+        }
+
+        try {
+            $ret = $this->returnService->createPurchaseReturn(
+                tenantId: $tenantId,
+                branchId: $branchId,
+                warehouseId: (int) $validated['warehouse_id'],
+                supplierId: (int) $validated['supplier_id'],
+                items: $validated['items'],
+                goodsReceiptId: isset($validated['goods_receipt_id']) ? (int) $validated['goods_receipt_id'] : null,
+                returnDate: $validated['return_date'] ?? null,
+                reason: $validated['reason'] ?? null,
+                userId: $user?->id
+            );
+        } catch (\RuntimeException|\InvalidArgumentException $e) {
+            return ApiResponse::error('Gagal Membuat Retur Pembelian', $e->getMessage(), 422, 'ERR_PURCHASE_RETURN_CREATE_FAILED');
+        }
+
+        return ApiResponse::success($ret, 'Draft retur pembelian berhasil dibuat.', Response::HTTP_CREATED);
+    }
+
+    public function approveReturn(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        try {
+            $ret = $this->returnService->approvePurchaseReturn($tenantId, $id, $user?->id);
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Menyetujui Retur Pembelian', $e->getMessage(), 422, 'ERR_PURCHASE_RETURN_APPROVE_FAILED');
+        }
+
+        return ApiResponse::success($ret, 'Retur pembelian berhasil disetujui.');
+    }
+
+    public function completeReturn(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        try {
+            $ret = $this->returnService->completePurchaseReturn($tenantId, $id, $user?->id);
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return ApiResponse::error('Stok Tidak Mencukupi', collect($e->errors())->flatten()->first() ?: $e->getMessage(), 422, 'ERR_INSUFFICIENT_STOCK');
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Menyelesaikan Retur Pembelian', $e->getMessage(), 422, 'ERR_PURCHASE_RETURN_COMPLETE_FAILED');
+        }
+
+        return ApiResponse::success($ret, 'Retur pembelian selesai: stok dikurangi dan akuntansi diperbarui.');
+    }
+
+    public function cancelReturn(Request $request, int $id): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+
+        try {
+            $ret = $this->returnService->cancelPurchaseReturn($tenantId, $id, $user?->id);
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error('Gagal Membatalkan Retur Pembelian', $e->getMessage(), 422, 'ERR_PURCHASE_RETURN_CANCEL_FAILED');
+        }
+
+        return ApiResponse::success($ret, 'Retur pembelian dibatalkan.');
+    }
+
+    public function creditNotes(Request $request): JsonResponse
+    {
+        $tenantId = $this->resolveTenantId($request);
+        $notes = $this->returnService->listCreditNotes(
+            tenantId: $tenantId,
+            supplierId: $request->query('supplier_id') ? (int) $request->query('supplier_id') : null,
+            status: $request->query('status')
+        );
+
+        return ApiResponse::success($notes, 'Daftar nota kredit pemasok.');
     }
 
     /**
