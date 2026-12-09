@@ -208,12 +208,7 @@ class SalesReturnService
             }
 
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = SalesReturn::withoutGlobalScopes()
-                ->withTrashed()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-            $returnNumber = sprintf('RET-%s-%04d', $dateStr, $countToday);
+            $returnNumber = \App\Core\Support\DocumentSequence::next($tenantId, 'sales_returns', 'return_number', "RET-{$dateStr}-", 4);
 
             $salesReturn = SalesReturn::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
@@ -369,7 +364,7 @@ class SalesReturnService
             $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
 
             if ($cashRefund > 0.0001) {
-                $refundNumber = sprintf('REF-%s-%04d', $dateStr, $countToday);
+                $refundNumber = \App\Core\Support\DocumentSequence::next($tenantId, 'payment_refunds', 'refund_number', "REF-{$dateStr}-", 4);
                 PaymentRefund::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
                     'sale_id' => $sale->id,

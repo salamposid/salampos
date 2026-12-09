@@ -850,7 +850,7 @@ class TenantReportsController extends Controller
 
         return [
             'title' => 'Penjualan per Produk & Laba Kotor',
-            'subtitle' => 'Volume penjualan, omzet, HPP (FIFO), dan margin kotor per produk',
+            'subtitle' => 'Volume penjualan, omzet, HPP (Moving Average), dan margin kotor per produk',
             'total_rows' => $totalVariants,
             'kpis' => [
                 ['label' => 'Varian Terjual', 'value' => $totalVariants, 'format' => 'number'],
@@ -1058,7 +1058,7 @@ class TenantReportsController extends Controller
         })->values()->all();
 
         return [
-            'title' => 'Valuasi Nilai Aset Stok per Gudang (FIFO)',
+            'title' => 'Valuasi Nilai Aset Stok per Gudang (Moving Average)',
             'subtitle' => 'Nilai rupiah modal barang yang tersimpan di setiap gudang saat ini',
             'kpis' => [
                 ['label' => 'Total Baris SKU', 'value' => count($rows), 'format' => 'number'],
@@ -1655,7 +1655,7 @@ class TenantReportsController extends Controller
             ['section' => 'Pendapatan', 'item' => 'Penjualan Kotor (Gross Sales)', 'amount' => round($grossSales, 2)],
             ['section' => 'Pendapatan', 'item' => 'Potongan Diskon Penjualan (-)', 'amount' => round(-$discounts, 2)],
             ['section' => 'Pendapatan', 'item' => 'Penjualan Bersih (Net Sales)', 'amount' => round($netSales, 2)],
-            ['section' => 'Harga Pokok', 'item' => 'Harga Pokok Penjualan (HPP FIFO) (-)', 'amount' => round(-$cogs, 2)],
+            ['section' => 'Harga Pokok', 'item' => 'Harga Pokok Penjualan (HPP Moving Average) (-)', 'amount' => round(-$cogs, 2)],
             ['section' => 'Laba Kotor', 'item' => 'Laba Kotor Usaha', 'amount' => round($grossProfit, 2)],
             ['section' => 'Beban Usaha', 'item' => 'Total Biaya Operasional (Expenses) (-)', 'amount' => round(-$opex, 2)],
             ['section' => 'Laba Bersih', 'item' => 'Laba / Rugi Bersih Operasional', 'amount' => round($netProfit, 2)],
@@ -1663,7 +1663,7 @@ class TenantReportsController extends Controller
 
         return [
             'title' => 'Ringkasan Laba Rugi Toko (SAK EMKM)',
-            'subtitle' => 'Ikhtisar pendapatan bersih, HPP FIFO, biaya operasional, dan laba bersih',
+            'subtitle' => 'Ikhtisar pendapatan bersih, HPP Moving Average, biaya operasional, dan laba bersih',
             'kpis' => [
                 ['label' => 'Penjualan Bersih', 'value' => round($netSales, 2), 'format' => 'currency'],
                 ['label' => 'Laba Kotor', 'value' => round($grossProfit, 2), 'format' => 'currency'],

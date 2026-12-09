@@ -58,6 +58,54 @@ interface ExperienceState {
 let inFlightResync: Promise<ExperienceConfiguration | null> | null = null;
 let lastResyncTimestamp = 0;
 const RESYNC_THROTTLE_MS = 3000;
+const EML_CACHE_PREFIX = 'salampos_eml_config_v1';
+
+function getEmlCacheKey(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const posCtx = usePosStore.getState().persistenceContext;
+    if (posCtx && posCtx.tenantId > 0 && posCtx.userId > 0) {
+      return `${EML_CACHE_PREFIX}_${posCtx.tenantId}_${posCtx.userId}`;
+    }
+    const rawUser = window.localStorage.getItem('salampos_user') || window.localStorage.getItem('salampos_platform_user');
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const tId = Number(parsed?.tenant_id ?? parsed?.active_tenant_id ?? 0);
+      const uId = Number(parsed?.id ?? 0);
+      if (tId > 0 && uId > 0) {
+        return `${EML_CACHE_PREFIX}_${tId}_${uId}`;
+      }
+    }
+  } catch {
+    // Abaikan error parsing cache
+  }
+  return null;
+}
+
+function saveCachedExperienceConfig(config: ExperienceConfiguration): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = getEmlCacheKey();
+    if (key) {
+      window.localStorage.setItem(key, JSON.stringify(config));
+    }
+  } catch {
+    // Abaikan quota storage error
+  }
+}
+
+function loadCachedExperienceConfig(): ExperienceConfiguration | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const key = getEmlCacheKey();
+    if (!key) return null;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    return JSON.parse(raw) as ExperienceConfiguration;
+  } catch {
+    return null;
+  }
+}
 
 export const useExperienceStore = create<ExperienceState>((set, get) => ({
   config: null,
@@ -70,14 +118,20 @@ export const useExperienceStore = create<ExperienceState>((set, get) => ({
     try {
       const config = await experienceService.getConfiguration();
       applyUserPreferencesToDom(config?.user_preferences);
+      saveCachedExperienceConfig(config);
       set({ config, isLoading: false, error: null });
       return config;
     } catch (err: any) {
+      const cached = get().config ?? loadCachedExperienceConfig();
+      if (cached) {
+        applyUserPreferencesToDom(cached.user_preferences);
+      }
       set({
+        config: cached,
         isLoading: false,
-        error: err?.response?.data?.detail || err?.response?.data?.message || 'Gagal memuat konfigurasi pengalaman.',
+        error: cached ? null : (err?.response?.data?.detail || err?.response?.data?.message || 'Gagal memuat konfigurasi pengalaman.'),
       });
-      return null;
+      return cached;
     }
   },
 

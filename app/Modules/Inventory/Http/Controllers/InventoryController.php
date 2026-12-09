@@ -631,6 +631,44 @@ class InventoryController
                 'is_default' => $isDefault,
                 'status' => $validated['status'],
             ]);
+
+            if ($targetBranchId !== null && $targetBranchId > 0) {
+                if ($isDefault) {
+                    DB::table('branch_warehouse')
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $targetBranchId)
+                        ->where('warehouse_id', '!=', $id)
+                        ->lockForUpdate()
+                        ->update(['is_default' => false, 'updated_at' => now()]);
+                }
+
+                $bwStatus = $validated['status'] === 'inactive' ? 'inactive' : 'active';
+                $existingBw = DB::table('branch_warehouse')
+                    ->where('tenant_id', $tenantId)
+                    ->where('branch_id', $targetBranchId)
+                    ->where('warehouse_id', $id)
+                    ->first();
+
+                if ($existingBw) {
+                    DB::table('branch_warehouse')
+                        ->where('id', $existingBw->id)
+                        ->update([
+                            'is_default' => $isDefault,
+                            'status' => $bwStatus,
+                            'updated_at' => now(),
+                        ]);
+                } else {
+                    DB::table('branch_warehouse')->insert([
+                        'tenant_id' => $tenantId,
+                        'branch_id' => $targetBranchId,
+                        'warehouse_id' => $id,
+                        'is_default' => $isDefault,
+                        'status' => $bwStatus,
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+                }
+            }
         });
 
         return ApiResponse::success($warehouse->fresh(), 'Data gudang berhasil diperbarui.');
@@ -1011,12 +1049,22 @@ class InventoryController
             (int) $validated['source_warehouse_id'],
             'asal'
         );
-        $destWarehouse = $this->resolveAccessibleActiveWarehouse(
-            $request,
-            $tenantId,
-            (int) $validated['destination_warehouse_id'],
-            'tujuan'
-        );
+
+        // Gudang tujuan cukup aktif dan milik tenant yang sama agar manajer cabang dapat mengirim transfer lintas cabang (AUD3-MED-04)
+        $destWarehouse = Warehouse::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->where('id', (int) $validated['destination_warehouse_id'])
+            ->where('status', 'active')
+            ->first();
+
+        if (!$destWarehouse) {
+            return ApiResponse::error(
+                title: 'Gudang Tujuan Tidak Valid',
+                message: 'Gudang tujuan tidak ditemukan atau tidak aktif pada tenant ini.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_INVALID_DEST_WAREHOUSE'
+            );
+        }
 
         $transfer = $this->inventoryService->createStockTransfer(
             tenantId: $tenantId,

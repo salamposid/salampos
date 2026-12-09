@@ -627,6 +627,21 @@ class OmnichannelOrderService
             $order->status = 'cancelled';
             $order->save();
 
+            // Tulis Domain Event Pembatalan ke Transactional Outbox (AUD3-MED-05)
+            $envelope = EventEnvelope::create(
+                eventType: 'omnichannel.order.cancelled',
+                aggregateType: 'SalesOrder',
+                aggregateId: $order->id,
+                tenantId: $tenantId,
+                branchId: $order->branch_id ? (int) $order->branch_id : null,
+                data: [
+                    'sales_order_id' => $order->id,
+                    'order_number' => $order->order_number,
+                    'cancelled_at' => now()->toIso8601String(),
+                ]
+            );
+            $this->outboxService->record($envelope);
+
             return $order;
         });
     }

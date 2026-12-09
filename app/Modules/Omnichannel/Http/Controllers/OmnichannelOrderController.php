@@ -183,11 +183,37 @@ class OmnichannelOrderController extends Controller
     public function cancelOrder(Request $request, int $id): JsonResponse
     {
         $tenantId = $this->resolveTenantId($request);
+        $user = $request->user();
+        $role = strtolower((string) ($user?->role ?? 'cashier'));
+        $isManager = in_array($role, ['owner', 'admin', 'super_admin', 'supervisor', 'finance'], true);
+        if (!$isManager) {
+            $settings = $this->readOmnichannelSettings($tenantId);
+            $designatedIds = array_map('intval', $settings['designated_user_ids'] ?? []);
+            $isHandler = $settings['cashier_handler_mode'] === 'all_cashiers'
+                || in_array((int) ($user?->id ?? 0), $designatedIds, true);
+            if (!$isHandler) {
+                return ApiResponse::error(
+                    title: 'Akses Ditolak',
+                    message: 'Anda tidak memiliki izin untuk membatalkan pesanan online.',
+                    statusCode: 403,
+                    errorCode: 'ERR_FORBIDDEN'
+                );
+            }
+        }
 
-        $order = $this->orderService->cancelOrder(
-            tenantId: $tenantId,
-            orderId: $id
-        );
+        try {
+            $order = $this->orderService->cancelOrder(
+                tenantId: $tenantId,
+                orderId: $id
+            );
+        } catch (\RuntimeException $e) {
+            return ApiResponse::error(
+                title: 'Gagal Membatalkan Pesanan',
+                message: $e->getMessage(),
+                statusCode: 422,
+                errorCode: 'ERR_ORDER_CANCEL_FAILED'
+            );
+        }
 
         return ApiResponse::success($order, 'Pesanan online berhasil dibatalkan dan reservasi stok dilepaskan.');
     }
@@ -1204,6 +1230,84 @@ class OmnichannelOrderController extends Controller
                 $order->notes = trim(($order->notes ?? '') . $extraNote, ' |');
             }
             $order->save();
+
+            // Catat/perbarui fulfillment & shipment terstruktur jika status shipped/delivered atau ada nomor resi (AUD3-MED-05)
+            $waybill = trim((string) ($validated['tracking_number'] ?? ''));
+            if (in_array($nextStatus, ['shipped', 'delivered'], true) || $waybill !== '') {
+                $providerId = (int) ($order->shipping_provider_id ?: DB::table('shipping_providers')
+                    ->where('tenant_id', $tenantId)
+                    ->where('is_active', true)
+                    ->orderBy('id')
+                    ->value('id'));
+
+                if ($providerId > 0) {
+                    $warehouseId = (int) (DB::table('warehouses')
+                        ->where('tenant_id', $tenantId)
+                        ->where('branch_id', $order->branch_id)
+                        ->where('status', 'active')
+                        ->orderByDesc('is_default')
+                        ->value('id') ?: DB::table('warehouses')->where('tenant_id', $tenantId)->where('status', 'active')->value('id'));
+
+                    if ($warehouseId > 0) {
+                        $fulfillment = DB::table('order_fulfillments')
+                            ->where('tenant_id', $tenantId)
+                            ->where('sales_order_id', $order->id)
+                            ->first();
+
+                        if (!$fulfillment) {
+                            $fulfillmentId = DB::table('order_fulfillments')->insertGetId([
+                                'tenant_id' => $tenantId,
+                                'sales_order_id' => $order->id,
+                                'warehouse_id' => $warehouseId,
+                                'fulfillment_number' => 'FUL-' . $order->order_number,
+                                'status' => $nextStatus === 'delivered' ? 'delivered' : 'shipped',
+                                'packed_at' => now(),
+                                'shipped_at' => $nextStatus === 'shipped' ? now() : null,
+                                'created_at' => now(),
+                                'updated_at' => now(),
+                            ]);
+                        } else {
+                            $fulfillmentId = (int) $fulfillment->id;
+                            DB::table('order_fulfillments')->where('id', $fulfillmentId)->update([
+                                'status' => $nextStatus === 'delivered' ? 'delivered' : 'shipped',
+                                'shipped_at' => $fulfillment->shipped_at ?: ($nextStatus === 'shipped' ? now() : null),
+                                'updated_at' => now(),
+                            ]);
+                        }
+
+                        $shipStatus = $nextStatus === 'delivered' ? 'delivered' : 'in_transit';
+                        $existingShip = DB::table('shipments')
+                            ->where('tenant_id', $tenantId)
+                            ->where('order_fulfillment_id', $fulfillmentId)
+                            ->first();
+
+                        if ($existingShip) {
+                            DB::table('shipments')->where('id', $existingShip->id)->update([
+                                'waybill_number' => $waybill !== '' ? $waybill : $existingShip->waybill_number,
+                                'status' => $shipStatus,
+                                'shipped_date' => $existingShip->shipped_date ?: now(),
+                                'delivered_date' => $nextStatus === 'delivered' ? now() : $existingShip->delivered_date,
+                                'updated_at' => now(),
+                            ]);
+                        } else {
+                            DB::table('shipments')->insert([
+                                'tenant_id' => $tenantId,
+                                'order_fulfillment_id' => $fulfillmentId,
+                                'shipping_provider_id' => $providerId,
+                                'waybill_number' => $waybill !== '' ? $waybill : 'RESI-' . $order->order_number,
+                                'shipping_cost_actual' => (float) ($order->shipping_cost ?? 0),
+                                'status' => $shipStatus,
+                                'shipped_date' => now(),
+                                'delivered_date' => $nextStatus === 'delivered' ? now() : null,
+                                'receiver_name' => $order->customer_name,
+                                'notes' => !empty($validated['courier_name']) ? "Kurir: {$validated['courier_name']}" : null,
+                                'created_at' => now(),
+                                'updated_at' => now(),
+                            ]);
+                        }
+                    }
+                }
+            }
 
             return $order;
         }, 5);

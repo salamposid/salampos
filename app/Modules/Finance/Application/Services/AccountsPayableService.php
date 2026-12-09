@@ -47,12 +47,7 @@ class AccountsPayableService
             $referenceDoc
         ) {
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = Payable::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-
-            $apNumber = sprintf('AP-%s-%04d', $dateStr, $countToday);
+            $apNumber = \App\Core\Support\DocumentSequence::next($tenantId, 'payables', 'payable_number', "AP-{$dateStr}-", 4);
             $finalDueDate = $dueDate ? Carbon::parse($dueDate)->toDateString() : Carbon::now()->addDays(30)->toDateString();
 
             return Payable::withoutGlobalScopes()->create([
@@ -117,8 +112,11 @@ class AccountsPayableService
             }
 
             $newPaid = (float) $payable->paid_amount + $amount;
-            $newRemaining = max(0.0, $currentRemaining - $amount);
-            $newStatus = ($newRemaining <= 0) ? 'paid' : 'partially_paid';
+            $newRemaining = max(0.0, round($currentRemaining - $amount, 4));
+            $newStatus = ($newRemaining <= 0.009) ? 'paid' : 'partially_paid';
+            if ($newStatus === 'paid') {
+                $newRemaining = 0.0;
+            }
 
             $payable->paid_amount = $newPaid;
             $payable->remaining_amount = $newRemaining;

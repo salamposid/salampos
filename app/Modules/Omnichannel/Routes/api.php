@@ -15,7 +15,7 @@ Route::get('/public/store/{slug}/orders/{orderNumber}', [PublicStorefrontControl
 Route::post('/public/store/{slug}/orders/{orderNumber}/payment-proof', [PublicStorefrontController::class, 'uploadPaymentProof'])->middleware('throttle:15,1');
 
 // Webhook Marketplace (Shopee, Tokopedia, TikTok Shop, WhatsApp)
-Route::post('/webhooks/{channelCode}', [OmnichannelOrderController::class, 'handleWebhook']);
+Route::post('/webhooks/{channelCode}', [OmnichannelOrderController::class, 'handleWebhook'])->middleware('throttle:60,1');
 
 Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::middleware('feature:omnichannel.order_queue')->group(function () {

@@ -181,17 +181,10 @@ class GeneralLedgerService
                 ]);
             }
 
-            // 3. Generate Nomor Jurnal secara atomik
+            // 3. Generate Nomor Jurnal secara atomik (aman pada baris kosong awal hari & paralel)
             $dateStr = $date->format('Ymd');
             $prefix = sprintf('JRN-%s-%02d-', $dateStr, $branchId ?? 0);
-            $lastNumber = JournalEntry::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('entry_number', 'like', $prefix . '%')
-                ->orderByDesc('id')
-                ->lockForUpdate()
-                ->value('entry_number');
-            $nextSeq = $lastNumber ? ((int) substr((string) $lastNumber, strlen($prefix)) + 1) : 1;
-            $entryNumber = $prefix . sprintf('%05d', $nextSeq);
+            $entryNumber = \App\Core\Support\DocumentSequence::next($tenantId, 'journal_entries', 'entry_number', $prefix, 5);
 
             // 4. Buat Header Jurnal (JournalEntry) — dengan recovery duplicate-key untuk request konkuren (FIN-02)
             try {

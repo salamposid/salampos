@@ -43,12 +43,7 @@ class AccountsReceivableService
 
         return DB::transaction(function () use ($tenantId, $branchId, $customerId, $sale, $unpaid, $dueDate) {
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = Receivable::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-
-            $arNumber = sprintf('AR-%s-%04d', $dateStr, $countToday);
+            $arNumber = \App\Core\Support\DocumentSequence::next($tenantId, 'receivables', 'receivable_number', "AR-{$dateStr}-", 4);
             $finalDueDate = $dueDate ? Carbon::parse($dueDate)->toDateString() : Carbon::now()->addDays(30)->toDateString();
 
             $receivable = Receivable::withoutGlobalScopes()->create([
@@ -208,14 +203,9 @@ class AccountsReceivableService
                 }
             }
 
-            // 1. Catat ke Tabel Payments & Allocations
+            // 1. Catat ke Tabel Payments & Allocations (atomic sequence)
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = Payment::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-
-            $payNumber = sprintf('PAY-AR-%s-%04d', $dateStr, $countToday);
+            $payNumber = \App\Core\Support\DocumentSequence::next($tenantId, 'payments', 'payment_number', "PAY-AR-{$dateStr}-", 4);
 
             $payment = Payment::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
