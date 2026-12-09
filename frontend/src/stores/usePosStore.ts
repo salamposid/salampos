@@ -81,6 +81,8 @@ interface PosState {
   customerRecipients: any[];
   redeemedPoints: number;
   pointsDiscount: number;
+  approvalRequestNumber: string | null;
+  setApprovalRequestNumber: (reqNum: string | null) => void;
   disableRounding: boolean;
   setDisableRounding: (disable: boolean) => void;
   activeBranchId: number;
@@ -229,6 +231,8 @@ export const usePosStore = create<PosState>((set, get) => ({
   enableRecipients: getEffectiveRecipientMode() !== 'off',
   redeemedPoints: 0,
   pointsDiscount: 0,
+  approvalRequestNumber: null,
+  setApprovalRequestNumber: (reqNum) => set({ approvalRequestNumber: reqNum }),
   disableRounding: false,
   setDisableRounding: (disable) => set({ disableRounding: disable }),
   activeBranchId: initialActiveBranch.id,
@@ -522,6 +526,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       orderNote: '',
       redeemedPoints: 0,
       pointsDiscount: 0,
+      approvalRequestNumber: null,
     });
     return true;
   },
@@ -541,6 +546,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         recipientNotes: keepRecipient ? order.recipientNotes || '' : '',
         customerRecipients: [],
         orderNote: order.orderNote || '',
+        approvalRequestNumber: null,
         heldOrders: heldOrders.filter((o) => o.id !== orderId),
         isHeldOrdersModalOpen: false,
       });
@@ -567,7 +573,10 @@ export const usePosStore = create<PosState>((set, get) => ({
         discount_amount: itemDisc,
       };
     });
-    set({ cart: updated });
+    set({
+      cart: updated,
+      ...(discountAmount <= 0 ? { approvalRequestNumber: null } : {}),
+    });
   },
 
   addItem: (product) => {
@@ -692,6 +701,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       orderNote: '',
       redeemedPoints: 0,
       pointsDiscount: 0,
+      approvalRequestNumber: null,
       disableRounding: false,
     }),
 

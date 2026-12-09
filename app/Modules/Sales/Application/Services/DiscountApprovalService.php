@@ -121,7 +121,8 @@ class DiscountApprovalService
         float $thresholdAmount,
         string $reason,
         string $status = 'approved',
-        ?int $respondedBy = null
+        ?int $respondedBy = null,
+        string $sourceType = 'discount'
     ): ApprovalRequest {
         $dateStr = Carbon::now()->format('Ymd');
         $countToday = ApprovalRequest::withoutGlobalScopes()
@@ -134,7 +135,7 @@ class DiscountApprovalService
             'tenant_id' => $tenantId,
             'branch_id' => $branchId,
             'request_number' => $requestNumber,
-            'source_type' => 'discount',
+            'source_type' => $sourceType,
             'action_requested' => $actionRequested,
             'threshold_amount' => $thresholdAmount,
             'reason' => $reason,

@@ -460,12 +460,25 @@ class GeneralLedgerService
             $account->save();
 
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = FinancialTransaction::withoutGlobalScopes()
+            $ftxPrefix = "FTX-{$dateStr}-";
+            $lastTrx = FinancialTransaction::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-
-            $trxNumber = sprintf('FTX-%s-%04d', $dateStr, $countToday);
+                ->where('transaction_number', 'like', $ftxPrefix . '%')
+                ->lockForUpdate()
+                ->orderByDesc('id')
+                ->value('transaction_number');
+            $nextSeq = $lastTrx ? ((int) substr((string) $lastTrx, strlen($ftxPrefix)) + 1) : 1;
+            $trxNumber = sprintf('%s%04d', $ftxPrefix, $nextSeq);
+            while (
+                FinancialTransaction::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('transaction_number', $trxNumber)
+                    ->lockForUpdate()
+                    ->exists()
+            ) {
+                $nextSeq++;
+                $trxNumber = sprintf('%s%04d', $ftxPrefix, $nextSeq);
+            }
 
             return FinancialTransaction::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,

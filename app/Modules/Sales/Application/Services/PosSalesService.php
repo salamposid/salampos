@@ -22,6 +22,7 @@ use App\Modules\Sales\Domain\Models\SaleItem;
 use App\Core\Api\ApiResponse;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use App\Modules\Tax\Application\Services\TransactionCalculationPipeline;
+use Carbon\CarbonInterface;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
 use Illuminate\Database\QueryException;
@@ -199,13 +200,16 @@ class PosSalesService
                 }
 
                 $catalogPrice = $this->resolveAuthoritativeUnitPrice($tenantId, $branchId, $variantId, $qty, $unitId, $customerId);
-                if ($catalogPrice !== null) {
-                    $itemRow['unit_price'] = $catalogPrice;
-                } elseif ((float) ($itemRow['unit_price'] ?? 0) <= 0) {
+                if ($catalogPrice === null || $catalogPrice <= 0) {
                     throw ValidationException::withMessages([
-                        'items' => ['Harga jual produk tidak valid (harus lebih besar dari 0).'],
+                        'items' => ["Harga jual produk varian #{$variantId} belum dikonfigurasi atau tidak valid (harus lebih besar dari 0)."],
                     ]);
                 }
+                $itemRow['unit_price'] = $catalogPrice;
+            } else {
+                throw ValidationException::withMessages([
+                    'items' => ['Setiap item transaksi wajib memiliki product_variant_id yang valid.'],
+                ]);
             }
         }
         unset($itemRow);
@@ -224,6 +228,7 @@ class PosSalesService
 
         // 2b. Enforcement aturan persetujuan diskon (DiscountApprovalService) di sisi server
         $consumedApprovalId = null;
+        $approvalNumber = null;
         $manualDiscountAmount = max(0.0, round((float) ($calcResult['discount_total'] ?? 0.0) - $pointDiscountAmount, 2));
         if ($manualDiscountAmount > 0 && !$this->isShiftSupervisorAuthorized($tenantId, $branchId, $userId)) {
             $approvalEval = app(DiscountApprovalService::class)->checkRequiresApproval(
@@ -242,6 +247,10 @@ class PosSalesService
                         ->where('request_number', $approvalNumber)
                         ->where('action_requested', 'manual_discount')
                         ->where('status', 'approved')
+                        ->where('requested_by', $userId)
+                        ->where(function ($q) use ($branchId) {
+                            $q->whereNull('branch_id')->orWhere('branch_id', $branchId);
+                        })
                         ->whereNull('source_id')
                         ->where('created_at', '>=', Carbon::now()->subHour())
                         ->first()
@@ -253,6 +262,20 @@ class PosSalesService
                         message: $approvalEval['message'] ?? 'Diskon melebihi batas wewenang kasir dan memerlukan otorisasi PIN Supervisor.',
                         statusCode: HttpResponse::HTTP_FORBIDDEN,
                         errorCode: 'DISCOUNT_APPROVAL_REQUIRED'
+                    ));
+                }
+
+                $subtotalForApproval = (float) ($calcResult['subtotal'] ?? 0.0);
+                $approvedLimit = $approvalRecord->source_type === 'discount_percent'
+                    ? round(($subtotalForApproval * (float) $approvalRecord->threshold_amount) / 100, 2) + 1.0
+                    : ((float) $approvalRecord->threshold_amount > 0 ? (float) $approvalRecord->threshold_amount + 1.0 : INF);
+
+                if ($manualDiscountAmount > $approvedLimit) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Nominal Diskon Melebihi Otorisasi',
+                        message: 'Nominal diskon transaksi melebihi batas yang disetujui oleh supervisor.',
+                        statusCode: HttpResponse::HTTP_FORBIDDEN,
+                        errorCode: 'DISCOUNT_APPROVAL_EXCEEDED'
                     ));
                 }
 
@@ -362,17 +385,9 @@ class PosSalesService
                 }
             }
 
-            // 3. Generate Nomor Invoice Resmi secara atomik
+            // 3. Generate Nomor Invoice Resmi secara atomik melalui sale_number_sequences
             $dateStr = Carbon::now()->format('Ymd');
-            $prefix = sprintf('INV-%s-%02d-', $dateStr, $branchId);
-            $lastInvoice = Sale::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('invoice_number', 'like', $prefix . '%')
-                ->orderByDesc('id')
-                ->lockForUpdate()
-                ->value('invoice_number');
-            $nextSeq = $lastInvoice ? ((int) substr((string) $lastInvoice, strlen($prefix)) + 1) : 1;
-            $invoiceNumber = $prefix . sprintf('%05d', $nextSeq);
+            $invoiceNumber = $this->generateNextInvoiceNumber($tenantId, $branchId, 'INV', 5);
 
             // 4. Hitung Pembayaran & Evaluasi Kredit Tempo
             $totalTender = 0.0;
@@ -493,6 +508,23 @@ class PosSalesService
             ]);
 
             if ($consumedApprovalId) {
+                $lockedApproval = DB::table('approval_requests')
+                    ->where('id', $consumedApprovalId)
+                    ->where('tenant_id', $tenantId)
+                    ->where('status', 'approved')
+                    ->whereNull('source_id')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$lockedApproval) {
+                    throw new HttpResponseException(ApiResponse::error(
+                        title: 'Otorisasi Diskon Sudah Digunakan',
+                        message: 'Nomor persetujuan diskon ini sudah digunakan pada transaksi lain atau tidak lagi berlaku.',
+                        statusCode: HttpResponse::HTTP_FORBIDDEN,
+                        errorCode: 'DISCOUNT_APPROVAL_REQUIRED'
+                    ));
+                }
+
                 DB::table('approval_requests')
                     ->where('id', $consumedApprovalId)
                     ->where('tenant_id', $tenantId)
@@ -747,7 +779,7 @@ class PosSalesService
             }
 
             try {
-                return DB::transaction($executeTransaction);
+                return DB::transaction($executeTransaction, 5);
             } catch (UniqueConstraintViolationException|QueryException $e) {
                 $sqlState = $e->errorInfo[0] ?? null;
                 $driverCode = (int) ($e->errorInfo[1] ?? 0);
@@ -776,6 +808,109 @@ class PosSalesService
         }
 
         return $runWithIdempotencyRecovery();
+    }
+
+    /**
+     * Generate nomor invoice penjualan secara atomik menggunakan tabel sale_number_sequences.
+     */
+    public function generateNextInvoiceNumber(
+        int $tenantId,
+        int $branchId,
+        string $prefix = 'INV',
+        int $padLength = 5,
+        ?CarbonInterface $date = null
+    ): string {
+        $targetDate = ($date ?? Carbon::now())->copy();
+        $dateKey = $targetDate->format('Ymd');
+        $invoicePrefix = sprintf('%s-%s-%02d-', $prefix, $dateKey, $branchId);
+
+        // Cek tanpa lockForUpdate terlebih dahulu agar tidak menahan gap lock sebelum mengunci branch
+        $exists = DB::table('sale_number_sequences')
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->whereNull('pos_terminal_id')
+            ->where('prefix', $prefix)
+            ->where('date_key', $dateKey)
+            ->exists();
+
+        if (!$exists) {
+            // Kunci baris branch lebih dulu sebelum menyentuh sale_number_sequences (cegah InnoDB 1213 deadlock)
+            DB::table('branches')
+                ->where('tenant_id', $tenantId)
+                ->where('id', $branchId)
+                ->lockForUpdate()
+                ->first();
+
+            $stillMissing = !DB::table('sale_number_sequences')
+                ->where('tenant_id', $tenantId)
+                ->where('branch_id', $branchId)
+                ->whereNull('pos_terminal_id')
+                ->where('prefix', $prefix)
+                ->where('date_key', $dateKey)
+                ->lockForUpdate()
+                ->exists();
+
+            if ($stillMissing) {
+                $now = Carbon::now();
+                DB::table('sale_number_sequences')->insert([
+                    'tenant_id' => $tenantId,
+                    'branch_id' => $branchId,
+                    'pos_terminal_id' => null,
+                    'prefix' => $prefix,
+                    'date_key' => $dateKey,
+                    'current_sequence' => 0,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+            }
+        }
+
+        $seq = DB::table('sale_number_sequences')
+            ->where('tenant_id', $tenantId)
+            ->where('branch_id', $branchId)
+            ->whereNull('pos_terminal_id')
+            ->where('prefix', $prefix)
+            ->where('date_key', $dateKey)
+            ->lockForUpdate()
+            ->first();
+
+        $currentLast = (int) ($seq->current_sequence ?? 0);
+
+        if ($currentLast === 0) {
+            $existingNumbers = Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('invoice_number', 'like', $invoicePrefix . '%')
+                ->pluck('invoice_number');
+
+            foreach ($existingNumbers as $existingNum) {
+                $suffix = substr((string) $existingNum, strlen($invoicePrefix));
+                if (ctype_digit($suffix)) {
+                    $currentLast = max($currentLast, (int) $suffix);
+                }
+            }
+        }
+
+        $next = $currentLast + 1;
+        $candidate = $invoicePrefix . str_pad((string) $next, $padLength, '0', STR_PAD_LEFT);
+
+        while (
+            Sale::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('invoice_number', $candidate)
+                ->exists()
+        ) {
+            $next++;
+            $candidate = $invoicePrefix . str_pad((string) $next, $padLength, '0', STR_PAD_LEFT);
+        }
+
+        DB::table('sale_number_sequences')
+            ->where('id', $seq->id)
+            ->update([
+                'current_sequence' => $next,
+                'updated_at' => Carbon::now(),
+            ]);
+
+        return $candidate;
     }
 
     protected function resolveTenantPaymentMethod(int $tenantId, int $requestedId): ?PaymentMethod

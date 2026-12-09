@@ -392,13 +392,10 @@ class OmnichannelOrderService
                 ->where('status', 'active')
                 ->get();
 
-            // 2. Buat Dokumen Penjualan Resmi (Sale)
+            // 2. Buat Dokumen Penjualan Resmi (Sale) dengan sequence atomik
             $dateStr = Carbon::now()->format('Ymd');
-            $countToday = Sale::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->whereDate('created_at', Carbon::today())
-                ->count() + 1;
-            $invoiceNumber = sprintf('INV-ONL-%s-%02d-%04d', $dateStr, $branchId, $countToday);
+            $invoiceNumber = app(\App\Modules\Sales\Application\Services\PosSalesService::class)
+                ->generateNextInvoiceNumber($tenantId, $branchId, 'INV-ONL', 4);
 
             $effectiveTaxAmount = in_array($taxMode, ['withheld_by_marketplace', 'non_taxable'], true)
                 ? 0.0
@@ -593,7 +590,7 @@ class OmnichannelOrderService
                     'net_payout' => $netPayout,
                 ],
             ];
-        });
+        }, 5);
     }
 
     /**

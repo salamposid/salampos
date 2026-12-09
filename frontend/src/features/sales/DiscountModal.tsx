@@ -11,7 +11,7 @@ interface DiscountModalProps {
 }
 
 export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose }) => {
-  const { getSubtotal, applyOrderDiscount } = usePosStore();
+  const { getSubtotal, applyOrderDiscount, setApprovalRequestNumber } = usePosStore();
   const { hasFeature } = useExperience();
   const canDiscountApproval = hasFeature('pos.discount_approval');
   const subtotal = getSubtotal();
@@ -37,6 +37,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose })
     e.preventDefault();
     const num = parseFloat(value) || 0;
     if (num <= 0) {
+      setApprovalRequestNumber(null);
       applyOrderDiscount(0);
       handleResetAndClose();
       return;
@@ -75,8 +76,8 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose })
         });
 
         if (auth && auth.authorized) {
+          setApprovalRequestNumber(auth.approval_request_number || null);
           applyOrderDiscount(calculatedDiscount);
-          alert(`Diskon disetujui oleh: ${auth.supervisor_name || 'Supervisor'} [No. Dokumen: ${auth.approval_request_number}]`);
           handleResetAndClose();
         } else {
           setErrorMessage('PIN Supervisor salah. Silakan coba lagi.');
@@ -89,6 +90,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({ isOpen, onClose })
       return;
     }
 
+    setApprovalRequestNumber(null);
     applyOrderDiscount(calculatedDiscount);
     handleResetAndClose();
   };

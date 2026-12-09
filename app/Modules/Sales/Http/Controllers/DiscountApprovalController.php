@@ -82,6 +82,7 @@ class DiscountApprovalController
         }
 
         // Catat pengajuan yang telah disetujui supervisor
+        $sourceType = $validated['discount_type'] === 'percent' ? 'discount_percent' : 'discount_amount';
         $approval = $this->approvalService->recordApprovalRequest(
             tenantId: $tenantId,
             branchId: $branchId,
@@ -90,7 +91,8 @@ class DiscountApprovalController
             thresholdAmount: (float) $validated['discount_value'],
             reason: $validated['reason'] ?? 'Otorisasi Diskon Kasir via PIN Supervisor',
             status: 'approved',
-            respondedBy: $auth['supervisor_id']
+            respondedBy: $auth['supervisor_id'],
+            sourceType: $sourceType
         );
 
         return ApiResponse::success([

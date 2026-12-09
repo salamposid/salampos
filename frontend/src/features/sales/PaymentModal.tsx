@@ -59,6 +59,7 @@ export const PaymentModal: React.FC = () => {
     orderNote,
     redeemedPoints,
     pointsDiscount,
+    approvalRequestNumber,
   } = usePosStore();
 
   const { mode: experienceMode } = useExperience();
@@ -317,6 +318,7 @@ export const PaymentModal: React.FC = () => {
       recipient_phone: recipientMode !== 'off' ? recipientPhone || undefined : undefined,
       recipient_notes: recipientMode !== 'off' ? recipientNotes || undefined : undefined,
       redeem_points: redeemedPoints > 0 ? redeemedPoints : undefined,
+      ...(approvalRequestNumber ? { approval_request_number: approvalRequestNumber } : {}),
       order_type: orderType || 'pos',
       disable_rounding: disableRounding,
       table_id: selectedTable ? selectedTable.id : undefined,

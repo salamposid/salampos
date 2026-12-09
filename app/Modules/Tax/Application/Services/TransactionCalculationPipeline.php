@@ -144,7 +144,17 @@ class TransactionCalculationPipeline
             : [];
 
         foreach ($additionalCharges as $charge) {
+            if (!is_array($charge)) {
+                throw ValidationException::withMessages([
+                    'additional_charges' => 'Format biaya tambahan tidak valid.',
+                ]);
+            }
             $amount = (float) ($charge['amount'] ?? 0.0);
+            if ($amount < 0) {
+                throw ValidationException::withMessages([
+                    'additional_charges' => 'Nominal biaya tambahan tidak boleh bernilai negatif.',
+                ]);
+            }
             $totalAdditionalCharges += $amount;
             $typeId = !empty($charge['charge_type_id']) ? (int) $charge['charge_type_id'] : null;
 
@@ -293,8 +303,8 @@ class TransactionCalculationPipeline
     }
 
     /**
-     * Tolak perhitungan bila ada product_variant_id milik tenant lain.
-     * Mencegah harga/pajak transaksi dihitung dari produk toko lain.
+     * Tolak perhitungan bila ada product_variant_id milik tenant lain,
+     * relasi produk tidak valid, atau produk/varian sudah tidak aktif.
      */
     protected function assertVariantsBelongToTenant(int $tenantId, array $items): void
     {
@@ -311,15 +321,33 @@ class TransactionCalculationPipeline
 
         $variantIds = array_values(array_unique($variantIds));
 
-        $ownedCount = DB::table('product_variants')
-            ->where('tenant_id', $tenantId)
-            ->whereIn('id', $variantIds)
-            ->count();
+        $rows = DB::table('product_variants as pv')
+            ->join('products as p', 'p.id', '=', 'pv.product_id')
+            ->where('pv.tenant_id', $tenantId)
+            ->where('p.tenant_id', $tenantId)
+            ->whereIn('pv.id', $variantIds)
+            ->select(
+                'pv.id',
+                'pv.is_active as variant_active',
+                'pv.variant_name',
+                'p.is_active as product_active',
+                'p.product_name'
+            )
+            ->get();
 
-        if ($ownedCount !== count($variantIds)) {
+        if ($rows->count() !== count($variantIds)) {
             throw ValidationException::withMessages([
-                'items' => 'Terdapat produk varian yang bukan milik toko ini.',
+                'items' => 'Terdapat produk varian yang tidak ditemukan atau bukan milik toko ini.',
             ]);
+        }
+
+        foreach ($rows as $row) {
+            if (!(bool) $row->product_active || !(bool) $row->variant_active) {
+                $label = trim((string) $row->product_name . ($row->variant_name ? " ({$row->variant_name})" : ''));
+                throw ValidationException::withMessages([
+                    'items' => "Produk \"{$label}\" sudah tidak aktif dan tidak dapat dijual.",
+                ]);
+            }
         }
     }
 }
