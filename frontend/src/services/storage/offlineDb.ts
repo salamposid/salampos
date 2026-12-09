@@ -1,5 +1,14 @@
 import Dexie, { type Table } from 'dexie';
 
+export interface PosUnitConversion {
+  unit_id: number;
+  unit_name: string;
+  unit_symbol: string;
+  conversion_factor: number;
+  price: number;
+  is_available: boolean;
+}
+
 export interface OfflineProduct {
   id?: number;
   product_variant_id: number;
@@ -13,7 +22,13 @@ export interface OfflineProduct {
   cost_price?: number | null;
   stock_available: number;
   category: string;
+  base_unit_id?: number | null;
+  base_unit_name?: string;
+  base_unit_symbol?: string;
   unit_symbol?: string;
+  unit_conversions?: PosUnitConversion[];
+  unit_barcodes?: Array<{ barcode: string; unit_id: number }>;
+  selected_unit_id?: number | null;
   updated_at?: string;
 }
 

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
 import { useExperience } from '../../hooks/useExperience';
-import { getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
+import { getCachedStoreSettings, getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import { crmService } from '../../services/api/crmService';
 import { ProductCatalogGrid } from './ProductCatalogGrid';
 import { CartSidebar } from './CartSidebar';
@@ -59,7 +59,17 @@ export const PosCashierScreen: React.FC = () => {
   const canFnbTables = hasFeature('pos.fnb_tables');
 
   useEffect(() => {
-    const handleSettingsUpdated = () => setSettingsTick((t) => t + 1);
+    const syncCachedPosPolicy = () => {
+      const cachedPos = getCachedStoreSettings()?.pos_settings;
+      if (cachedPos) {
+        usePosStore.getState().syncStorePosSettings(cachedPos);
+      }
+    };
+    syncCachedPosPolicy();
+    const handleSettingsUpdated = () => {
+      syncCachedPosPolicy();
+      setSettingsTick((t) => t + 1);
+    };
     window.addEventListener('salampos:store-settings-updated', handleSettingsUpdated);
     return () => window.removeEventListener('salampos:store-settings-updated', handleSettingsUpdated);
   }, []);

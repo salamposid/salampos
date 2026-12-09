@@ -62,6 +62,7 @@ import { PlatformNotesScreen } from './features/platform/PlatformNotesScreen';
 import { PlatformDemoEnvironmentScreen } from './features/platform/PlatformDemoEnvironmentScreen';
 
 import { usePosStore } from './stores/usePosStore';
+import { resolveTenantIdFromUser } from './stores/posPersistence';
 import { usePlatformStore, type PlatformTabType } from './stores/usePlatformStore';
 import { useExperienceStore } from './stores/useExperienceStore';
 import {
@@ -338,9 +339,18 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', handleHashSync);
   }, [isAuthChecked, currentUser, setAppContext, setActivePlatformTab, navigateToBusinessTab]);
 
-  // Sinkronkan aturan operasional kasir & konfigurasi EML saat tenant aktif
+  // Sinkronkan aturan operasional kasir, konfigurasi EML, & partisi persistensi POS saat tenant/user aktif
   useEffect(() => {
     if (!isAuthChecked || !currentUser || appContext !== 'tenant') return;
+    const effectiveTenantId =
+      Number(demoSession?.tenant?.id || impersonatedTenant?.id || resolveTenantIdFromUser(currentUser) || 0);
+    const effectiveUserId = Number(currentUser?.id || 0);
+    if (effectiveTenantId > 0 && effectiveUserId > 0) {
+      usePosStore.getState().syncPersistenceContext({
+        tenantId: effectiveTenantId,
+        userId: effectiveUserId,
+      });
+    }
     fetchExperienceConfig();
     storeSettingsService
       .getAll()
@@ -385,8 +395,16 @@ export const App: React.FC = () => {
     localStorage.removeItem('salampos_store_settings');
     localStorage.removeItem('salampos_crm_settings');
     catalogService.clearCache();
-    usePosStore.getState().clearCart();
+    usePosStore.getState().detachSessionState();
     usePosStore.getState().setCachedCustomers([]);
+    const nextTenantId = resolveTenantIdFromUser(user);
+    const nextUserId = Number(user?.id || 0);
+    if (nextTenantId > 0 && nextUserId > 0) {
+      usePosStore.getState().syncPersistenceContext({
+        tenantId: nextTenantId,
+        userId: nextUserId,
+      });
+    }
     setCurrentUser(user);
     setIsLoginModalOpen(false);
     const role = normalizeUserRole(user?.role, user?.email);
@@ -409,7 +427,7 @@ export const App: React.FC = () => {
     localStorage.removeItem('salampos_store_settings');
     localStorage.removeItem('salampos_crm_settings');
     catalogService.clearCache();
-    usePosStore.getState().clearCart();
+    usePosStore.getState().detachSessionState();
     usePosStore.getState().setCachedCustomers([]);
     usePosStore.getState().setActiveBranch(0, 'Cabang Utama');
     useExperienceStore.getState().reset();

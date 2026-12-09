@@ -26,6 +26,11 @@ export const ProductCatalogGrid: React.FC = () => {
     setCatalogViewMode,
     lastSale,
     activeBranchId,
+    activeWarehouseId,
+    allowNegativeStock,
+    stockWarning,
+    setStockWarning,
+    reconcileCartWithCatalog,
   } = usePosStore();
   const { mode: experienceMode } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
@@ -57,10 +62,12 @@ export const ProductCatalogGrid: React.FC = () => {
 
     try {
       const items = await catalogService.syncPosProducts(
-        activeBranchId && activeBranchId > 0 ? activeBranchId : undefined
+        activeBranchId && activeBranchId > 0 ? activeBranchId : undefined,
+        activeWarehouseId
       );
       if (items && items.length > 0) {
         setProducts(items);
+        reconcileCartWithCatalog(items);
       } else if (!hasCached) {
         setProducts([]);
       }
@@ -77,7 +84,7 @@ export const ProductCatalogGrid: React.FC = () => {
 
   useEffect(() => {
     loadProducts(true);
-  }, [activeBranchId]);
+  }, [activeBranchId, activeWarehouseId]);
 
   useEffect(() => {
     if (!lastSale?.invoice_number) return;
@@ -141,12 +148,14 @@ export const ProductCatalogGrid: React.FC = () => {
     // Fast IndexedDB barcode lookup
     const found = await catalogService.lookupLocalBarcode(
       query,
-      activeBranchId && activeBranchId > 0 ? activeBranchId : undefined
+      activeBranchId && activeBranchId > 0 ? activeBranchId : undefined,
+      activeWarehouseId
     );
     const duration = (performance.now() - startTime).toFixed(1);
 
     if (found) {
-      addItem({
+      const result = addItem({
+        product_id: found.product_id,
         product_variant_id: found.product_variant_id,
         product_name: found.product_name,
         variant_name: found.variant_name,
@@ -155,8 +164,18 @@ export const ProductCatalogGrid: React.FC = () => {
         price: Number(found.price),
         stock_available: Number(found.stock_available),
         category: found.category,
+        base_unit_id: found.base_unit_id,
+        base_unit_name: found.base_unit_name,
+        base_unit_symbol: found.base_unit_symbol,
+        unit_symbol: found.unit_symbol,
+        unit_conversions: found.unit_conversions,
+        selected_unit_id: found.selected_unit_id,
       });
-      setScanNotification(`[${duration}ms] "${found.product_name}" ditambahkan ke keranjang.`);
+      if (result.ok) {
+        setScanNotification(`[${duration}ms] "${found.product_name}" ditambahkan ke keranjang.`);
+      } else {
+        setScanNotification(`[${duration}ms] ${result.reason || 'Stok tidak mencukupi.'}`);
+      }
     } else {
       setScanNotification(`[${duration}ms] Barcode "${query}" tidak ditemukan.`);
     }
@@ -167,6 +186,7 @@ export const ProductCatalogGrid: React.FC = () => {
 
   const handleAddProduct = (product: OfflineProduct) => {
     addItem({
+      product_id: product.product_id,
       product_variant_id: product.product_variant_id,
       product_name: product.product_name,
       variant_name: product.variant_name,
@@ -175,6 +195,11 @@ export const ProductCatalogGrid: React.FC = () => {
       price: Number(product.price),
       stock_available: Number(product.stock_available),
       category: product.category,
+      base_unit_id: product.base_unit_id,
+      base_unit_name: product.base_unit_name,
+      base_unit_symbol: product.base_unit_symbol,
+      unit_symbol: product.unit_symbol,
+      unit_conversions: product.unit_conversions,
     });
   };
 
@@ -305,6 +330,25 @@ export const ProductCatalogGrid: React.FC = () => {
             <span>{scanNotification}</span>
           </div>
         )}
+        {stockWarning && (
+          <div
+            role="alert"
+            className="mt-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg flex items-center justify-between gap-2 animate-fade-in"
+          >
+            <div className="flex items-center space-x-1.5">
+              <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>{stockWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStockWarning(null)}
+              className="text-amber-700 hover:text-amber-900 cursor-pointer"
+              aria-label="Tutup peringatan stok"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Category Pills Filter */}
@@ -360,7 +404,11 @@ export const ProductCatalogGrid: React.FC = () => {
                     type="button"
                     onClick={() => handleAddProduct(product)}
                     aria-label={`Pilih ${product.product_name}, harga Rp ${Number(product.price).toLocaleString('id-ID')}, stok ${stock}`}
-                    className="w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-teal-50/40 transition-colors cursor-pointer group text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F766E]"
+                    className={`w-full min-h-[56px] px-4 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer group text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F766E] ${
+                      isOutOfStock && !allowNegativeStock
+                        ? 'opacity-60 bg-slate-50/70 hover:bg-rose-50/30'
+                        : 'hover:bg-teal-50/40'
+                    }`}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       {showProductPhotos && renderProductThumb(product, 'w-10 h-10')}
@@ -430,7 +478,11 @@ export const ProductCatalogGrid: React.FC = () => {
                     type="button"
                     onClick={() => handleAddProduct(product)}
                     aria-label={`Pilih ${product.product_name}, harga Rp ${Number(product.price).toLocaleString('id-ID')}, stok ${stock}`}
-                    className="bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-col justify-between hover:border-[#0F766E] hover:shadow-md transition-all cursor-pointer group text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E]"
+                    className={`bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-col justify-between transition-all cursor-pointer group text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] ${
+                      isOutOfStock && !allowNegativeStock
+                        ? 'opacity-60 hover:border-rose-300'
+                        : 'hover:border-[#0F766E] hover:shadow-md'
+                    }`}
                   >
                     <div>
                       {showProductPhotos && (

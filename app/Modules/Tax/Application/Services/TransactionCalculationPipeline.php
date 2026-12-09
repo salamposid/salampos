@@ -97,6 +97,7 @@ class TransactionCalculationPipeline
             $calculatedItems[] = [
                 'index' => $idx,
                 'product_variant_id' => $item['product_variant_id'] ?? null,
+                'unit_id' => !empty($item['unit_id']) ? (int) $item['unit_id'] : null,
                 'quantity' => $qty,
                 'unit_price' => $unitPrice,
                 'subtotal' => $lineSubtotal,

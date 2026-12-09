@@ -324,9 +324,10 @@ export const PaymentModal: React.FC = () => {
       table_id: selectedTable ? selectedTable.id : undefined,
       table_number: selectedTable ? selectedTable.table_number : undefined,
       items: cart.map((item) => ({
+        ...(item.product_id ? { product_id: item.product_id } : {}),
         product_variant_id: item.product_variant_id,
-        quantity: item.quantity * (item.conversion_factor || 1),
-        unit_price: Math.round(item.unit_price / (item.conversion_factor || 1)),
+        ...(item.unit_id ? { unit_id: item.unit_id } : {}),
+        quantity: item.quantity,
         discount_amount:
           item.discount_amount +
           (tierDiscount > 0 ? Math.round((tierDiscount * item.subtotal) / cartSubtotal) : 0),

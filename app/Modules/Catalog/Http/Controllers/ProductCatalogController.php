@@ -46,13 +46,15 @@ class ProductCatalogController
         $branchId = $request->query('branch_id')
             ? (int) $request->query('branch_id')
             : ($request->header('X-Branch-ID') ? (int) $request->header('X-Branch-ID') : null);
+        $warehouseId = $request->query('warehouse_id') ? (int) $request->query('warehouse_id') : null;
         $customerId = $request->query('customer_id') ? (int) $request->query('customer_id') : null;
 
         $product = $this->barcodeLookup->findByBarcode(
             tenantId: $tenantId,
             code: $code,
             branchId: $branchId,
-            customerId: $customerId
+            customerId: $customerId,
+            warehouseId: $warehouseId
         );
 
         if (!$product) {
@@ -122,12 +124,16 @@ class ProductCatalogController
             $requestedBranchId = ($requestedBranch !== null && $requestedBranch !== '' && ctype_digit((string) $requestedBranch))
                 ? (int) $requestedBranch
                 : null;
+            $requestedWarehouse = $request->query('warehouse_id');
+            $requestedWarehouseId = ($requestedWarehouse !== null && $requestedWarehouse !== '' && ctype_digit((string) $requestedWarehouse))
+                ? (int) $requestedWarehouse
+                : null;
 
             [$branch, $warehouse] = $this->resolveTenantBranchAndWarehouse(
                 request: $request,
                 tenantId: $tenantId,
                 branchIdInput: $requestedBranchId,
-                warehouseIdInput: null,
+                warehouseIdInput: $requestedWarehouseId,
                 requireWarehouse: false,
                 strictExplicitScope: false
             );
@@ -209,6 +215,7 @@ class ProductCatalogController
 
             $items = $query->select(
                 'pv.id as product_variant_id',
+                'pv.base_unit_id',
                 'p.id as product_id',
                 'p.product_name',
                 'p.is_active',
@@ -222,12 +229,85 @@ class ProductCatalogController
                 DB::raw($hasBranchExpr),
                 DB::raw('CAST(COALESCE(ib.available_qty, 0) AS SIGNED) as stock_available'),
                 DB::raw("COALESCE(pc.name, 'Umum') as category"),
+                DB::raw("COALESCE(u.unit_name, 'Pcs') as base_unit_name"),
+                DB::raw("COALESCE(u.unit_symbol, 'PCS') as base_unit_symbol"),
                 DB::raw("COALESCE(u.unit_symbol, 'PCS') as unit_symbol")
             )
             ->orderBy('p.product_name')
             ->get()
             ->unique('product_variant_id')
             ->values();
+
+            $hasMultiUnit = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
+                ->hasFeature($tenantId, 'catalog.multi_unit');
+
+            $conversionsByVariant = collect();
+            if ($hasMultiUnit && $items->isNotEmpty()) {
+                $variantIds = $items->pluck('product_variant_id')->map(fn ($id) => (int) $id)->all();
+                $conversionsByVariant = DB::table('product_unit_conversions as puc')
+                    ->join('units as cu', 'cu.id', '=', 'puc.unit_id')
+                    ->where('puc.tenant_id', $tenantId)
+                    ->whereIn('puc.product_variant_id', $variantIds)
+                    ->select(
+                        'puc.product_variant_id',
+                        'puc.unit_id',
+                        'puc.conversion_factor',
+                        'cu.unit_name',
+                        'cu.unit_symbol'
+                    )
+                    ->orderBy('puc.conversion_factor')
+                    ->get()
+                    ->groupBy('product_variant_id');
+            }
+
+            $barcodesByVariant = collect();
+            if ($items->isNotEmpty()) {
+                $variantIds = $items->pluck('product_variant_id')->map(fn ($id) => (int) $id)->all();
+                $barcodesByVariant = DB::table('product_barcodes')
+                    ->where('tenant_id', $tenantId)
+                    ->whereIn('product_variant_id', $variantIds)
+                    ->select('product_variant_id', 'barcode', 'unit_id')
+                    ->get()
+                    ->groupBy('product_variant_id');
+            }
+
+            $items = $items->map(function ($item) use ($hasMultiUnit, $conversionsByVariant, $barcodesByVariant, $tenantId, $branchId) {
+                $item->base_unit_id = $item->base_unit_id !== null ? (int) $item->base_unit_id : null;
+                $item->unit_barcodes = $barcodesByVariant
+                    ->get((int) $item->product_variant_id, collect())
+                    ->map(fn ($b) => [
+                        'barcode' => (string) $b->barcode,
+                        'unit_id' => (int) $b->unit_id,
+                    ])
+                    ->values()
+                    ->all();
+                $unitConversions = [];
+                if ($hasMultiUnit) {
+                    $rows = $conversionsByVariant->get((int) $item->product_variant_id, collect());
+                    foreach ($rows as $conv) {
+                        $convUnitId = (int) $conv->unit_id;
+                        $resolved = $this->pricingEngine->resolvePrice(
+                            tenantId: $tenantId,
+                            productVariantId: (int) $item->product_variant_id,
+                            quantity: 1.0,
+                            unitId: $convUnitId,
+                            branchId: $branchId > 0 ? $branchId : null
+                        );
+                        $convPrice = (float) ($resolved['unit_price'] ?? 0);
+                        $isAvailable = !empty($resolved['price_list_id']) && $convPrice > 0;
+                        $unitConversions[] = [
+                            'unit_id' => $convUnitId,
+                            'unit_name' => (string) $conv->unit_name,
+                            'unit_symbol' => (string) $conv->unit_symbol,
+                            'conversion_factor' => (float) $conv->conversion_factor,
+                            'price' => $isAvailable ? (int) round($convPrice) : 0,
+                            'is_available' => $isAvailable,
+                        ];
+                    }
+                }
+                $item->unit_conversions = $unitConversions;
+                return $item;
+            })->values();
 
             return ApiResponse::success($items, 'Katalog POS kasir berhasil dimuat.');
         }

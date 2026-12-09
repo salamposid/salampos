@@ -93,6 +93,9 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     setIsTableModalOpen,
     enableFnbMode,
     enableMultiUnit,
+    allowNegativeStock,
+    stockWarning,
+    setStockWarning,
   } = usePosStore();
 
   const { mode: experienceMode, hasFeature } = useExperience();
@@ -281,9 +284,10 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
       table_id: selectedTable ? selectedTable.id : undefined,
       table_number: selectedTable ? selectedTable.table_number : undefined,
       items: cart.map((item) => ({
+        ...(item.product_id ? { product_id: item.product_id } : {}),
         product_variant_id: item.product_variant_id,
-        quantity: item.quantity * (item.conversion_factor || 1),
-        unit_price: Math.round(item.unit_price / (item.conversion_factor || 1)),
+        ...(item.unit_id ? { unit_id: item.unit_id } : {}),
+        quantity: item.quantity,
         discount_amount:
           item.discount_amount +
           (tierDiscount > 0 ? Math.round((tierDiscount * item.subtotal) / cartSubtotal) : 0),
@@ -983,6 +987,25 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
                     Hemat: Rp {item.discount_amount.toLocaleString('id-ID')}
                   </p>
                 )}
+                {(() => {
+                  const reqBase = item.quantity * (item.conversion_factor || 1);
+                  const avail = Number(item.stock_available ?? 0);
+                  if (allowNegativeStock && (avail <= 0 || reqBase > avail)) {
+                    return (
+                      <p className="text-[10px] font-semibold text-amber-700 mt-0.5 tabular-nums">
+                        Stok minus: sisa {(avail - reqBase).toLocaleString('id-ID')}
+                      </p>
+                    );
+                  }
+                  if (!allowNegativeStock && reqBase >= avail) {
+                    return (
+                      <p className="text-[10px] font-semibold text-slate-500 mt-0.5 tabular-nums">
+                        Maks. stok tersedia ({avail.toLocaleString('id-ID')})
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               <div className="text-right shrink-0">
@@ -1117,8 +1140,12 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
                   <button
                     type="button"
                     onClick={() => updateQuantity(item.product_variant_id, 1)}
+                    disabled={
+                      !allowNegativeStock &&
+                      (item.quantity + 1) * (item.conversion_factor || 1) > Number(item.stock_available ?? 0)
+                    }
                     aria-label={`Tambah jumlah ${item.product_name}`}
-                    className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-[#0F766E] hover:bg-teal-50 active:bg-teal-100 transition-colors cursor-pointer"
+                    className="w-8 h-8 flex items-center justify-center text-slate-500 hover:text-[#0F766E] hover:bg-teal-50 active:bg-teal-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -1149,6 +1176,25 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
 
       {/* Financial Summary & Checkout CTA */}
       <div className="p-4 border-t border-slate-200 bg-slate-50 space-y-3">
+        {stockWarning && (
+          <div
+            role="alert"
+            className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl flex items-start justify-between space-x-2 text-[11px] text-amber-800"
+          >
+            <div className="flex items-start space-x-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>{stockWarning}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStockWarning(null)}
+              className="text-amber-700 hover:text-amber-900 font-bold shrink-0 cursor-pointer"
+              aria-label="Tutup peringatan stok"
+            >
+              ×
+            </button>
+          </div>
+        )}
         {quickPayError && (
           <div
             role="alert"

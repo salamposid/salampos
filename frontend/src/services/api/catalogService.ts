@@ -16,7 +16,7 @@ export const catalogService = {
   /**
    * Sinkronkan produk katalog POS terbaru dari server dan simpan ke Dexie.
    */
-  async syncPosProducts(branchId?: number): Promise<OfflineProduct[]> {
+  async syncPosProducts(branchId?: number, warehouseId?: number | null): Promise<OfflineProduct[]> {
     if (!window.navigator.onLine) {
       return this.getCachedPosProducts();
     }
@@ -24,6 +24,9 @@ export const catalogService = {
     const params: Record<string, any> = { mode: 'pos' };
     if (branchId && branchId > 0) {
       params.branch_id = branchId;
+    }
+    if (warehouseId && warehouseId > 0) {
+      params.warehouse_id = warehouseId;
     }
 
     const response: any = await apiClient.get('/catalog/products', { params });
@@ -101,44 +104,76 @@ export const catalogService = {
   /**
    * Barcode scanner lookup instan (<5ms) dari Dexie lokal
    */
-  async lookupLocalBarcode(code: string, branchId?: number): Promise<OfflineProduct | null> {
+  async lookupLocalBarcode(
+    code: string,
+    branchId?: number,
+    warehouseId?: number | null
+  ): Promise<OfflineProduct | null> {
     const trimmed = code.trim();
     if (!trimmed) return null;
 
-    // 1. Cari exact barcode di Dexie
+    // 1. Cari exact barcode utama di Dexie
     let found = await offlineDb.products.where('barcode').equals(trimmed).first();
-
-    // 2. Fallback ke SKU di Dexie
-    if (!found) {
-      found = await offlineDb.products.where('sku').equalsIgnoreCase(trimmed).first();
+    if (found) {
+      return { ...found, selected_unit_id: found.base_unit_id ?? null };
     }
 
-    // 3. Fallback online lookup jika belum ada di Dexie
-    if (!found && window.navigator.onLine) {
+    // 2. Fallback ke SKU di Dexie
+    found = await offlineDb.products.where('sku').equalsIgnoreCase(trimmed).first();
+    if (found) {
+      return { ...found, selected_unit_id: found.base_unit_id ?? null };
+    }
+
+    // 3. Fallback ke barcode satuan non-dasar (unit_barcodes) di Dexie
+    const allCached = await offlineDb.products.toArray();
+    for (const prod of allCached) {
+      if (Array.isArray(prod.unit_barcodes)) {
+        const matched = prod.unit_barcodes.find((ub) => ub.barcode === trimmed);
+        if (matched) {
+          return { ...prod, selected_unit_id: Number(matched.unit_id) };
+        }
+      }
+    }
+
+    // 4. Fallback online lookup jika belum ada di Dexie
+    if (window.navigator.onLine) {
       try {
+        const params: Record<string, any> = {};
+        if (branchId && branchId > 0) params.branch_id = branchId;
+        if (warehouseId && warehouseId > 0) params.warehouse_id = warehouseId;
         const res: any = await apiClient.get(`/catalog/barcode/${encodeURIComponent(trimmed)}`, {
-          params: branchId && branchId > 0 ? { branch_id: branchId } : {},
+          params,
         });
         if (res.data) {
-          const item: OfflineProduct = {
+          const baseUnitId = res.data.base_unit_id ?? res.data.unit_id ?? null;
+          const matchedUnitId = res.data.matched_unit_id ?? res.data.unit_id ?? baseUnitId;
+          const itemToCache: OfflineProduct = {
+            product_id: res.data.product_id,
             product_variant_id: res.data.product_variant_id,
             product_name: res.data.product_name,
             variant_name: res.data.variant_name,
             sku: res.data.sku,
-            barcode: res.data.barcode,
-            price: res.data.selling_price,
-            stock_available: 50,
+            barcode: res.data.primary_barcode || res.data.barcode,
+            price: Number(res.data.base_unit_price ?? res.data.selling_price ?? 0),
+            stock_available: Number(res.data.stock_available ?? 0),
             category: 'Katalog',
-            unit_symbol: res.data.unit_symbol,
+            base_unit_id: baseUnitId,
+            base_unit_name: res.data.base_unit_name || res.data.unit_name || 'Pcs',
+            base_unit_symbol: res.data.base_unit_symbol || res.data.unit_symbol || 'PCS',
+            unit_symbol: res.data.base_unit_symbol || res.data.unit_symbol || 'PCS',
+            unit_conversions: Array.isArray(res.data.unit_conversions) ? res.data.unit_conversions : [],
+            unit_barcodes: res.data.barcode && matchedUnitId
+              ? [{ barcode: String(res.data.barcode), unit_id: Number(matchedUnitId) }]
+              : [],
           };
-          await offlineDb.products.put(item);
-          return item;
+          await offlineDb.products.put(itemToCache);
+          return { ...itemToCache, selected_unit_id: matchedUnitId ? Number(matchedUnitId) : null };
         }
       } catch {
         return null;
       }
     }
 
-    return found || null;
+    return null;
   },
 };

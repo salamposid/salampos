@@ -60,9 +60,11 @@ export interface CheckoutPayload {
   table_id?: number;
   table_number?: string;
   items: {
+    product_id?: number;
     product_variant_id: number;
+    unit_id?: number;
     quantity: number;
-    unit_price: number;
+    unit_price?: number;
     discount_amount?: number;
     notes?: string;
   }[];

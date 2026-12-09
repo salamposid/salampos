@@ -6,15 +6,34 @@ import {
   getEffectiveRecipientMode,
   type RecipientMode,
 } from '../utils/crmSettings';
-import { getEffectiveTaxConfig } from '../services/api/storeSettingsService';
+import { getCachedStoreSettings, getEffectiveTaxConfig } from '../services/api/storeSettingsService';
+import type { OfflineProduct, PosUnitConversion } from '../services/storage/offlineDb';
+import {
+  defaultCartSnapshot,
+  loadPersistedCart,
+  loadPersistedHeldOrders,
+  resolveInitialPersistenceContext,
+  savePersistedCart,
+  savePersistedHeldOrders,
+  type PosPersistenceContext,
+} from './posPersistence';
 
 export interface UnitOption {
+  unit_id: number | null;
   unit_name: string;
+  unit_symbol: string;
   factor: number;
   price: number;
 }
 
+export interface CartMutationResult {
+  ok: boolean;
+  reason?: string;
+  isNegativeStock?: boolean;
+}
+
 export interface CartItem {
+  product_id?: number;
   product_variant_id: number;
   product_name: string;
   variant_name?: string;
@@ -24,8 +43,11 @@ export interface CartItem {
   quantity: number;
   discount_amount: number;
   subtotal: number;
+  unit_id: number | null;
   unit_name?: string;
+  unit_symbol?: string;
   conversion_factor?: number;
+  stock_available: number;
   available_units?: UnitOption[];
   note?: string;
 }
@@ -33,6 +55,8 @@ export interface CartItem {
 export interface HeldOrder {
   id: string;
   createdAt: string;
+  branchId?: number;
+  warehouseId?: number | null;
   customerId?: number | null;
   customerName: string;
   recipientId?: number | null;
@@ -104,12 +128,20 @@ interface PosState {
   catalogViewMode: 'card' | 'list';
   enableFnbMode: boolean;
   enableMultiUnit: boolean;
+  allowNegativeStock: boolean;
+  stockWarning: string | null;
+  setStockWarning: (msg: string | null) => void;
+  persistenceContext: PosPersistenceContext | null;
+  syncPersistenceContext: (ctx: { tenantId: number; userId: number; branchId?: number }) => void;
+  detachSessionState: () => void;
+  reconcileCartWithCatalog: (products: OfflineProduct[]) => void;
   cachedCustomers: CachedCustomer[];
   heldOrders: HeldOrder[];
   isHeldOrdersModalOpen: boolean;
 
   // Actions
   addItem: (product: {
+    product_id?: number;
     product_variant_id: number;
     product_name: string;
     variant_name?: string;
@@ -118,11 +150,17 @@ interface PosState {
     barcode?: string;
     category?: string;
     stock_available?: number;
-  }) => void;
-  updateQuantity: (variantId: number, delta: number) => void;
-  setItemQuantity: (variantId: number, quantity: number) => void;
+    base_unit_id?: number | null;
+    base_unit_name?: string;
+    base_unit_symbol?: string;
+    unit_symbol?: string;
+    unit_conversions?: PosUnitConversion[];
+    selected_unit_id?: number | null;
+  }) => CartMutationResult;
+  updateQuantity: (variantId: number, delta: number) => CartMutationResult;
+  setItemQuantity: (variantId: number, quantity: number) => CartMutationResult;
   setItemNote: (variantId: number, note: string) => void;
-  updateItemUnit: (variantId: number, unitName: string) => void;
+  updateItemUnit: (variantId: number, unitName: string) => CartMutationResult;
   removeItem: (variantId: number) => void;
   clearCart: () => void;
   removeCustomer: () => void;
@@ -153,6 +191,7 @@ interface PosState {
     enable_fnb_mode: boolean;
     enable_multi_unit: boolean;
     recipient_mode: RecipientMode;
+    allow_negative_stock?: boolean;
   }) => void;
   setCachedCustomers: (customers: CachedCustomer[]) => void;
   addCachedCustomer: (customer: CachedCustomer) => void;
@@ -212,33 +251,36 @@ const resolveInitialActiveBranch = (): { id: number; name: string } => {
 };
 
 const initialActiveBranch = resolveInitialActiveBranch();
+const initialPersistenceContext = resolveInitialPersistenceContext(initialActiveBranch.id);
+const initialCartSnapshot = loadPersistedCart(initialPersistenceContext);
+const initialHeldOrders = loadPersistedHeldOrders(initialPersistenceContext);
 
 export const usePosStore = create<PosState>((set, get) => ({
-  cart: [],
+  cart: initialCartSnapshot.cart,
   activeShift: null,
   selectedCategory: 'Semua',
-  customerId: null,
-  customerName: 'Pelanggan Umum',
-  customerPhone: '',
-  customerTier: 'Reguler',
-  customerPoints: 0,
-  recipientId: null,
-  recipientName: '',
-  recipientPhone: '',
-  recipientNotes: '',
-  orderNote: '',
+  customerId: initialCartSnapshot.customerId,
+  customerName: initialCartSnapshot.customerName,
+  customerPhone: initialCartSnapshot.customerPhone,
+  customerTier: initialCartSnapshot.customerTier,
+  customerPoints: initialCartSnapshot.customerPoints,
+  recipientId: initialCartSnapshot.recipientId,
+  recipientName: initialCartSnapshot.recipientName,
+  recipientPhone: initialCartSnapshot.recipientPhone,
+  recipientNotes: initialCartSnapshot.recipientNotes,
+  orderNote: initialCartSnapshot.orderNote,
   recipientMode: getEffectiveRecipientMode(),
   enableRecipients: getEffectiveRecipientMode() !== 'off',
-  redeemedPoints: 0,
-  pointsDiscount: 0,
+  redeemedPoints: initialCartSnapshot.redeemedPoints,
+  pointsDiscount: initialCartSnapshot.pointsDiscount,
   approvalRequestNumber: null,
   setApprovalRequestNumber: (reqNum) => set({ approvalRequestNumber: reqNum }),
-  disableRounding: false,
+  disableRounding: initialCartSnapshot.disableRounding,
   setDisableRounding: (disable) => set({ disableRounding: disable }),
   activeBranchId: initialActiveBranch.id,
   activeBranchName: initialActiveBranch.name,
   availableWarehouses: [],
-  activeWarehouseId: null,
+  activeWarehouseId: initialCartSnapshot.warehouseId,
   setActiveBranch: (id, name) => {
     try {
       if (typeof window !== 'undefined') {
@@ -251,11 +293,34 @@ export const usePosStore = create<PosState>((set, get) => ({
     } catch {
       // Abaikan error kuota localStorage
     }
+    const prevCtx = get().persistenceContext;
+    const nextBranchId = id > 0 ? id : 0;
+    const nextCtx = prevCtx ? { ...prevCtx, branchId: nextBranchId } : null;
+    const restored = nextCtx ? loadPersistedCart(nextCtx) : defaultCartSnapshot();
     set({
       activeBranchId: id,
       activeBranchName: name,
       availableWarehouses: [],
-      activeWarehouseId: null,
+      activeWarehouseId: restored.warehouseId,
+      persistenceContext: nextCtx,
+      cart: restored.cart,
+      customerId: restored.customerId,
+      customerName: restored.customerName,
+      customerPhone: restored.customerPhone,
+      customerTier: restored.customerTier,
+      customerPoints: restored.customerPoints,
+      recipientId: restored.recipientId,
+      recipientName: restored.recipientName,
+      recipientPhone: restored.recipientPhone,
+      recipientNotes: restored.recipientNotes,
+      orderNote: restored.orderNote,
+      orderType: restored.orderType,
+      selectedTable: restored.selectedTable,
+      disableRounding: restored.disableRounding,
+      redeemedPoints: restored.redeemedPoints,
+      pointsDiscount: restored.pointsDiscount,
+      approvalRequestNumber: null,
+      stockWarning: null,
     });
   },
   setAvailableWarehouses: (warehouses) => {
@@ -304,8 +369,8 @@ export const usePosStore = create<PosState>((set, get) => ({
     }
     set({ activeWarehouseId: id });
   },
-  orderType: 'pos',
-  selectedTable: null,
+  orderType: initialCartSnapshot.orderType,
+  selectedTable: initialCartSnapshot.selectedTable,
   lastSale: null,
   isReceiptModalOpen: false,
   isShiftModalOpen: false,
@@ -322,6 +387,164 @@ export const usePosStore = create<PosState>((set, get) => ({
     typeof window !== 'undefined' && localStorage.getItem('salampos_enable_fnb_mode') === 'true',
   enableMultiUnit:
     typeof window !== 'undefined' && localStorage.getItem('salampos_enable_multi_unit') === 'true',
+  allowNegativeStock: Boolean(getCachedStoreSettings()?.pos_settings?.allow_negative_stock ?? false),
+  stockWarning: null,
+  setStockWarning: (msg) => set({ stockWarning: msg }),
+  persistenceContext: initialPersistenceContext,
+  syncPersistenceContext: ({ tenantId, userId, branchId }) => {
+    const cleanTenantId = Number(tenantId || 0);
+    const cleanUserId = Number(userId || 0);
+    const cleanBranchId = Number(branchId ?? get().activeBranchId ?? 0);
+    if (cleanTenantId <= 0 || cleanUserId <= 0) {
+      get().detachSessionState();
+      return;
+    }
+    const prev = get().persistenceContext;
+    if (
+      prev &&
+      prev.tenantId === cleanTenantId &&
+      prev.userId === cleanUserId &&
+      prev.branchId === cleanBranchId
+    ) {
+      return;
+    }
+    const nextCtx: PosPersistenceContext = {
+      tenantId: cleanTenantId,
+      userId: cleanUserId,
+      branchId: cleanBranchId,
+    };
+    const restoredCart = loadPersistedCart(nextCtx);
+    const restoredHeld = loadPersistedHeldOrders(nextCtx);
+    set({
+      persistenceContext: nextCtx,
+      cart: restoredCart.cart,
+      heldOrders: restoredHeld,
+      customerId: restoredCart.customerId,
+      customerName: restoredCart.customerName,
+      customerPhone: restoredCart.customerPhone,
+      customerTier: restoredCart.customerTier,
+      customerPoints: restoredCart.customerPoints,
+      recipientId: restoredCart.recipientId,
+      recipientName: restoredCart.recipientName,
+      recipientPhone: restoredCart.recipientPhone,
+      recipientNotes: restoredCart.recipientNotes,
+      orderNote: restoredCart.orderNote,
+      orderType: restoredCart.orderType,
+      selectedTable: restoredCart.selectedTable,
+      disableRounding: restoredCart.disableRounding,
+      redeemedPoints: restoredCart.redeemedPoints,
+      pointsDiscount: restoredCart.pointsDiscount,
+      approvalRequestNumber: null,
+      stockWarning: null,
+      isPaymentModalOpen: false,
+      isReceiptModalOpen: false,
+      isHeldOrdersModalOpen: false,
+    });
+  },
+  detachSessionState: () => {
+    const empty = defaultCartSnapshot();
+    set({
+      persistenceContext: null,
+      cart: empty.cart,
+      heldOrders: [],
+      customerId: empty.customerId,
+      customerName: empty.customerName,
+      customerPhone: empty.customerPhone,
+      customerTier: empty.customerTier,
+      customerPoints: empty.customerPoints,
+      recipientId: empty.recipientId,
+      recipientName: empty.recipientName,
+      recipientPhone: empty.recipientPhone,
+      recipientNotes: empty.recipientNotes,
+      orderNote: empty.orderNote,
+      orderType: empty.orderType,
+      selectedTable: empty.selectedTable,
+      disableRounding: empty.disableRounding,
+      redeemedPoints: empty.redeemedPoints,
+      pointsDiscount: empty.pointsDiscount,
+      approvalRequestNumber: null,
+      stockWarning: null,
+      lastSale: null,
+      isPaymentModalOpen: false,
+      isReceiptModalOpen: false,
+      isShiftModalOpen: false,
+      isTableModalOpen: false,
+      isHeldOrdersModalOpen: false,
+    });
+  },
+  reconcileCartWithCatalog: (products) => {
+    const { cart } = get();
+    if (!Array.isArray(cart) || cart.length === 0 || !Array.isArray(products) || products.length === 0) {
+      return;
+    }
+    const productMap = new Map<number, OfflineProduct>();
+    for (const p of products) {
+      productMap.set(Number(p.product_variant_id), p);
+    }
+    let changed = false;
+    const updatedCart = cart.map((item) => {
+      const latest = productMap.get(Number(item.product_variant_id));
+      if (!latest) return item;
+      const baseUnitId = latest.base_unit_id ?? null;
+      const baseUnitName = latest.base_unit_name || latest.base_unit_symbol || latest.unit_symbol || 'Pcs';
+      const baseUnitSymbol = latest.base_unit_symbol || latest.unit_symbol || 'Pcs';
+      const freshUnits: UnitOption[] = [
+        {
+          unit_id: baseUnitId,
+          unit_name: baseUnitName,
+          unit_symbol: baseUnitSymbol,
+          factor: 1,
+          price: Number(latest.price),
+        },
+        ...(Array.isArray(latest.unit_conversions)
+          ? latest.unit_conversions
+              .filter(
+                (u) =>
+                  u &&
+                  u.is_available &&
+                  Number(u.price) > 0 &&
+                  Number(u.conversion_factor) > 0 &&
+                  Number(u.unit_id) !== Number(baseUnitId)
+              )
+              .map((u) => ({
+                unit_id: Number(u.unit_id),
+                unit_name: u.unit_name,
+                unit_symbol: u.unit_symbol,
+                factor: Number(u.conversion_factor),
+                price: Number(u.price),
+              }))
+          : []),
+      ];
+      const matchedUnit =
+        freshUnits.find((u) => Number(u.unit_id) === Number(item.unit_id)) ||
+        freshUnits.find((u) => u.unit_name === item.unit_name) ||
+        freshUnits[0];
+      const freshStock = Number(latest.stock_available ?? 0);
+      const freshPrice = matchedUnit ? matchedUnit.price : item.unit_price;
+      const freshFactor = matchedUnit ? matchedUnit.factor : (item.conversion_factor || 1);
+      if (
+        freshStock !== item.stock_available ||
+        freshPrice !== item.unit_price ||
+        freshFactor !== (item.conversion_factor || 1)
+      ) {
+        changed = true;
+      }
+      return {
+        ...item,
+        stock_available: freshStock,
+        available_units: freshUnits,
+        unit_id: matchedUnit?.unit_id ?? item.unit_id,
+        unit_name: matchedUnit?.unit_name ?? item.unit_name,
+        unit_symbol: matchedUnit?.unit_symbol ?? item.unit_symbol,
+        conversion_factor: freshFactor,
+        unit_price: freshPrice,
+        subtotal: item.quantity * freshPrice,
+      };
+    });
+    if (changed) {
+      set({ cart: updatedCart });
+    }
+  },
   customerRecipients: [],
   cachedCustomers: (() => {
     try {
@@ -331,7 +554,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       return [];
     }
   })(),
-  heldOrders: [],
+  heldOrders: initialHeldOrders,
   isHeldOrdersModalOpen: false,
 
   setOrderType: (type) => set({ orderType: type }),
@@ -378,6 +601,7 @@ export const usePosStore = create<PosState>((set, get) => ({
     get().setEnableFnbMode(Boolean(settings.enable_fnb_mode));
     get().setEnableMultiUnit(Boolean(settings.enable_multi_unit));
     get().setRecipientMode(settings.recipient_mode || 'optional');
+    set({ allowNegativeStock: Boolean(settings.allow_negative_stock ?? false) });
   },
   setCachedCustomers: (customers) => {
     try {
@@ -501,6 +725,8 @@ export const usePosStore = create<PosState>((set, get) => ({
     const newHeld: HeldOrder = {
       id: `HLD-${Date.now().toString().slice(-6)}`,
       createdAt: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }),
+      branchId: get().activeBranchId,
+      warehouseId: get().activeWarehouseId,
       customerId,
       customerName: customerName || 'Pelanggan Umum',
       recipientId: keepRecipient ? recipientId : null,
@@ -532,12 +758,17 @@ export const usePosStore = create<PosState>((set, get) => ({
   },
 
   recallOrder: (orderId) => {
-    const { heldOrders, recipientMode } = get();
+    const { heldOrders, recipientMode, availableWarehouses } = get();
     const order = heldOrders.find((o) => o.id === orderId);
     if (order) {
       const keepRecipient = recipientMode !== 'off';
+      const restoredWh =
+        order.warehouseId && availableWarehouses.some((w) => w.id === order.warehouseId)
+          ? order.warehouseId
+          : get().activeWarehouseId;
       set({
         cart: [...order.items],
+        activeWarehouseId: restoredWh,
         customerId: order.customerId ?? null,
         customerName: order.customerName,
         recipientId: keepRecipient ? order.recipientId ?? null : null,
@@ -547,6 +778,7 @@ export const usePosStore = create<PosState>((set, get) => ({
         customerRecipients: [],
         orderNote: order.orderNote || '',
         approvalRequestNumber: null,
+        stockWarning: null,
         heldOrders: heldOrders.filter((o) => o.id !== orderId),
         isHeldOrdersModalOpen: false,
       });
@@ -580,73 +812,197 @@ export const usePosStore = create<PosState>((set, get) => ({
   },
 
   addItem: (product) => {
-    const { cart } = get();
+    const { cart, allowNegativeStock } = get();
     const existingIndex = cart.findIndex((i) => i.product_variant_id === product.product_variant_id);
+    const stockAvailable = Number(product.stock_available ?? 0);
+    const baseUnitId = product.base_unit_id ?? null;
+    const baseUnitName = product.base_unit_name || product.base_unit_symbol || product.unit_symbol || 'Pcs';
+    const baseUnitSymbol = product.base_unit_symbol || product.unit_symbol || 'Pcs';
 
-    // Otomatis assign available multi-satuan options berdasarkan tipe produk
-    const defaultUnits: UnitOption[] = [
-      { unit_name: 'Pcs', factor: 1, price: product.price },
-      { unit_name: 'Dus (12)', factor: 12, price: Math.round(product.price * 12 * 0.95) }, // Grosir Dus 5% off
-      { unit_name: 'Karton (24)', factor: 24, price: Math.round(product.price * 24 * 0.90) }, // Grosir Karton 10% off
+    const serverUnits: UnitOption[] = [
+      {
+        unit_id: baseUnitId,
+        unit_name: baseUnitName,
+        unit_symbol: baseUnitSymbol,
+        factor: 1,
+        price: Number(product.price),
+      },
+      ...(Array.isArray(product.unit_conversions)
+        ? product.unit_conversions
+            .filter(
+              (u) =>
+                u &&
+                u.is_available &&
+                Number(u.price) > 0 &&
+                Number(u.conversion_factor) > 0 &&
+                Number(u.unit_id) !== Number(baseUnitId)
+            )
+            .map((u) => ({
+              unit_id: Number(u.unit_id),
+              unit_name: u.unit_name,
+              unit_symbol: u.unit_symbol,
+              factor: Number(u.conversion_factor),
+              price: Number(u.price),
+            }))
+        : []),
     ];
 
+    const preferredUnit =
+      product.selected_unit_id != null
+        ? serverUnits.find((u) => Number(u.unit_id) === Number(product.selected_unit_id)) || serverUnits[0]
+        : serverUnits[0];
+
     if (existingIndex > -1) {
+      const current = cart[existingIndex];
+      const activeUnit =
+        product.selected_unit_id != null && Number(current.unit_id) !== Number(product.selected_unit_id)
+          ? preferredUnit
+          : {
+              unit_id: current.unit_id,
+              unit_name: current.unit_name || baseUnitName,
+              unit_symbol: current.unit_symbol || baseUnitSymbol,
+              factor: current.conversion_factor || 1,
+              price: current.unit_price,
+            };
+      const nextQty = current.quantity + 1;
+      const factor = activeUnit.factor || 1;
+      const requestedBaseQty = nextQty * factor;
+
+      if (!allowNegativeStock && (stockAvailable <= 0 || requestedBaseQty > stockAvailable)) {
+        const reason =
+          stockAvailable <= 0
+            ? `Stok "${product.product_name}" habis (0 ${baseUnitSymbol}).`
+            : `Stok "${product.product_name}" tidak mencukupi (tersedia: ${stockAvailable} ${baseUnitSymbol}, dibutuhkan: ${requestedBaseQty} ${baseUnitSymbol}).`;
+        set({ stockWarning: reason });
+        return { ok: false, reason };
+      }
+
       const updated = [...cart];
-      updated[existingIndex].quantity += 1;
-      updated[existingIndex].subtotal = updated[existingIndex].quantity * updated[existingIndex].unit_price;
-      set({ cart: updated });
-    } else {
-      const newItem: CartItem = {
-        product_variant_id: product.product_variant_id,
-        product_name: product.product_name,
-        variant_name: product.variant_name,
-        sku: product.sku,
-        unit_price: product.price,
-        base_price: product.price,
-        quantity: 1,
-        discount_amount: 0,
-        subtotal: product.price,
-        unit_name: 'Pcs',
-        conversion_factor: 1,
-        available_units: defaultUnits,
+      updated[existingIndex] = {
+        ...current,
+        stock_available: stockAvailable,
+        available_units: serverUnits,
+        unit_id: activeUnit.unit_id,
+        unit_name: activeUnit.unit_name,
+        unit_symbol: activeUnit.unit_symbol,
+        conversion_factor: factor,
+        unit_price: activeUnit.price,
+        quantity: nextQty,
+        subtotal: nextQty * activeUnit.price,
       };
-      set({ cart: [...cart, newItem] });
+      const isNeg = requestedBaseQty > stockAvailable || stockAvailable <= 0;
+      set({
+        cart: updated,
+        stockWarning: isNeg
+          ? `Peringatan: "${product.product_name}" akan menggunakan stok minus (sisa: ${stockAvailable - requestedBaseQty} ${baseUnitSymbol}).`
+          : null,
+      });
+      return { ok: true, isNegativeStock: isNeg };
     }
+
+    const initialFactor = preferredUnit.factor || 1;
+    if (!allowNegativeStock && (stockAvailable <= 0 || initialFactor > stockAvailable)) {
+      const reason =
+        stockAvailable <= 0
+          ? `Stok "${product.product_name}" habis dan penjualan stok minus dinonaktifkan.`
+          : `Stok "${product.product_name}" tidak mencukupi untuk satuan ${preferredUnit.unit_name} (tersedia: ${stockAvailable} ${baseUnitSymbol}, dibutuhkan: ${initialFactor} ${baseUnitSymbol}).`;
+      set({ stockWarning: reason });
+      return { ok: false, reason };
+    }
+
+    const newItem: CartItem = {
+      product_id: product.product_id,
+      product_variant_id: product.product_variant_id,
+      product_name: product.product_name,
+      variant_name: product.variant_name,
+      sku: product.sku,
+      unit_price: preferredUnit.price,
+      base_price: Number(product.price),
+      quantity: 1,
+      discount_amount: 0,
+      subtotal: preferredUnit.price,
+      unit_id: preferredUnit.unit_id,
+      unit_name: preferredUnit.unit_name,
+      unit_symbol: preferredUnit.unit_symbol,
+      conversion_factor: initialFactor,
+      stock_available: stockAvailable,
+      available_units: serverUnits,
+    };
+    const isNeg = stockAvailable < initialFactor;
+    set({
+      cart: [...cart, newItem],
+      stockWarning: isNeg
+        ? `Peringatan: "${product.product_name}" akan menggunakan stok minus (sisa: ${stockAvailable - initialFactor} ${baseUnitSymbol}).`
+        : null,
+    });
+    return { ok: true, isNegativeStock: isNeg };
   },
 
   updateQuantity: (variantId, delta) => {
-    const { cart } = get();
-    const updated = cart
-      .map((item) => {
-        if (item.product_variant_id === variantId) {
-          const newQty = item.quantity + delta;
-          if (newQty <= 0) return null;
-          return {
-            ...item,
-            quantity: newQty,
-            subtotal: newQty * item.unit_price,
-          };
-        }
-        return item;
-      })
-      .filter(Boolean) as CartItem[];
+    const { cart, allowNegativeStock } = get();
+    const target = cart.find((i) => i.product_variant_id === variantId);
+    if (!target) return { ok: false };
 
-    set({ cart: updated });
+    const newQty = target.quantity + delta;
+    if (newQty <= 0) {
+      set({ cart: cart.filter((i) => i.product_variant_id !== variantId), stockWarning: null });
+      return { ok: true };
+    }
+
+    const factor = target.conversion_factor || 1;
+    const requestedBaseQty = newQty * factor;
+    const stockAvailable = Number(target.stock_available ?? 0);
+
+    if (delta > 0 && !allowNegativeStock && requestedBaseQty > stockAvailable) {
+      const reason = `Stok "${target.product_name}" tidak mencukupi (maksimal ${stockAvailable} satuan dasar).`;
+      set({ stockWarning: reason });
+      return { ok: false, reason };
+    }
+
+    const updated = cart.map((item) =>
+      item.product_variant_id === variantId
+        ? { ...item, quantity: newQty, subtotal: newQty * item.unit_price }
+        : item
+    );
+    const isNeg = requestedBaseQty > stockAvailable || stockAvailable <= 0;
+    set({
+      cart: updated,
+      stockWarning: isNeg && allowNegativeStock
+        ? `Peringatan: "${target.product_name}" melebihi stok tersedia (${stockAvailable}).`
+        : null,
+    });
+    return { ok: true, isNegativeStock: isNeg };
   },
 
   setItemQuantity: (variantId, quantity) => {
-    const { cart } = get();
+    const { cart, allowNegativeStock } = get();
+    const target = cart.find((i) => i.product_variant_id === variantId);
+    if (!target) return { ok: false };
+
     const safeQty = Math.max(1, Math.floor(quantity || 1));
+    const factor = target.conversion_factor || 1;
+    const requestedBaseQty = safeQty * factor;
+    const stockAvailable = Number(target.stock_available ?? 0);
+
+    if (!allowNegativeStock && requestedBaseQty > stockAvailable) {
+      const reason = `Jumlah melebihi stok tersedia "${target.product_name}" (${stockAvailable} satuan dasar).`;
+      set({ stockWarning: reason });
+      return { ok: false, reason };
+    }
+
     const updated = cart.map((item) =>
       item.product_variant_id === variantId
-        ? {
-            ...item,
-            quantity: safeQty,
-            subtotal: safeQty * item.unit_price,
-          }
+        ? { ...item, quantity: safeQty, subtotal: safeQty * item.unit_price }
         : item
     );
-    set({ cart: updated });
+    const isNeg = requestedBaseQty > stockAvailable || stockAvailable <= 0;
+    set({
+      cart: updated,
+      stockWarning: isNeg && allowNegativeStock
+        ? `Peringatan: "${target.product_name}" melebihi stok tersedia (${stockAvailable}).`
+        : null,
+    });
+    return { ok: true, isNegativeStock: isNeg };
   },
 
   setItemNote: (variantId, note) => {
@@ -660,24 +1016,43 @@ export const usePosStore = create<PosState>((set, get) => ({
   },
 
   updateItemUnit: (variantId, unitName) => {
-    const { cart } = get();
-    const updated = cart.map((item) => {
-      if (item.product_variant_id === variantId && item.available_units) {
-        const found = item.available_units.find((u) => u.unit_name === unitName);
-        if (found) {
-          return {
+    const { cart, allowNegativeStock } = get();
+    const target = cart.find((i) => i.product_variant_id === variantId);
+    if (!target || !target.available_units) return { ok: false };
+
+    const found = target.available_units.find((u) => u.unit_name === unitName);
+    if (!found) return { ok: false };
+
+    const requestedBaseQty = target.quantity * found.factor;
+    const stockAvailable = Number(target.stock_available ?? 0);
+
+    if (!allowNegativeStock && requestedBaseQty > stockAvailable) {
+      const reason = `Stok "${target.product_name}" tidak cukup untuk satuan ${found.unit_name} (butuh ${requestedBaseQty}, tersedia ${stockAvailable}).`;
+      set({ stockWarning: reason });
+      return { ok: false, reason };
+    }
+
+    const updated = cart.map((item) =>
+      item.product_variant_id === variantId
+        ? {
             ...item,
+            unit_id: found.unit_id,
             unit_name: found.unit_name,
+            unit_symbol: found.unit_symbol,
             conversion_factor: found.factor,
             unit_price: found.price,
             subtotal: item.quantity * found.price,
-          };
-        }
-      }
-      return item;
+          }
+        : item
+    );
+    const isNeg = requestedBaseQty > stockAvailable || stockAvailable <= 0;
+    set({
+      cart: updated,
+      stockWarning: isNeg && allowNegativeStock
+        ? `Peringatan: "${target.product_name}" (${found.unit_name}) melebihi stok tersedia (${stockAvailable}).`
+        : null,
     });
-
-    set({ cart: updated });
+    return { ok: true, isNegativeStock: isNeg };
   },
 
   removeItem: (variantId) => {
@@ -702,6 +1077,7 @@ export const usePosStore = create<PosState>((set, get) => ({
       redeemedPoints: 0,
       pointsDiscount: 0,
       approvalRequestNumber: null,
+      stockWarning: null,
       disableRounding: false,
     }),
 
@@ -780,3 +1156,62 @@ export const usePosStore = create<PosState>((set, get) => ({
     return Math.max(0, baseTotal + rounding);
   },
 }));
+
+// Persistensi selektif per (tenantId, userId, branchId) untuk cart & per (tenantId, userId) untuk heldOrders.
+// Tidak pernah menulis state otorisasi sementara (approvalRequestNumber) maupun modal/UI state.
+usePosStore.subscribe((state, prevState) => {
+  const ctx = state.persistenceContext;
+  if (!ctx || ctx.tenantId <= 0 || ctx.userId <= 0) return;
+
+  const contextChanged =
+    prevState.persistenceContext?.tenantId !== ctx.tenantId ||
+    prevState.persistenceContext?.userId !== ctx.userId ||
+    prevState.persistenceContext?.branchId !== ctx.branchId;
+
+  if (contextChanged) return;
+
+  const cartFieldsChanged =
+    state.cart !== prevState.cart ||
+    state.customerId !== prevState.customerId ||
+    state.customerName !== prevState.customerName ||
+    state.customerPhone !== prevState.customerPhone ||
+    state.customerTier !== prevState.customerTier ||
+    state.customerPoints !== prevState.customerPoints ||
+    state.recipientId !== prevState.recipientId ||
+    state.recipientName !== prevState.recipientName ||
+    state.recipientPhone !== prevState.recipientPhone ||
+    state.recipientNotes !== prevState.recipientNotes ||
+    state.orderNote !== prevState.orderNote ||
+    state.orderType !== prevState.orderType ||
+    state.selectedTable !== prevState.selectedTable ||
+    state.disableRounding !== prevState.disableRounding ||
+    state.redeemedPoints !== prevState.redeemedPoints ||
+    state.pointsDiscount !== prevState.pointsDiscount ||
+    state.activeWarehouseId !== prevState.activeWarehouseId;
+
+  if (cartFieldsChanged) {
+    savePersistedCart(ctx, {
+      cart: state.cart,
+      customerId: state.customerId,
+      customerName: state.customerName,
+      customerPhone: state.customerPhone,
+      customerTier: state.customerTier,
+      customerPoints: state.customerPoints,
+      recipientId: state.recipientId,
+      recipientName: state.recipientName,
+      recipientPhone: state.recipientPhone,
+      recipientNotes: state.recipientNotes,
+      orderNote: state.orderNote,
+      orderType: state.orderType,
+      selectedTable: state.selectedTable,
+      disableRounding: state.disableRounding,
+      redeemedPoints: state.redeemedPoints,
+      pointsDiscount: state.pointsDiscount,
+      warehouseId: state.activeWarehouseId,
+    });
+  }
+
+  if (state.heldOrders !== prevState.heldOrders) {
+    savePersistedHeldOrders(ctx, state.heldOrders);
+  }
+});
