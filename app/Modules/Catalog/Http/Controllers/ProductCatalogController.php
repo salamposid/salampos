@@ -643,6 +643,17 @@ class ProductCatalogController
                         userId: $user?->id,
                         notes: 'Stok awal pendaftaran barang'
                     );
+                    if ($costPrice !== null && $costPrice > 0) {
+                        app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class)->postOpeningInventoryJournal(
+                            tenantId: $tenantId,
+                            totalValue: round($initialStock * $costPrice, 4),
+                            sourceType: 'opening_stock_product',
+                            sourceId: (int) $product->id,
+                            branchId: null,
+                            userId: $user?->id,
+                            description: "Saldo Awal Persediaan {$product->product_name}"
+                        );
+                    }
                 } elseif ($costPrice !== null && $warehouse) {
                     $this->macService->seedInitialUnitCost(
                         tenantId: $tenantId,

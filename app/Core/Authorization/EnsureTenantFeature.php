@@ -36,6 +36,16 @@ class EnsureTenantFeature
         }
 
         $details = $this->entitlementService->getEntitlementDetails($tenantId);
+        if (($details['lifecycle_state'] ?? '') === 'suspended') {
+            return ApiResponse::error(
+                title: 'Masa Aktif Fitur Berakhir',
+                message: 'Masa berlaku langganan toko Anda telah berakhir. Silakan perpanjang untuk melanjutkan akses.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'FEATURE_EXPIRED',
+                errors: ['feature_keys' => $featureKeys]
+            );
+        }
+
         $featuresMap = $details['features'] ?? [];
 
         foreach ($featureKeys as $key) {

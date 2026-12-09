@@ -4,6 +4,7 @@ namespace App\Modules\Sales\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
 use App\Http\Controllers\Controller;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use App\Modules\Sales\Application\Services\CashierShiftService;
 use App\Modules\Sales\Application\Services\PosSalesService;
 use App\Modules\Sales\Domain\Models\RestaurantTable;
@@ -19,7 +20,8 @@ class PosCashierController extends Controller
 {
     public function __construct(
         protected CashierShiftService $shiftService,
-        protected PosSalesService $posSalesService
+        protected PosSalesService $posSalesService,
+        protected TenantEntitlementService $entitlementService
     ) {}
 
     /**
@@ -297,6 +299,14 @@ class PosCashierController extends Controller
         ]);
 
         $tenantId = $this->resolveTenantId($request);
+        if ($txQuotaErr = $this->entitlementService->checkQuota($tenantId, 'transactions')) {
+            return ApiResponse::error(
+                title: $txQuotaErr['title'] ?? 'Kuota Transaksi Tercapai',
+                message: $txQuotaErr['message'] ?? 'Batas transaksi bulanan pada paket langganan Anda telah tercapai.',
+                statusCode: 403,
+                errorCode: $txQuotaErr['code'] ?? 'ERR_QUOTA_TRANSACTION_EXCEEDED'
+            );
+        }
         $rawOfflineUuid = $validated['offline_sale_uuid'] ?? $validated['offline_sale_id'] ?? null;
         $offlineSaleUuid = null;
         if (is_string($rawOfflineUuid) && trim($rawOfflineUuid) !== '') {

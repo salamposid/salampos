@@ -9,7 +9,9 @@ use App\Modules\Catalog\Domain\Models\Product;
 use App\Modules\Catalog\Domain\Models\ProductBarcode;
 use App\Modules\Catalog\Domain\Models\ProductCategory;
 use App\Modules\Catalog\Domain\Models\ProductVariant;
+use App\Modules\Finance\Application\Services\GeneralLedgerService;
 use App\Modules\Inventory\Application\Services\InventoryService;
+use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -28,7 +30,9 @@ class DataImportExportService
     ];
 
     public function __construct(
-        protected InventoryService $inventoryService
+        protected InventoryService $inventoryService,
+        protected TenantEntitlementService $entitlements,
+        protected GeneralLedgerService $glService
     ) {}
 
     public function templateHeaders(string $entity): array
@@ -497,7 +501,7 @@ class DataImportExportService
             $warehouseId = (int) DB::table('warehouses')->where('tenant_id', $tenantId)->where('warehouse_code', $row['warehouse_code'])->value('id');
             $cost = isset($row['unit_cost']) && is_numeric($row['unit_cost']) && (float) $row['unit_cost'] > 0 ? (float) $row['unit_cost'] : null;
 
-            $this->inventoryService->recordStockIn(
+            $txResult = $this->inventoryService->recordStockIn(
                 tenantId: $tenantId,
                 warehouseId: $warehouseId,
                 productVariantId: $variantId,
@@ -509,6 +513,16 @@ class DataImportExportService
                 userId: $userId,
                 notes: $row['notes'] ?: 'Import persediaan awal'
             );
+            if ($cost !== null && $cost > 0 && (float) $row['quantity'] > 0) {
+                $this->glService->postOpeningInventoryJournal(
+                    tenantId: $tenantId,
+                    totalValue: round((float) $row['quantity'] * $cost, 4),
+                    sourceType: 'opening_stock_import',
+                    sourceId: (int) ($txResult['transaction_id'] ?? $variantId),
+                    userId: $userId,
+                    description: "Import Persediaan Awal {$row['sku']}"
+                );
+            }
             return 'created';
         }
 
@@ -616,6 +630,10 @@ class DataImportExportService
             return 'updated';
         }
 
+        if ($quotaErr = $this->entitlements->checkQuota($tenantId, 'products')) {
+            throw new \RuntimeException($quotaErr['message'] ?? 'Kuota produk paket aktif telah tercapai.');
+        }
+
         $catName = !empty($row['category_name']) ? $row['category_name'] : 'Umum';
         $cat = ProductCategory::withoutGlobalScopes()->firstOrCreate(
             ['tenant_id' => $tenantId, 'slug' => Str::slug($catName)],
@@ -652,6 +670,16 @@ class DataImportExportService
         if ($openingQty > 0 && $defaultWarehouseId) {
             $cost = isset($row['cost_price']) && is_numeric($row['cost_price']) && (float) $row['cost_price'] > 0 ? (float) $row['cost_price'] : null;
             $this->inventoryService->recordStockIn($tenantId, $defaultWarehouseId, $variant->id, $openingQty, $cost, 'adjustment', 'import_product', $product->id, $userId, 'Stok awal import produk');
+            if ($cost !== null && $cost > 0) {
+                $this->glService->postOpeningInventoryJournal(
+                    tenantId: $tenantId,
+                    totalValue: round($openingQty * $cost, 4),
+                    sourceType: 'opening_stock_product_import',
+                    sourceId: (int) $product->id,
+                    userId: $userId,
+                    description: "Saldo Awal Import Produk {$product->product_name}"
+                );
+            }
         }
 
         return 'created';

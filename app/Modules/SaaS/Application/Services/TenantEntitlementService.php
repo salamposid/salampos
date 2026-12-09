@@ -578,7 +578,9 @@ class TenantEntitlementService
             $key = $feature->feature_key;
             $sources = [];
 
-            $isEligible = (bool) $feature->is_active && $feature->feature_type !== 'future';
+            $isEligible = $lifecycleState !== 'suspended'
+                && (bool) $feature->is_active
+                && $feature->feature_type !== 'future';
             $isCoreFeature = $hasDynamicCoreConfig
                 ? (bool) ($coreConfigRows[$feature->id] ?? false)
                 : (bool) $feature->is_core;

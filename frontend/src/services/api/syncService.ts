@@ -12,9 +12,15 @@ export const syncService = {
       return { syncedCount: 0, errors: ['Perangkat sedang offline.'] };
     }
 
+    const ctx = usePosStore.getState().persistenceContext;
+    if (!ctx || !ctx.tenantId || !ctx.userId) {
+      return { syncedCount: 0, errors: [] };
+    }
+
     const pending = await offlineDb.offlineSalesQueue
       .where('status')
       .anyOf(['pending', 'failed'])
+      .filter((item) => Number(item.tenant_id) === Number(ctx.tenantId) && Number(item.user_id) === Number(ctx.userId))
       .limit(50)
       .toArray();
 
@@ -92,6 +98,8 @@ export const syncService = {
    * Menyimpan transaksi offline baru ke IndexedDB
    */
   async queueOfflineSale(offlineSaleId: string, payload: Record<string, any>): Promise<void> {
+    const state = usePosStore.getState();
+    const ctx = state.persistenceContext;
     const normalizedPayload = {
       ...payload,
       offline_sale_uuid: payload.offline_sale_uuid || offlineSaleId,
@@ -99,6 +107,9 @@ export const syncService = {
 
     const item: OfflineSaleQueueItem = {
       offline_sale_id: offlineSaleId,
+      tenant_id: ctx?.tenantId ?? undefined,
+      user_id: ctx?.userId ?? undefined,
+      branch_id: Number(payload.branch_id || ctx?.branchId || state.activeBranchId || 0) || undefined,
       payload: normalizedPayload,
       status: 'pending',
       created_at: new Date().toISOString(),
@@ -107,12 +118,17 @@ export const syncService = {
   },
 
   /**
-   * Mendapatkan jumlah antrean transaksi offline yang belum disinkron
+   * Mendapatkan jumlah antrean transaksi offline yang belum disinkron (terisolasi per tenant & user)
    */
   async getPendingCount(): Promise<number> {
+    const ctx = usePosStore.getState().persistenceContext;
+    if (!ctx || !ctx.tenantId || !ctx.userId) {
+      return 0;
+    }
     return await offlineDb.offlineSalesQueue
       .where('status')
       .anyOf(['pending', 'failed', 'syncing'])
+      .filter((item) => Number(item.tenant_id) === Number(ctx.tenantId) && Number(item.user_id) === Number(ctx.userId))
       .count();
   },
 };

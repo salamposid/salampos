@@ -1081,14 +1081,29 @@ class PosSalesService
                 throw new RuntimeException('Transaksi sudah memiliki retur penjualan aktif sehingga tidak dapat di-void.');
             }
 
-            // 1. Kembalikan stok fisik setiap item ke gudang asal dengan HPP historis
+            // 1. Kembalikan stok fisik setiap item ke gudang asal (dalam satuan dasar) dengan HPP historis
             foreach ($sale->items as $item) {
                 $unitCost = (float) ($item->unit_cost ?? 0);
+                $baseQtyToRestore = (float) $item->quantity;
+                $soldUnitId = (int) ($item->unit_id ?? 0);
+                if ($soldUnitId > 0) {
+                    $baseUnitId = (int) (DB::table('product_variants')->where('id', $item->product_variant_id)->value('base_unit_id') ?? 0);
+                    if ($baseUnitId > 0 && $soldUnitId !== $baseUnitId) {
+                        $conv = (float) (DB::table('product_unit_conversions')
+                            ->where('tenant_id', $tenantId)
+                            ->where('product_variant_id', $item->product_variant_id)
+                            ->where('unit_id', $soldUnitId)
+                            ->value('conversion_factor') ?? 0);
+                        if ($conv > 0) {
+                            $baseQtyToRestore = round($baseQtyToRestore * $conv, 6);
+                        }
+                    }
+                }
                 $this->inventoryService->recordStockIn(
                     tenantId: $tenantId,
                     warehouseId: (int) $sale->warehouse_id,
                     productVariantId: (int) $item->product_variant_id,
-                    quantity: (float) $item->quantity,
+                    quantity: $baseQtyToRestore,
                     unitCost: $unitCost > 0 ? $unitCost : null,
                     transactionType: 'sale_void',
                     referenceType: 'sale',
@@ -1178,10 +1193,7 @@ class PosSalesService
                     ->all();
 
                 if (!empty($arAllocations)) {
-                    DB::table('payments')
-                        ->where('tenant_id', $tenantId)
-                        ->whereIn('id', $arAllocations)
-                        ->update(['status' => 'voided', 'updated_at' => Carbon::now()]);
+                    throw new RuntimeException('Transaksi tempo sudah memiliki pelunasan piutang yang tertagih sehingga tidak dapat di-void; gunakan alur Retur Penjualan / Refund.');
                 }
             }
 

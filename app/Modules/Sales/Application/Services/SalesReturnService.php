@@ -301,13 +301,29 @@ class SalesReturnService
                         ->value('moving_average_cost') ?? 0);
                 }
 
-                // HANYA barang layak jual ('good') yang direstorasi ke stok jual gudang; barang rusak ('damaged') tidak masuk stok jual!
+                // HANYA barang layak jual ('good') yang direstorasi ke stok jual gudang (dalam satuan dasar); barang rusak ('damaged') tidak masuk stok jual!
                 if ($condition === 'good') {
+                    $baseReturnQty = $returnQty;
+                    $soldUnitId = (int) ($saleItem->unit_id ?? 0);
+                    if ($soldUnitId > 0) {
+                        $baseUnitId = (int) (DB::table('product_variants')->where('id', $saleItem->product_variant_id)->value('base_unit_id') ?? 0);
+                        if ($baseUnitId > 0 && $soldUnitId !== $baseUnitId) {
+                            $conv = (float) (DB::table('product_unit_conversions')
+                                ->where('tenant_id', $tenantId)
+                                ->where('product_variant_id', $saleItem->product_variant_id)
+                                ->where('unit_id', $soldUnitId)
+                                ->value('conversion_factor') ?? 0);
+                            if ($conv > 0) {
+                                $baseReturnQty = round($returnQty * $conv, 6);
+                            }
+                        }
+                    }
+
                     $this->inventoryService->recordStockIn(
                         tenantId: $tenantId,
                         warehouseId: $sale->warehouse_id,
                         productVariantId: $saleItem->product_variant_id,
-                        quantity: $returnQty,
+                        quantity: $baseReturnQty,
                         unitCost: $restoreUnitCost > 0 ? $restoreUnitCost : null,
                         transactionType: 'sales_return',
                         referenceType: 'sales_returns',
@@ -315,7 +331,7 @@ class SalesReturnService
                         userId: $userId,
                         notes: "Restorasi stok layak jual dari retur {$returnNumber}"
                     );
-                    $totalRestockedCogs += round($returnQty * $restoreUnitCost, 4);
+                    $totalRestockedCogs += round($baseReturnQty * $restoreUnitCost, 4);
                 }
             }
 

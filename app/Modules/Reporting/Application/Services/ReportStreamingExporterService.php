@@ -123,25 +123,27 @@ class ReportStreamingExporterService
             $this->applyIdScope($query, 'branch_id', $filters['allowed_branch_ids']);
         }
 
-        // Chunking cursor untuk mencegah memori habis
-        foreach ($query->cursor() as $sale) {
-            fputcsv($handle, [
-                $sale->invoice_number,
-                $sale->sale_date ? $sale->sale_date->format('Y-m-d H:i:s') : '-',
-                strtoupper($sale->order_type ?? 'pos'),
-                $sale->user?->name ?? 'Kasir',
-                $sale->customer?->name ?? 'Pelanggan Umum',
-                number_format((float) $sale->subtotal, 2, '.', ''),
-                number_format((float) $sale->discount_amount, 2, '.', ''),
-                number_format((float) $sale->tax_amount, 2, '.', ''),
-                number_format((float) $sale->rounding_amount, 2, '.', ''),
-                number_format((float) $sale->grand_total, 2, '.', ''),
-                number_format((float) $sale->paid_amount, 2, '.', ''),
-                number_format((float) $sale->change_amount, 2, '.', ''),
-                strtoupper($sale->payment_status ?? 'paid'),
-                $sale->notes ?? '',
-            ]);
-        }
+        // Chunking agar eager-loading with() berjalan tanpa N+1 dan hemat memori
+        $query->chunk(500, function ($sales) use ($handle) {
+            foreach ($sales as $sale) {
+                fputcsv($handle, [
+                    $sale->invoice_number,
+                    $sale->sale_date ? $sale->sale_date->format('Y-m-d H:i:s') : '-',
+                    strtoupper($sale->order_type ?? 'pos'),
+                    $sale->user?->name ?? 'Kasir',
+                    $sale->customer?->name ?? 'Pelanggan Umum',
+                    number_format((float) $sale->subtotal, 2, '.', ''),
+                    number_format((float) $sale->discount_amount, 2, '.', ''),
+                    number_format((float) $sale->tax_amount, 2, '.', ''),
+                    number_format((float) $sale->rounding_amount, 2, '.', ''),
+                    number_format((float) $sale->grand_total, 2, '.', ''),
+                    number_format((float) $sale->paid_amount, 2, '.', ''),
+                    number_format((float) $sale->change_amount, 2, '.', ''),
+                    strtoupper($sale->payment_status ?? 'paid'),
+                    $sale->notes ?? '',
+                ]);
+            }
+        });
     }
 
     /**
@@ -256,28 +258,30 @@ class ReportStreamingExporterService
             }
         }
 
-        foreach ($query->cursor() as $item) {
-            $qty = (float) $item->quantity;
-            $unitCost = (float) $item->unit_cost;
-            $totalCost = (float) $item->total_cost;
-            $tx = $item->transaction;
+        $query->chunk(500, function ($items) use ($handle) {
+            foreach ($items as $item) {
+                $qty = (float) $item->quantity;
+                $unitCost = (float) $item->unit_cost;
+                $totalCost = (float) $item->total_cost;
+                $tx = $item->transaction;
 
-            fputcsv($handle, [
-                $item->created_at ? $item->created_at->format('Y-m-d H:i:s') : '-',
-                $tx?->transaction_number ?? '-',
-                strtoupper($tx?->transaction_type ?? 'MUTASI'),
-                $tx?->warehouse?->name ?? 'Gudang Utama',
-                $item->variant?->sku ?? '-',
-                $item->variant?->product?->product_name ?? $item->variant?->variant_name ?? 'Barang',
-                number_format($qty, 2, '.', ''),
-                number_format((float) $item->balance_after_qty, 2, '.', ''),
-                number_format($unitCost, 2, '.', ''),
-                number_format($totalCost, 2, '.', ''),
-                $tx?->reference_type ?? '-',
-                $tx?->reference_id ?? '-',
-                $item->notes ?? '',
-            ]);
-        }
+                fputcsv($handle, [
+                    $item->created_at ? $item->created_at->format('Y-m-d H:i:s') : '-',
+                    $tx?->transaction_number ?? '-',
+                    strtoupper($tx?->transaction_type ?? 'MUTASI'),
+                    $tx?->warehouse?->name ?? 'Gudang Utama',
+                    $item->variant?->sku ?? '-',
+                    $item->variant?->product?->product_name ?? $item->variant?->variant_name ?? 'Barang',
+                    number_format($qty, 2, '.', ''),
+                    number_format((float) $item->balance_after_qty, 2, '.', ''),
+                    number_format($unitCost, 2, '.', ''),
+                    number_format($totalCost, 2, '.', ''),
+                    $tx?->reference_type ?? '-',
+                    $tx?->reference_id ?? '-',
+                    $item->notes ?? '',
+                ]);
+            }
+        });
     }
 
     /**

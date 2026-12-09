@@ -284,12 +284,27 @@ class GeneralLedgerService
             throw new RuntimeException("Pemetaan akun standar (Account Mapping) belum lengkap untuk tenant #{$tenantId}.");
         }
 
-        // Hitung total COA HPP dari item penjualan jika tidak di-override
+        // Hitung total COA HPP dari item penjualan (konversi ke satuan dasar jika multi-unit)
         $totalCogs = $cogsOverride;
         if ($totalCogs === null) {
             $totalCogs = 0.0;
             foreach ($sale->items as $item) {
-                $totalCogs += ((float) $item->quantity * (float) $item->unit_cost);
+                $baseQty = (float) $item->quantity;
+                $unitId = (int) ($item->unit_id ?? 0);
+                if ($unitId > 0) {
+                    $baseUnitId = (int) (DB::table('product_variants')->where('id', $item->product_variant_id)->value('base_unit_id') ?? 0);
+                    if ($baseUnitId > 0 && $unitId !== $baseUnitId) {
+                        $conv = (float) (DB::table('product_unit_conversions')
+                            ->where('tenant_id', $sale->tenant_id)
+                            ->where('product_variant_id', $item->product_variant_id)
+                            ->where('unit_id', $unitId)
+                            ->value('conversion_factor') ?? 0);
+                        if ($conv > 0) {
+                            $baseQty = round($baseQty * $conv, 6);
+                        }
+                    }
+                }
+                $totalCogs += ($baseQty * (float) $item->unit_cost);
             }
         }
 
@@ -1044,5 +1059,65 @@ class GeneralLedgerService
                 'closing_journal' => $closingJournal,
             ];
         });
+    }
+
+    /**
+     * Posting Jurnal Saldo Awal Persediaan (Dr 1-1400 Persediaan / Cr 3-1100 Modal Disetor)
+     */
+    public function postOpeningInventoryJournal(
+        int $tenantId,
+        float $totalValue,
+        string $sourceType,
+        int $sourceId,
+        ?int $branchId = null,
+        ?int $userId = null,
+        string $description = 'Saldo Awal Persediaan'
+    ): ?JournalEntry {
+        $amount = round($totalValue, 4);
+        if ($amount <= 0.0001) {
+            return null;
+        }
+
+        $mappings = AccountMapping::withoutGlobalScopes()
+            ->where('tenant_id', $tenantId)
+            ->pluck('account_id', 'event_type')
+            ->toArray();
+        if (empty($mappings['inventory_asset'])) {
+            $mappings = $this->ensureDefaultAccountMappings($tenantId);
+        }
+        $inventoryAccId = $mappings['inventory_asset'] ?? null;
+        $equityAccId = (int) (DB::table('chart_of_accounts')
+            ->where('tenant_id', $tenantId)
+            ->where('account_code', '3-1100')
+            ->value('id') ?? 0);
+
+        if (!$inventoryAccId || $equityAccId <= 0) {
+            return null;
+        }
+
+        return $this->postJournal(
+            tenantId: $tenantId,
+            lines: [
+                [
+                    'account_id' => $inventoryAccId,
+                    'debit' => $amount,
+                    'credit' => 0.0,
+                    'description' => $description,
+                ],
+                [
+                    'account_id' => $equityAccId,
+                    'debit' => 0.0,
+                    'credit' => $amount,
+                    'description' => $description,
+                ],
+            ],
+            entryType: 'opening',
+            sourceType: $sourceType,
+            sourceId: $sourceId,
+            referenceNumber: 'OPEN-INV-' . $sourceId,
+            description: $description,
+            branchId: $branchId,
+            userId: $userId
+        );
     }
 }

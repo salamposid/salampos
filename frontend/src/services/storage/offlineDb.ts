@@ -34,6 +34,9 @@ export interface OfflineProduct {
 
 export interface OfflineSaleQueueItem {
   offline_sale_id: string; // UUID v4
+  tenant_id?: number;
+  user_id?: number;
+  branch_id?: number;
   payload: Record<string, any>;
   status: 'pending' | 'syncing' | 'failed' | 'synced';
   created_at: string;
@@ -60,6 +63,12 @@ export class SalamPosOfflineDatabase extends Dexie {
     this.version(1).stores({
       products: '++id, &product_variant_id, sku, barcode, category',
       offlineSalesQueue: 'offline_sale_id, status, created_at',
+      cachedShift: 'id, shift_number, status',
+    });
+
+    this.version(2).stores({
+      products: '++id, &product_variant_id, sku, barcode, category',
+      offlineSalesQueue: 'offline_sale_id, status, created_at, tenant_id, user_id, [tenant_id+user_id+status]',
       cachedShift: 'id, shift_number, status',
     });
   }

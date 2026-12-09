@@ -17,8 +17,14 @@ class RestaurantTableController
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
-        $branchId = (int) ($request->query('branch_id') ?: ($user->branch_id ?? 1));
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error('Tenant Tidak Teridentifikasi', 'Konteks tenant tidak valid.', 403, 'ERR_TENANT_UNRESOLVED');
+        }
+        $branchId = (int) ($request->query('branch_id') ?: ($user->branch_id ?? 0));
+        if ($branchId <= 0 || !$user->canAccessBranch($branchId, $tenantId)) {
+            return ApiResponse::error('Akses Cabang Ditolak', 'Anda tidak memiliki akses ke meja pada cabang ini.', 403, 'ERR_FORBIDDEN_BRANCH_ACCESS');
+        }
 
         $tables = RestaurantTable::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -48,7 +54,10 @@ class RestaurantTableController
     public function updateStatus(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error('Tenant Tidak Teridentifikasi', 'Konteks tenant tidak valid.', 403, 'ERR_TENANT_UNRESOLVED');
+        }
 
         $validated = $request->validate([
             'table_id' => ['required', 'integer'],
@@ -62,6 +71,10 @@ class RestaurantTableController
             ->where('tenant_id', $tenantId)
             ->where('id', $validated['table_id'])
             ->firstOrFail();
+
+        if (!$user->canAccessBranch((int) $table->branch_id, $tenantId)) {
+            return ApiResponse::error('Akses Cabang Ditolak', 'Anda tidak memiliki akses ke meja pada cabang ini.', 403, 'ERR_FORBIDDEN_BRANCH_ACCESS');
+        }
 
         $updateData = [
             'status' => $validated['status'],
@@ -96,7 +109,10 @@ class RestaurantTableController
     public function moveTable(Request $request): JsonResponse
     {
         $user = $request->user();
-        $tenantId = (int) ($user->tenant_id ?? 1);
+        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        if ($tenantId <= 0) {
+            return ApiResponse::error('Tenant Tidak Teridentifikasi', 'Konteks tenant tidak valid.', 403, 'ERR_TENANT_UNRESOLVED');
+        }
 
         $validated = $request->validate([
             'source_table_id' => ['required', 'integer'],
@@ -112,6 +128,10 @@ class RestaurantTableController
             ->where('tenant_id', $tenantId)
             ->where('id', $validated['target_table_id'])
             ->firstOrFail();
+
+        if (!$user->canAccessBranch((int) $source->branch_id, $tenantId) || !$user->canAccessBranch((int) $target->branch_id, $tenantId)) {
+            return ApiResponse::error('Akses Cabang Ditolak', 'Anda tidak memiliki akses ke meja sumber atau tujuan.', 403, 'ERR_FORBIDDEN_BRANCH_ACCESS');
+        }
 
         // Pindahkan data tamu dan keranjang pesanan ke meja tujuan
         $target->update([

@@ -136,8 +136,7 @@ class AccountingController extends Controller
      */
     public function getProfitAndLoss(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        $tenantId = $this->resolveTenantId($request);
         $startDate = $request->query('start_date');
         $endDate = $request->query('end_date');
         $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
@@ -157,8 +156,7 @@ class AccountingController extends Controller
      */
     public function getBalanceSheet(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        $tenantId = $this->resolveTenantId($request);
         $asOfDate = $request->query('as_of_date');
         $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
 
@@ -176,8 +174,7 @@ class AccountingController extends Controller
      */
     public function getTrialBalance(Request $request): JsonResponse
     {
-        $user = $request->user();
-        $tenantId = (int) ($user?->resolveActiveTenantId() ?? 0);
+        $tenantId = $this->resolveTenantId($request);
         $asOfDate = $request->query('as_of_date');
         $branchId = $this->resolveValidatedBranchId($request, $tenantId, $request->query('branch_id'));
 
@@ -203,14 +200,21 @@ class AccountingController extends Controller
 
     private function resolveValidatedBranchId(Request $request, int $tenantId, mixed $rawBranch): ?int
     {
+        $user = $request->user();
         if ($rawBranch === null || $rawBranch === '' || $rawBranch === 'all') {
+            $allowed = $user ? $user->accessibleBranchIds($tenantId) : null;
+            if ($allowed !== null) {
+                if (count($allowed) === 1) {
+                    return (int) $allowed[0];
+                }
+                abort(403, 'Akun Anda tidak memiliki akses ke laporan gabungan seluruh cabang.');
+            }
             return null;
         }
         $branchId = (int) $rawBranch;
         if ($branchId <= 0) {
             return null;
         }
-        $user = $request->user();
         if ($user && !$user->canAccessBranch($branchId, $tenantId)) {
             abort(403, 'Akun Anda tidak memiliki akses ke laporan cabang ini.');
         }

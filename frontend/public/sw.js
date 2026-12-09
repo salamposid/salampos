@@ -76,7 +76,12 @@ self.addEventListener('fetch', (event) => {
           });
           return networkResponse;
         })
-        .catch(() => caches.match('./'));
+        .catch(() => {
+          if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+            return caches.match('./');
+          }
+          return Response.error();
+        });
     })
   );
 });
