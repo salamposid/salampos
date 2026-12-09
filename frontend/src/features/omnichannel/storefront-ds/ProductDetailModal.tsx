@@ -40,6 +40,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const available = Number(product.stock_available || 0);
   const remainingAddable = Math.max(0, available - cartQuantity);
   const outOfStock = available <= 0;
+  const invalidPrice = Number(product.price || 0) <= 0;
 
   return (
     <div
@@ -134,18 +135,20 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             variant="primary"
             size="md"
             fullWidth
-            disabled={outOfStock || remainingAddable <= 0}
+            disabled={outOfStock || invalidPrice || remainingAddable <= 0}
             onClick={() => {
-              if (remainingAddable <= 0) return;
+              if (invalidPrice || remainingAddable <= 0) return;
               onAddQtyToCart(product, qty);
               onClose();
             }}
           >
             {outOfStock
               ? 'Stok Habis'
-              : remainingAddable <= 0
-                ? 'Stok Maksimal di Keranjang'
-                : `Tambah (${formatRupiah(product.price * qty)})`}
+              : invalidPrice
+                ? 'Harga Belum Tersedia'
+                : remainingAddable <= 0
+                  ? 'Stok Maksimal di Keranjang'
+                  : `Tambah (${formatRupiah(product.price * qty)})`}
           </StorefrontButton>
         </div>
       </div>

@@ -49,6 +49,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [deliveryMethod, setDeliveryMethod] = useState<'pickup' | 'delivery'>('pickup');
   const [shippingAddress, setShippingAddress] = useState('');
   const [shippingCity, setShippingCity] = useState('');
+  const [shippingRateId, setShippingRateId] = useState<number | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'transfer' | 'qris' | 'cod_pickup' | 'whatsapp'>('transfer');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -90,6 +91,10 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
             payment_method: orderSuccess.order.payment_method,
             payment_status: orderSuccess.order.payment_status,
             status: orderSuccess.order.status,
+            subtotal: orderSuccess.order.subtotal,
+            shipping_cost: orderSuccess.order.shipping_cost,
+            delivery_method: orderSuccess.order.delivery_method,
+            shipping_service_name: orderSuccess.order.shipping_service_name,
             grand_total: orderSuccess.order.grand_total,
             items: Array.isArray(orderSuccess.order.items) ? orderSuccess.order.items : [],
           },
@@ -127,6 +132,10 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
               status: tracked.status ?? prev.order.status,
               payment_status: tracked.payment_status ?? prev.order.payment_status,
               payment_method: tracked.payment_method ?? prev.order.payment_method,
+              subtotal: tracked.subtotal ?? prev.order.subtotal,
+              shipping_cost: tracked.shipping_cost ?? prev.order.shipping_cost,
+              delivery_method: tracked.delivery_method ?? prev.order.delivery_method,
+              shipping_service_name: tracked.shipping_service_name ?? prev.order.shipping_service_name,
               grand_total: tracked.grand_total ?? prev.order.grand_total,
               items: Array.isArray(tracked.items) && tracked.items.length > 0 ? tracked.items : prev.order.items,
             },
@@ -149,7 +158,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   // Rotate idempotency key whenever the customer changes cart or form payload
   useEffect(() => {
     checkoutAttemptKeyRef.current = null;
-  }, [cart, customerName, customerPhone, deliveryMethod, shippingAddress, shippingCity, paymentMethod, notes]);
+  }, [cart, customerName, customerPhone, deliveryMethod, shippingAddress, shippingCity, shippingRateId, paymentMethod, notes]);
 
   useEffect(() => {
     let active = true;
@@ -170,6 +179,20 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
         if (!res.settings.pickup_in_store_enabled && res.settings.delivery_enabled) {
           setDeliveryMethod('delivery');
         }
+        const shipOpts = res.settings.shipping_options || [];
+        if (shipOpts.length > 0) {
+          setShippingRateId((prev) =>
+            prev && shipOpts.some((o) => o.id === prev) ? prev : shipOpts[0].id
+          );
+        } else {
+          setShippingRateId(null);
+        }
+        const pi = res.settings.payment_instructions;
+        const allowedMethods: Array<'transfer' | 'qris' | 'cod_pickup' | 'whatsapp'> = [];
+        if (pi?.bank_transfer_enabled !== false) allowedMethods.push('transfer');
+        if (pi?.qris_enabled !== false) allowedMethods.push('qris');
+        allowedMethods.push('cod_pickup', 'whatsapp');
+        setPaymentMethod((prev) => (allowedMethods.includes(prev) ? prev : allowedMethods[0]));
       })
       .catch((err: any) => {
         if (!active) return;
@@ -186,7 +209,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const formatRupiah = (val: number) => 'Rp ' + Number(val || 0).toLocaleString('id-ID');
 
   const addToCart = (product: PublicStoreProduct) => {
-    if (product.stock_available <= 0) return;
+    if (product.stock_available <= 0 || Number(product.price || 0) <= 0) return;
     setCart((prev) => {
       const existing = prev.find((i) => i.product.product_variant_id === product.product_variant_id);
       if (existing) {
@@ -221,6 +244,12 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
 
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
   const cartSubtotal = cart.reduce((sum, i) => sum + i.quantity * i.product.price, 0);
+  const shippingOptions = bundle?.settings?.shipping_options || [];
+  const selectedShippingOption =
+    deliveryMethod === 'delivery'
+      ? shippingOptions.find((o) => o.id === shippingRateId) || null
+      : null;
+  const estimatedShippingCost = selectedShippingOption ? Number(selectedShippingOption.shipping_cost || 0) : 0;
 
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -256,6 +285,7 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
         delivery_method: deliveryMethod,
         shipping_address: deliveryMethod === 'delivery' ? shippingAddress.trim() : undefined,
         shipping_city: deliveryMethod === 'delivery' ? shippingCity.trim() : undefined,
+        shipping_rate_id: deliveryMethod === 'delivery' && shippingRateId ? shippingRateId : undefined,
         payment_method: paymentMethod,
         notes: notes.trim() || undefined,
         items: cart.map((i) => ({
@@ -342,6 +372,9 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
         setShippingAddress,
         shippingCity,
         setShippingCity,
+        shippingRateId,
+        setShippingRateId,
+        estimatedShippingCost,
         paymentMethod,
         setPaymentMethod,
         notes,

@@ -62,14 +62,20 @@ export const ProductPrice: React.FC<ProductPriceProps> = ({
   formatter,
   className = '',
 }) => {
-  const formatted = formatter
-    ? formatter(price)
-    : `Rp ${Number(price || 0).toLocaleString('id-ID')}`;
+  const numericPrice = Number(price || 0);
+  const formatted =
+    numericPrice <= 0
+      ? 'Harga Belum Tersedia'
+      : formatter
+        ? formatter(numericPrice)
+        : `Rp ${numericPrice.toLocaleString('id-ID')}`;
 
   return (
     <div
-      className={`text-sm sm:text-base font-black tabular-nums tracking-tight ${className}`}
-      style={{ color: 'var(--sf-primary)' }}
+      className={`${
+        numericPrice <= 0 ? 'text-xs font-bold text-slate-400' : 'text-sm sm:text-base font-black tabular-nums tracking-tight'
+      } ${className}`}
+      style={numericPrice <= 0 ? undefined : { color: 'var(--sf-primary)' }}
     >
       {formatted}
     </div>
@@ -138,6 +144,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   variant = 'classic',
 }) => {
   const outOfStock = Number(product.stock_available || 0) <= 0;
+  const invalidPrice = Number(product.price || 0) <= 0;
   const maxReached = !outOfStock && cartQuantity >= Number(product.stock_available || 0);
   const isInCart = cartQuantity > 0;
   const isModern = variant === 'modern';
@@ -279,13 +286,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         ) : (
           <button
             type="button"
-            disabled={outOfStock || maxReached}
+            disabled={outOfStock || invalidPrice || maxReached}
             onClick={() => onAddToCart(product)}
             className={`w-full min-h-[44px] px-3 py-2 ${
               isModern ? 'rounded-full' : 'rounded-xl'
             } text-xs font-bold flex items-center justify-center gap-1.5 transition-all active:scale-[0.98] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer`}
             style={
-              outOfStock || maxReached
+              outOfStock || invalidPrice || maxReached
                 ? { backgroundColor: '#E2E8F0', color: '#475569' }
                 : {
                     backgroundColor: 'var(--sf-primary)',
@@ -297,11 +304,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             <span>
               {outOfStock
                 ? 'Stok Habis'
-                : maxReached
-                  ? 'Maksimal Stok'
-                  : compactActionLabel
-                    ? 'Tambah'
-                    : 'Tambah ke Keranjang'}
+                : invalidPrice
+                  ? 'Harga Belum Tersedia'
+                  : maxReached
+                    ? 'Maksimal Stok'
+                    : compactActionLabel
+                      ? 'Tambah'
+                      : 'Tambah ke Keranjang'}
             </span>
           </button>
         )}

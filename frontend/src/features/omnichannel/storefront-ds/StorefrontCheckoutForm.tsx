@@ -164,6 +164,34 @@ export const StorefrontCheckoutForm: React.FC<StorefrontCheckoutFormProps> = ({
             onChange={(e) => checkoutForm.setShippingCity(e.target.value)}
             placeholder="Contoh: Kediri"
           />
+
+          {/* Pilihan Layanan Pengiriman & Ongkos Kirim */}
+          {(bundle.settings.shipping_options && bundle.settings.shipping_options.length > 0) ? (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1">
+                Layanan Pengiriman *
+              </label>
+              <select
+                required
+                value={checkoutForm.shippingRateId ?? ''}
+                onChange={(e) => {
+                  const val = e.target.value ? Number(e.target.value) : null;
+                  checkoutForm.setShippingRateId?.(val);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:bg-white focus:ring-2 focus:ring-slate-900/10 tabular-nums"
+              >
+                {bundle.settings.shipping_options.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label} — {formatRupiah(opt.shipping_cost)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-medium text-amber-800">
+              Toko belum mengatur tarif ongkos kirim otomatis. Ongkos kirim akan dikonfirmasi oleh toko sebelum pengiriman.
+            </div>
+          )}
         </div>
       )}
 
@@ -183,8 +211,12 @@ export const StorefrontCheckoutForm: React.FC<StorefrontCheckoutFormProps> = ({
             onChange={(e) => checkoutForm.setPaymentMethod(e.target.value as any)}
             className="w-full min-h-[44px] px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:bg-white focus:ring-2 focus:ring-slate-900/10"
           >
-            <option value="transfer">Transfer Bank</option>
-            <option value="qris">QRIS</option>
+            {bundle.settings.payment_instructions?.bank_transfer_enabled !== false && (
+              <option value="transfer">Transfer Bank</option>
+            )}
+            {bundle.settings.payment_instructions?.qris_enabled !== false && (
+              <option value="qris">QRIS</option>
+            )}
             <option value="cod_pickup">Bayar di Toko / COD</option>
             <option value="whatsapp">Konfirmasi via WhatsApp</option>
           </select>

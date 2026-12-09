@@ -33,6 +33,9 @@ export interface OmnichannelOrder {
   shipping_address?: string;
   shipping_city?: string;
   shipping_postal_code?: string;
+  delivery_method?: 'pickup' | 'delivery' | null;
+  shipping_rate_id?: number | null;
+  shipping_service_name?: string | null;
   subtotal: number;
   discount_amount: number;
   shipping_cost: number;
@@ -182,6 +185,20 @@ export interface PublicStorefrontTemplateMeta {
   supported_features?: string[];
 }
 
+export interface PublicShippingOption {
+  id: number;
+  shipping_provider_id: number;
+  provider_code: string;
+  provider_name: string;
+  service_type: string;
+  origin_city?: string | null;
+  destination_city?: string | null;
+  rate_type: string;
+  estimated_delivery_days?: string | null;
+  shipping_cost: number;
+  label: string;
+}
+
 export interface PublicStorefrontBundle {
   store: {
     id: number;
@@ -204,6 +221,7 @@ export interface PublicStorefrontBundle {
     warehouse_name?: string;
     warehouse_address?: string | null;
     payment_instructions?: StorePaymentInstructions;
+    shipping_options?: PublicShippingOption[];
   };
   categories: string[];
   products: PublicStoreProduct[];
@@ -514,6 +532,7 @@ export const omnichannelService = {
       delivery_method: 'pickup' | 'delivery';
       shipping_address?: string;
       shipping_city?: string;
+      shipping_rate_id?: number | null;
       payment_method: 'transfer' | 'qris' | 'cod_pickup' | 'whatsapp';
       notes?: string;
       items: Array<{ product_variant_id: number; quantity: number }>;

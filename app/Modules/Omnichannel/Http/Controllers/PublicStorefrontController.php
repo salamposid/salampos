@@ -137,10 +137,13 @@ class PublicStorefrontController extends Controller
                     branchId: $warehouseBranchId,
                     salesChannelId: $salesChannelId
                 );
-                $item->price = (int) round((float) $resolved['unit_price']);
+                $item->price = !empty($resolved['price_list_id'])
+                    ? (int) round((float) $resolved['unit_price'])
+                    : 0;
                 unset($item->base_unit_id);
                 return $item;
             })
+            ->filter(fn ($item) => (int) ($item->price ?? 0) > 0)
             ->values();
 
         $catalogConfig = $this->readWebstoreCatalogConfig($store->tenant_id);
@@ -153,6 +156,7 @@ class PublicStorefrontController extends Controller
         })->values();
 
         $categories = $products->pluck('category')->unique()->values();
+        $shippingOptions = $this->getActiveShippingOptions((int) $store->tenant_id);
 
         $hasStoreLogo = $this->entitlementService->hasFeature((int) $store->tenant_id, 'store.logo');
         $logoUrl = $hasStoreLogo ? $store->logo_url : null;
@@ -201,6 +205,7 @@ class PublicStorefrontController extends Controller
                 'warehouse_name' => $warehouse->name ?? 'Gudang Utama',
                 'warehouse_address' => $warehouse->address ?? ($tenant->address ?? null),
                 'payment_instructions' => $this->formatPublicPaymentInstructions($settings),
+                'shipping_options' => $shippingOptions,
             ],
             'categories' => $categories,
             'products' => $products,
@@ -252,6 +257,7 @@ class PublicStorefrontController extends Controller
             'delivery_method' => 'required|in:pickup,delivery',
             'shipping_address' => 'nullable|string|max:500',
             'shipping_city' => 'nullable|string|max:100',
+            'shipping_rate_id' => 'sometimes|nullable|integer',
             'payment_method' => 'required|in:transfer,qris,cod_pickup,whatsapp',
             'notes' => 'nullable|string|max:500',
             'items' => 'required|array|min:1',
@@ -268,6 +274,25 @@ class PublicStorefrontController extends Controller
             : null;
 
         $settings = $this->readOmnichannelSettings($store->tenant_id);
+        $paymentInstructions = $this->formatPublicPaymentInstructions($settings);
+
+        if ($validated['payment_method'] === 'transfer' && !$paymentInstructions['bank_transfer_enabled']) {
+            return ApiResponse::error(
+                title: 'Transfer Bank Tidak Aktif',
+                message: 'Metode pembayaran Transfer Bank sedang dinonaktifkan oleh toko.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_PAYMENT_METHOD_DISABLED'
+            );
+        }
+
+        if ($validated['payment_method'] === 'qris' && !$paymentInstructions['qris_enabled']) {
+            return ApiResponse::error(
+                title: 'QRIS Tidak Aktif',
+                message: 'Metode pembayaran QRIS sedang dinonaktifkan oleh toko.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_PAYMENT_METHOD_DISABLED'
+            );
+        }
 
         if ($validated['delivery_method'] === 'pickup' && !$settings['pickup_in_store_enabled']) {
             return ApiResponse::error(
@@ -291,6 +316,35 @@ class PublicStorefrontController extends Controller
                     message: 'Alamat pengiriman wajib diisi untuk pengiriman kurir.',
                     statusCode: Response::HTTP_UNPROCESSABLE_ENTITY
                 );
+            }
+        }
+
+        $shippingCost = 0.0;
+        $shippingProviderId = null;
+        $shippingRateId = null;
+        $shippingServiceName = null;
+
+        if ($validated['delivery_method'] === 'delivery') {
+            $activeShippingOptions = $this->getActiveShippingOptions((int) $store->tenant_id);
+            if (!empty($activeShippingOptions)) {
+                $requestedRateId = isset($validated['shipping_rate_id']) ? (int) $validated['shipping_rate_id'] : 0;
+                $matchedOption = collect($activeShippingOptions)->firstWhere('id', $requestedRateId);
+
+                if (!$matchedOption) {
+                    return ApiResponse::error(
+                        title: 'Layanan Pengiriman Tidak Valid',
+                        message: 'Pilih layanan pengiriman yang aktif dan tersedia untuk toko ini.',
+                        statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                        errorCode: 'ERR_INVALID_SHIPPING_RATE'
+                    );
+                }
+
+                $shippingCost = (float) $matchedOption['shipping_cost'];
+                $shippingProviderId = (int) $matchedOption['shipping_provider_id'];
+                $shippingRateId = (int) $matchedOption['id'];
+                $shippingServiceName = (string) $matchedOption['label'];
+            } else {
+                $shippingServiceName = 'Konfirmasi Ongkir Manual';
             }
         }
 
@@ -348,7 +402,16 @@ class PublicStorefrontController extends Controller
                 salesChannelId: $salesChannelId
             );
 
-            $unitPrice = (float) $priceData['unit_price'];
+            $unitPrice = (float) ($priceData['unit_price'] ?? 0);
+            if (empty($priceData['price_list_id']) || $unitPrice <= 0) {
+                return ApiResponse::error(
+                    title: 'Harga Produk Belum Tersedia',
+                    message: 'Harga produk belum tersedia untuk pembelian online.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_PRODUCT_PRICE_UNAVAILABLE'
+                );
+            }
+
             $computedSubtotal += ($unitPrice * $qty);
             $resolvedItems[] = [
                 'product_variant_id' => $variantId,
@@ -390,12 +453,12 @@ class PublicStorefrontController extends Controller
             'shipping_city' => $validated['delivery_method'] === 'pickup'
                 ? ''
                 : trim((string) ($validated['shipping_city'] ?? '')),
+            'shipping_rate_id' => $shippingRateId,
+            'shipping_cost' => round($shippingCost, 2),
             'payment_method' => $validated['payment_method'],
             'notes' => trim((string) ($validated['notes'] ?? '')),
             'items' => $normalizedItemsForHash,
         ]));
-
-        $paymentInstructions = $this->formatPublicPaymentInstructions($settings);
 
         $order = $this->orderService->createOnlineOrder([
             'tenant_id' => $store->tenant_id,
@@ -405,12 +468,17 @@ class PublicStorefrontController extends Controller
             'payload_fingerprint' => $payloadFingerprint,
             'customer_name' => trim((string) $validated['customer_name']),
             'customer_phone' => $normalizedPhone,
+            'delivery_method' => $validated['delivery_method'],
             'shipping_address' => $validated['delivery_method'] === 'pickup'
                 ? null
                 : trim((string) $validated['shipping_address']),
             'shipping_city' => $validated['delivery_method'] === 'pickup'
                 ? null
                 : (trim((string) ($validated['shipping_city'] ?? '')) ?: null),
+            'shipping_provider_id' => $shippingProviderId,
+            'shipping_rate_id' => $shippingRateId,
+            'shipping_service_name' => $shippingServiceName,
+            'shipping_cost' => $shippingCost,
             'payment_method' => $validated['payment_method'],
             'payment_instructions_snapshot' => $paymentInstructions,
             'notes' => trim((string) ($validated['notes'] ?? '')) ?: null,
@@ -475,6 +543,61 @@ class PublicStorefrontController extends Controller
             'qris_merchant_name' => $qrisMerchant,
             'qris_note' => $qrisNote,
         ];
+    }
+
+    protected function getActiveShippingOptions(int $tenantId): array
+    {
+        return DB::table('shipping_rates as sr')
+            ->join('shipping_providers as sp', 'sp.id', '=', 'sr.shipping_provider_id')
+            ->where('sr.tenant_id', $tenantId)
+            ->where('sp.tenant_id', $tenantId)
+            ->where('sr.is_active', true)
+            ->where('sp.is_active', true)
+            ->whereNull('sp.deleted_at')
+            ->orderBy('sp.name')
+            ->orderBy('sr.base_rate')
+            ->select([
+                'sr.id',
+                'sr.shipping_provider_id',
+                'sp.code as provider_code',
+                'sp.name as provider_name',
+                'sp.service_type',
+                'sr.origin_city',
+                'sr.destination_city',
+                'sr.rate_type',
+                'sr.base_rate',
+                'sr.per_kg_rate',
+                'sr.estimated_delivery_days',
+            ])
+            ->get()
+            ->map(function ($row) {
+                $base = (float) ($row->base_rate ?? 0);
+                $perKg = (float) ($row->per_kg_rate ?? 0);
+                // Fallback aman: berat produk belum tersedia di katalog, per_kg dihitung minimal 1 kg
+                $computedCost = $row->rate_type === 'per_kg'
+                    ? max(0.0, round($base + $perKg, 2))
+                    : max(0.0, round($base, 2));
+
+                $serviceLabel = ucfirst(str_replace('_', ' ', (string) ($row->service_type ?: 'standard')));
+                $cityPart = !empty($row->destination_city) ? " - {$row->destination_city}" : '';
+                $etaPart = !empty($row->estimated_delivery_days) ? " ({$row->estimated_delivery_days})" : '';
+
+                return [
+                    'id' => (int) $row->id,
+                    'shipping_provider_id' => (int) $row->shipping_provider_id,
+                    'provider_code' => (string) $row->provider_code,
+                    'provider_name' => (string) $row->provider_name,
+                    'service_type' => (string) $row->service_type,
+                    'origin_city' => $row->origin_city,
+                    'destination_city' => $row->destination_city,
+                    'rate_type' => (string) $row->rate_type,
+                    'estimated_delivery_days' => $row->estimated_delivery_days,
+                    'shipping_cost' => (int) round($computedCost),
+                    'label' => trim("{$row->provider_name} ({$serviceLabel}){$cityPart}{$etaPart}"),
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     protected function readOmnichannelSettings(int $tenantId): array
@@ -616,6 +739,9 @@ class PublicStorefrontController extends Controller
             'discount_amount' => (float) $order->discount_amount,
             'tax_amount' => (float) $order->tax_amount,
             'shipping_cost' => (float) $order->shipping_cost,
+            'delivery_method' => $order->delivery_method,
+            'shipping_rate_id' => $order->shipping_rate_id ? (int) $order->shipping_rate_id : null,
+            'shipping_service_name' => $order->shipping_service_name,
             'grand_total' => (float) $order->grand_total,
             'notes' => $order->notes,
             'items' => $items,

@@ -42,9 +42,9 @@ export function reconcileStorefrontCart(
       ? `${entry.product.product_name} (${entry.product.variant_name})`
       : entry.product.product_name;
 
-    if (!latest || Number(latest.stock_available) <= 0) {
+    if (!latest || Number(latest.stock_available) <= 0 || Number(latest.price) <= 0) {
       changed = true;
-      notices.push(`${label} dikeluarkan dari keranjang karena sudah tidak tersedia atau stok habis.`);
+      notices.push(`${label} dikeluarkan dari keranjang karena sudah tidak tersedia, belum memiliki harga, atau stok habis.`);
       continue;
     }
 

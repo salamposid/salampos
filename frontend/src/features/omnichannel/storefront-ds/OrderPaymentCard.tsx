@@ -306,6 +306,30 @@ export const OrderPaymentCard: React.FC<OrderPaymentCardProps> = ({
             </div>
           )}
 
+          {(Number(order.shipping_cost || 0) > 0 || order.shipping_service_name || order.delivery_method) && (
+            <div className="space-y-1 text-xs text-slate-600 border-b border-slate-200/80 pb-2">
+              <div className="flex items-center justify-between">
+                <span>Subtotal Produk</span>
+                <span className="font-semibold tabular-nums">
+                  {formatRupiah(order.subtotal ?? Math.max(0, Number(order.grand_total || 0) - Number(order.shipping_cost || 0)))}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate">
+                  Pengiriman
+                  {order.delivery_method === 'pickup'
+                    ? ' (Ambil di Toko)'
+                    : order.shipping_service_name
+                      ? ` (${order.shipping_service_name})`
+                      : ''}
+                </span>
+                <span className="font-semibold tabular-nums shrink-0">
+                  {formatRupiah(order.shipping_cost ?? 0)}
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between pt-1">
             <span className="text-xs font-bold text-slate-600">Total Pembayaran</span>
             <div className="flex items-center gap-2">

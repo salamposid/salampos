@@ -204,14 +204,30 @@ export const StorefrontCartDrawer: React.FC<StorefrontCartDrawerProps> = ({
               </div>
 
               {/* Order Summary Strip */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-600">Subtotal Belanja</span>
-                <span
-                  className="text-base font-black tabular-nums"
-                  style={{ color: 'var(--sf-primary)' }}
-                >
-                  {formatRupiah(cartSubtotal)}
-                </span>
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-slate-600">
+                  <span>Subtotal Belanja</span>
+                  <span className="font-bold tabular-nums">{formatRupiah(cartSubtotal)}</span>
+                </div>
+                <div className="flex items-center justify-between text-xs text-slate-600">
+                  <span>Ongkos Kirim</span>
+                  <span className="font-bold tabular-nums">
+                    {checkoutForm.deliveryMethod === 'pickup'
+                      ? 'Rp 0 (Ambil di Toko)'
+                      : (bundle.settings.shipping_options && bundle.settings.shipping_options.length > 0)
+                        ? formatRupiah(checkoutForm.estimatedShippingCost ?? 0)
+                        : 'Konfirmasi Toko'}
+                  </span>
+                </div>
+                <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-700">Total Pembayaran</span>
+                  <span
+                    className="text-base font-black tabular-nums"
+                    style={{ color: 'var(--sf-primary)' }}
+                  >
+                    {formatRupiah(cartSubtotal + (checkoutForm.estimatedShippingCost ?? 0))}
+                  </span>
+                </div>
               </div>
 
               {/* Checkout Form */}

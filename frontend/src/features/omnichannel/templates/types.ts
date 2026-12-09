@@ -60,6 +60,9 @@ export interface StorefrontCheckoutFormState {
   setShippingAddress: (v: string) => void;
   shippingCity: string;
   setShippingCity: (v: string) => void;
+  shippingRateId?: number | null;
+  setShippingRateId?: (id: number | null) => void;
+  estimatedShippingCost?: number;
   paymentMethod: 'transfer' | 'qris' | 'cod_pickup' | 'whatsapp';
   setPaymentMethod: (v: 'transfer' | 'qris' | 'cod_pickup' | 'whatsapp') => void;
   notes: string;
