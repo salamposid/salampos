@@ -416,7 +416,7 @@ export const CartSidebar: React.FC<CartSidebarProps> = ({
     heldOrders.length > 0;
 
   return (
-    <aside className="hidden lg:flex lg:flex-col w-full lg:w-96 bg-white border border-slate-200/90 lg:my-2.5 lg:mr-3 lg:h-[calc(100%-20px)] lg:rounded-2xl shadow-sm overflow-hidden">
+    <aside className="hidden md:flex md:flex-col w-full md:w-[300px] lg:w-[340px] xl:w-96 bg-white border border-slate-200/90 md:my-2 md:mr-2.5 lg:my-2.5 lg:mr-3 md:h-[calc(100%-16px)] lg:h-[calc(100%-20px)] md:rounded-2xl shadow-sm overflow-hidden shrink-0">
       {/* Sidebar Header */}
       {isSimpleMode ? (
         <div className="p-3.5 border-b border-slate-200 bg-slate-50/60 space-y-2.5">

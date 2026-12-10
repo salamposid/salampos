@@ -8,6 +8,7 @@ export default defineConfig(({ mode }) => {
   const apiTarget = env.VITE_API_URL || 'http://localhost/SalamPOS/public';
 
   return {
+    base: './',
     plugins: [react()],
     resolve: {
       alias: {

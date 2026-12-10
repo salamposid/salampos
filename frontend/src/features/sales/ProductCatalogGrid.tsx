@@ -250,12 +250,12 @@ export const ProductCatalogGrid: React.FC = () => {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 isSimpleMode
-                  ? 'Cari nama barang atau scan barcode [F2]...'
-                  : 'Scan barcode scanner atau cari nama produk/SKU [F2]...'
+                  ? 'Cari barang / scan barcode...'
+                  : 'Cari produk, SKU, atau scan [F2]...'
               }
-              className={`w-full h-[46px] pl-11 ${
-                searchQuery ? 'pr-36' : 'pr-28'
-              } bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#0D9488] focus:border-[#0D9488] shadow-2xs font-medium`}
+              className={`w-full h-[44px] sm:h-[46px] pl-10 sm:pl-11 ${
+                searchQuery ? 'pr-28 sm:pr-36' : 'pr-20 sm:pr-28'
+              } bg-white border border-slate-300 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0D9488] focus:border-[#0D9488] shadow-2xs font-medium`}
               autoFocus
             />
             <div className="absolute right-2 flex items-center space-x-1">
@@ -284,10 +284,11 @@ export const ProductCatalogGrid: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-3 py-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-lg text-xs font-bold shadow-2xs flex items-center space-x-1 transition-colors cursor-pointer"
+                aria-label="Cari produk"
+                className="px-2.5 sm:px-3 py-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-lg text-xs font-bold shadow-2xs flex items-center space-x-1 transition-colors cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5" />
-                <span>Cari</span>
+                <span className="hidden sm:inline">Cari</span>
               </button>
             </div>
           </form>
@@ -469,7 +470,7 @@ export const ProductCatalogGrid: React.FC = () => {
               })}
             </div>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(175px,1fr))] gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] lg:grid-cols-[repeat(auto-fill,minmax(175px,1fr))] gap-2.5 sm:gap-3.5">
               {filteredProducts.map((product) => {
                 const stock = Number(product.stock_available);
                 const isLowStock = stock <= 10 && stock > 0;
@@ -481,7 +482,7 @@ export const ProductCatalogGrid: React.FC = () => {
                     type="button"
                     onClick={() => handleAddProduct(product)}
                     aria-label={`Pilih ${product.product_name}, harga Rp ${Number(product.price).toLocaleString('id-ID')}, stok ${stock}`}
-                    className={`bg-white border border-slate-200 rounded-2xl p-3.5 flex flex-col justify-between transition-all cursor-pointer group text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] ${
+                    className={`bg-white border border-slate-200 rounded-2xl p-2.5 sm:p-3.5 flex flex-col justify-between transition-all cursor-pointer group text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F766E] ${
                       isOutOfStock && !allowNegativeStock
                         ? 'opacity-60 hover:border-rose-300'
                         : 'hover:border-[#0F766E] hover:shadow-md'
@@ -489,8 +490,8 @@ export const ProductCatalogGrid: React.FC = () => {
                   >
                     <div>
                       {showProductPhotos && (
-                        <div className="mb-2.5">
-                          {renderProductThumb(product, 'w-full h-24')}
+                        <div className="mb-2">
+                          {renderProductThumb(product, 'w-full h-16 sm:h-24')}
                         </div>
                       )}
                       <div className="flex justify-between items-start mb-1.5 gap-1">

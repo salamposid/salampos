@@ -749,10 +749,108 @@ export const CatalogManagementScreen: React.FC = () => {
           </div>
         )}
 
-        {/* 2. LIST / TABLE VIEW: Desktop Detail Table */}
+        {/* 2. LIST / TABLE VIEW: Mobile Card List + Desktop/Tablet Detail Table */}
         {viewMode === 'list' && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Card List (< 768px) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filtered.map((item) => (
+                <div key={`m-${item.product_variant_id}`} className="p-3.5 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => triggerQuickImageUpload(item.product_id)}
+                        className="w-12 h-12 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0"
+                        title="Unggah / Ganti Foto Produk"
+                      >
+                        {item.image_url ? (
+                          <img src={item.image_url} alt={item.product_name} className="w-full h-full object-cover" />
+                        ) : (
+                          <Camera className="w-4 h-4 text-slate-400" />
+                        )}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-xs font-extrabold text-slate-900 truncate">{item.product_name}</h4>
+                          {((item as any).is_active === false || (item as any).is_active === 0) && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-bold">
+                              Nonaktif
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                          {item.category} {item.variant_name ? `• ${item.variant_name}` : ''}
+                        </p>
+                        <p className="text-[10px] font-mono text-slate-400 truncate mt-0.5">{item.sku}</p>
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <p className="text-xs font-black text-[#0D9488] tabular-nums">
+                        Rp {Number(item.price).toLocaleString('id-ID')}
+                      </p>
+                      <p className="text-[10px] font-semibold text-slate-400">
+                        / {item.unit_symbol || 'PCS'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2.5 py-1 rounded-full font-bold text-[10px] tabular-nums ${
+                          Number(item.stock_available) <= 10
+                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                            : 'bg-emerald-50 text-emerald-800'
+                        }`}
+                      >
+                        Stok: {item.stock_available}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuickStockVariantId(item.product_variant_id);
+                          setIsQuickStockOpen(true);
+                        }}
+                        className="min-h-[36px] px-2.5 py-1 rounded-xl bg-teal-50 text-[#0F766E] border border-teal-200 text-[11px] font-extrabold active:scale-95 transition-transform"
+                      >
+                        + Stok
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditProductModal(item)}
+                        className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center active:scale-95 transition-transform"
+                        title="Edit Produk"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleProductStatus(item)}
+                        className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center active:scale-95 transition-transform"
+                        title="Aktifkan / Nonaktifkan Produk"
+                      >
+                        <Power className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(item)}
+                        className="w-10 h-10 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center active:scale-95 transition-transform"
+                        title="Hapus Produk"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">

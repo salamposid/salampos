@@ -405,7 +405,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
 
         {/* Main KPI Cards */}
         {data && isSimpleMode && (
-          <div className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${showRecordedExpenses ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-4`}>
+          <div className={`grid grid-cols-2 md:grid-cols-3 ${showRecordedExpenses ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} gap-3 sm:gap-4`}>
             {/* Simple KPI 1: Penjualan Hari Ini */}
             {showTodaySales && (
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">
@@ -544,7 +544,7 @@ export const ExecutiveDashboardScreen: React.FC<ExecutiveDashboardScreenProps> =
 
         {/* 4 Main KPI Cards (Business & Professional) */}
         {data && !isSimpleMode && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             {/* KPI 1: Net Sales */}
             {showTodaySales && (
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between">

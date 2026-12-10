@@ -1,13 +1,37 @@
 import axios from 'axios';
+import { Capacitor } from '@capacitor/core';
 import { getTokenStorageKey } from '../../utils/ecosystem';
 import { usePlatformStore } from '../../stores/usePlatformStore';
 import { useExperienceStore } from '../../stores/useExperienceStore';
+
+const normalizeApiV2Url = (rawUrl: string): string => {
+  const trimmed = rawUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '/api/v2';
+  return trimmed.endsWith('/api/v2') ? trimmed : `${trimmed}/api/v2`;
+};
 
 const resolveBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
     if ((window as any).__SALAMPOS_API_URL__) {
       return (window as any).__SALAMPOS_API_URL__;
     }
+
+    if (Capacitor.isNativePlatform() || window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') {
+      try {
+        const customUrl = localStorage.getItem('salampos_api_base_url');
+        if (customUrl) {
+          return normalizeApiV2Url(customUrl);
+        }
+      } catch {
+        // ignore storage errors
+      }
+      const envUrl = import.meta.env.VITE_API_URL;
+      if (envUrl) {
+        return normalizeApiV2Url(String(envUrl));
+      }
+      return 'https://salampos.sudahonline.my.id/api/v2';
+    }
+
     if (window.location.pathname.includes('/SalamPOS/public')) {
       return '/SalamPOS/public/api/v2';
     }

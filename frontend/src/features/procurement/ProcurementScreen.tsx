@@ -841,7 +841,42 @@ export const ProcurementScreen: React.FC = () => {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
+                {/* Mobile Card List PO (< 768px) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {orders
+                    .filter((po) => {
+                      if (!searchQuery) return true;
+                      const q = searchQuery.toLowerCase();
+                      return (
+                        po.po_number.toLowerCase().includes(q) ||
+                        po.supplier?.name.toLowerCase().includes(q) ||
+                        po.supplier?.company_name?.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((po) => (
+                      <div key={`m-po-${po.id}`} className="p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-black text-slate-900">{po.po_number}</p>
+                            <p className="text-xs font-bold text-slate-700 truncate">
+                              {po.supplier?.name || `Supplier #${po.supplier_id}`}
+                            </p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 shrink-0 uppercase">
+                            {po.status?.replace('_', ' ') || 'draft'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-xs pt-0.5 tabular-nums">
+                          <span className="text-slate-500">
+                            {formatDateId(po.po_date)} • {po.items?.length || 0} item
+                          </span>
+                          <span className="font-black text-[#0D9488]">{formatRupiah(po.total_amount)}</span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200">
@@ -969,7 +1004,41 @@ export const ProcurementScreen: React.FC = () => {
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
+                {/* Mobile Card List GRN (< 768px) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {receipts
+                    .filter((r) => {
+                      if (!searchQuery) return true;
+                      const q = searchQuery.toLowerCase();
+                      return (
+                        r.receipt_number.toLowerCase().includes(q) ||
+                        r.delivery_order_number?.toLowerCase().includes(q) ||
+                        r.supplier?.name.toLowerCase().includes(q) ||
+                        r.purchase_order?.po_number.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((r) => (
+                      <div key={`m-grn-${r.id}`} className="p-3.5 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-mono text-xs font-black text-slate-900">{r.receipt_number}</p>
+                            <p className="text-xs font-bold text-slate-700 truncate">
+                              {r.supplier?.name || '-'}
+                            </p>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                            Diterima
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span>{formatDateId(r.receipt_date)}</span>
+                          <span className="font-mono">{r.purchase_order?.po_number || '-'}</span>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50 text-[11px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200">

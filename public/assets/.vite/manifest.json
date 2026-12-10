@@ -1,9 +1,9 @@
 {
-  "_App-Df1fnXRU.js": {
-    "file": "assets/App-Df1fnXRU.js",
+  "_App-BwLp8qEv.js": {
+    "file": "assets/App-BwLp8qEv.js",
     "name": "App",
     "imports": [
-      "_x-B3vWn9aQ.js"
+      "_x-BnBdb_Xn.js"
     ],
     "assets": [
       "assets/hero_umkm_cashier_1796525858196-BkFIqrqy.jpg",
@@ -11,81 +11,378 @@
       "assets/umkm_storefront_owner_1796525859197-DY9l_cDk.jpg"
     ]
   },
-  "_OfflineBanner-DiPe9Z40.js": {
-    "file": "assets/OfflineBanner-DiPe9Z40.js",
+  "_OfflineBanner-CeScKUBJ.js": {
+    "file": "assets/OfflineBanner-CeScKUBJ.js",
     "name": "OfflineBanner",
     "imports": [
-      "_x-B3vWn9aQ.js",
-      "_StoreTemplateRenderer-Dqpqe2H7.js",
-      "_App-Df1fnXRU.js"
+      "_x-BnBdb_Xn.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_App-BwLp8qEv.js"
     ]
   },
-  "_PublicStorefrontPage-AWzUOHEV.js": {
-    "file": "assets/PublicStorefrontPage-AWzUOHEV.js",
+  "_PublicStorefrontPage-7yN0XrOg.js": {
+    "file": "assets/PublicStorefrontPage-7yN0XrOg.js",
     "name": "PublicStorefrontPage",
     "imports": [
-      "_x-B3vWn9aQ.js",
-      "_StoreTemplateRenderer-Dqpqe2H7.js"
+      "_x-BnBdb_Xn.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js"
     ]
   },
   "_StoreTemplateRenderer-!~{006}~.js": {
     "file": "assets/StoreTemplateRenderer-Dhht-JSF.css",
     "src": "_StoreTemplateRenderer-!~{006}~.js"
   },
-  "_StoreTemplateRenderer-Dqpqe2H7.js": {
-    "file": "assets/StoreTemplateRenderer-Dqpqe2H7.js",
+  "_StoreTemplateRenderer-CYcnVY8S.js": {
+    "file": "assets/StoreTemplateRenderer-CYcnVY8S.js",
     "name": "StoreTemplateRenderer",
     "imports": [
-      "_x-B3vWn9aQ.js"
+      "_x-BnBdb_Xn.js"
     ],
     "css": [
       "assets/StoreTemplateRenderer-Dhht-JSF.css"
     ]
   },
+  "_index-BfXomw5J.js": {
+    "file": "assets/index-BfXomw5J.js",
+    "name": "index",
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "index.html"
+    ],
+    "dynamicImports": [
+      "node_modules/@ionic/core/components/p-Cu01MUCq.js",
+      "node_modules/@ionic/core/components/p-DrgfyMDJ.js",
+      "node_modules/@ionic/core/components/p-CfLk71JL.js",
+      "node_modules/@ionic/core/components/p-BnUNNOyH.js",
+      "node_modules/@ionic/core/components/p-DgfX_kGQ.js",
+      "node_modules/@ionic/core/components/p-DiBxeQ_C.js",
+      "node_modules/@ionic/core/components/p-CfLk71JL.js"
+    ]
+  },
+  "_index-DOInZv28.js": {
+    "file": "assets/index-DOInZv28.js",
+    "name": "index"
+  },
   "_x-!~{005}~.js": {
-    "file": "assets/x-DGQU7scH.css",
+    "file": "assets/x-D5PqHoJf.css",
     "src": "_x-!~{005}~.js"
   },
-  "_x-B3vWn9aQ.js": {
-    "file": "assets/x-B3vWn9aQ.js",
+  "_x-BnBdb_Xn.js": {
+    "file": "assets/x-BnBdb_Xn.js",
     "name": "x",
     "css": [
-      "assets/x-DGQU7scH.css"
+      "assets/x-D5PqHoJf.css"
     ]
   },
   "console.html": {
-    "file": "assets/console-CFfLhBEH.js",
+    "file": "assets/console-B-_8nLNb.js",
     "name": "console",
     "src": "console.html",
     "isEntry": true,
     "imports": [
-      "_x-B3vWn9aQ.js",
-      "_StoreTemplateRenderer-Dqpqe2H7.js",
-      "_OfflineBanner-DiPe9Z40.js",
-      "_App-Df1fnXRU.js"
+      "_x-BnBdb_Xn.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
     ]
   },
   "index.html": {
-    "file": "assets/main-DIxSPp1h.js",
+    "file": "assets/main-BFNjidUI.js",
     "name": "main",
     "src": "index.html",
     "isEntry": true,
     "imports": [
-      "_x-B3vWn9aQ.js",
-      "_StoreTemplateRenderer-Dqpqe2H7.js",
-      "_PublicStorefrontPage-AWzUOHEV.js",
-      "_OfflineBanner-DiPe9Z40.js",
-      "_App-Df1fnXRU.js"
+      "_x-BnBdb_Xn.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ],
+    "dynamicImports": [
+      "node_modules/@capacitor/app/dist/esm/web.js",
+      "node_modules/@capacitor/network/dist/esm/web.js",
+      "node_modules/@capacitor/splash-screen/dist/esm/web.js",
+      "src/components/ionic/IonicShell.tsx",
+      "src/features/sales/ionic/IonicPosCashier.tsx",
+      "src/features/reporting/ionic/IonicDashboardView.tsx",
+      "src/features/catalog/ionic/IonicCatalogView.tsx",
+      "src/features/sales/ionic/IonicSalesHistoryView.tsx",
+      "src/features/reporting/ionic/IonicReportView.tsx",
+      "src/features/inventory/ionic/IonicInventoryView.tsx",
+      "src/features/crm/ionic/IonicCustomerCrmView.tsx",
+      "src/features/procurement/ionic/IonicProcurementView.tsx"
     ]
   },
   "landing.html": {
-    "file": "assets/landing-B5oXpCGD.js",
+    "file": "assets/landing-Cxj-B00a.js",
     "name": "landing",
     "src": "landing.html",
     "isEntry": true,
     "imports": [
-      "_x-B3vWn9aQ.js",
-      "_App-Df1fnXRU.js"
+      "_x-BnBdb_Xn.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "node_modules/@capacitor/app/dist/esm/web.js": {
+    "file": "assets/web-BlDTPppU.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/app/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_x-BnBdb_Xn.js"
+    ]
+  },
+  "node_modules/@capacitor/network/dist/esm/web.js": {
+    "file": "assets/web-G1dt-QkT.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/network/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_x-BnBdb_Xn.js"
+    ]
+  },
+  "node_modules/@capacitor/splash-screen/dist/esm/web.js": {
+    "file": "assets/web-D_VIAKH2.js",
+    "name": "web",
+    "src": "node_modules/@capacitor/splash-screen/dist/esm/web.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_x-BnBdb_Xn.js"
+    ]
+  },
+  "node_modules/@ionic/core/components/p-BnUNNOyH.js": {
+    "file": "assets/p-BnUNNOyH-C-P2u86B.js",
+    "name": "p-BnUNNOyH",
+    "src": "node_modules/@ionic/core/components/p-BnUNNOyH.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-BfXomw5J.js",
+      "_x-BnBdb_Xn.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "node_modules/@ionic/core/components/p-CfLk71JL.js": {
+    "file": "assets/p-CfLk71JL-Dy-tUneG.js",
+    "name": "p-CfLk71JL",
+    "src": "node_modules/@ionic/core/components/p-CfLk71JL.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-BfXomw5J.js",
+      "_x-BnBdb_Xn.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "node_modules/@ionic/core/components/p-Cu01MUCq.js": {
+    "file": "assets/p-Cu01MUCq-Crta_V-_.js",
+    "name": "p-Cu01MUCq",
+    "src": "node_modules/@ionic/core/components/p-Cu01MUCq.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-BfXomw5J.js",
+      "_x-BnBdb_Xn.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "node_modules/@ionic/core/components/p-DgfX_kGQ.js": {
+    "file": "assets/p-DgfX_kGQ-Cbw0D-7e.js",
+    "name": "p-DgfX_kGQ",
+    "src": "node_modules/@ionic/core/components/p-DgfX_kGQ.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-BfXomw5J.js",
+      "_x-BnBdb_Xn.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "node_modules/@ionic/core/components/p-DiBxeQ_C.js": {
+    "file": "assets/p-DiBxeQ_C-D9BdFVi6.js",
+    "name": "p-DiBxeQ_C",
+    "src": "node_modules/@ionic/core/components/p-DiBxeQ_C.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-BfXomw5J.js",
+      "_x-BnBdb_Xn.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "node_modules/@ionic/core/components/p-DrgfyMDJ.js": {
+    "file": "assets/p-DrgfyMDJ-C0g0h3nS.js",
+    "name": "p-DrgfyMDJ",
+    "src": "node_modules/@ionic/core/components/p-DrgfyMDJ.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "_index-BfXomw5J.js",
+      "_x-BnBdb_Xn.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/components/ionic/IonicShell.tsx": {
+    "file": "assets/IonicShell-nsyhiFpQ.js",
+    "name": "IonicShell",
+    "src": "src/components/ionic/IonicShell.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_index-DOInZv28.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_App-BwLp8qEv.js"
+    ],
+    "css": [
+      "assets/IonicShell-DaK26Uea.css"
+    ]
+  },
+  "src/features/catalog/ionic/IonicCatalogView.tsx": {
+    "file": "assets/IonicCatalogView-BZ-9W6EB.js",
+    "name": "IonicCatalogView",
+    "src": "src/features/catalog/ionic/IonicCatalogView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_index-DOInZv28.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "index.html",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/crm/ionic/IonicCustomerCrmView.tsx": {
+    "file": "assets/IonicCustomerCrmView-Cmej37R0.js",
+    "name": "IonicCustomerCrmView",
+    "src": "src/features/crm/ionic/IonicCustomerCrmView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/inventory/ionic/IonicInventoryView.tsx": {
+    "file": "assets/IonicInventoryView-DOFK0GCU.js",
+    "name": "IonicInventoryView",
+    "src": "src/features/inventory/ionic/IonicInventoryView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/procurement/ionic/IonicProcurementView.tsx": {
+    "file": "assets/IonicProcurementView-BxiBWj36.js",
+    "name": "IonicProcurementView",
+    "src": "src/features/procurement/ionic/IonicProcurementView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/reporting/ionic/IonicDashboardView.tsx": {
+    "file": "assets/IonicDashboardView-u9IMWg2f.js",
+    "name": "IonicDashboardView",
+    "src": "src/features/reporting/ionic/IonicDashboardView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_index-DOInZv28.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/reporting/ionic/IonicReportView.tsx": {
+    "file": "assets/IonicReportView-B2OUPpMC.js",
+    "name": "IonicReportView",
+    "src": "src/features/reporting/ionic/IonicReportView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "index.html",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/sales/ionic/IonicPosCashier.tsx": {
+    "file": "assets/IonicPosCashier-DB6W4deG.js",
+    "name": "IonicPosCashier",
+    "src": "src/features/sales/ionic/IonicPosCashier.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_index-DOInZv28.js",
+      "index.html",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
+    ]
+  },
+  "src/features/sales/ionic/IonicSalesHistoryView.tsx": {
+    "file": "assets/IonicSalesHistoryView-BwwkyVH3.js",
+    "name": "IonicSalesHistoryView",
+    "src": "src/features/sales/ionic/IonicSalesHistoryView.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_x-BnBdb_Xn.js",
+      "_index-BfXomw5J.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "index.html",
+      "_PublicStorefrontPage-7yN0XrOg.js",
+      "_OfflineBanner-CeScKUBJ.js",
+      "_App-BwLp8qEv.js"
     ]
   },
   "src/landing/assets/images/hero_umkm_cashier_1796525858196.jpg": {
@@ -101,14 +398,14 @@
     "src": "src/landing/assets/images/umkm_warehouse_stock_1796525859812.jpg"
   },
   "storefront.html": {
-    "file": "assets/storefront-D0Eo_ZVt.js",
+    "file": "assets/storefront-DnS26BY0.js",
     "name": "storefront",
     "src": "storefront.html",
     "isEntry": true,
     "imports": [
-      "_x-B3vWn9aQ.js",
-      "_StoreTemplateRenderer-Dqpqe2H7.js",
-      "_PublicStorefrontPage-AWzUOHEV.js"
+      "_x-BnBdb_Xn.js",
+      "_StoreTemplateRenderer-CYcnVY8S.js",
+      "_PublicStorefrontPage-7yN0XrOg.js"
     ]
   }
 }

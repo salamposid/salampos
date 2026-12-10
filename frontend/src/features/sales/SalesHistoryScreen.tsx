@@ -1201,9 +1201,48 @@ export const SalesHistoryScreen: React.FC = () => {
             </div>
           </div>
         ) : (
-          /* Tab 2: Sales Returns History Table */
+          /* Tab 2: Sales Returns History (Mobile Card List + Tablet/Desktop Table) */
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Card List (< 768px) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {returnsList.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  Belum ada transaksi retur barang.
+                </div>
+              ) : (
+                returnsList.map((ret: any) => (
+                  <div key={`m-ret-${ret.id}`} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-xs font-bold text-rose-700">{ret.return_number}</p>
+                        <p className="font-mono text-[11px] text-slate-500">
+                          Nota: {ret.sale?.invoice_number || '-'}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        {ret.status?.toUpperCase() || 'COMPLETED'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-500">
+                        {ret.return_date ? new Date(ret.return_date).toLocaleDateString('id-ID') : '-'} •{' '}
+                        {ret.processed_by?.name || ret.cashier_name || '-'}
+                      </span>
+                      <span className="font-black text-rose-600 tabular-nums">
+                        Rp {Number(ret.total_refund_amount || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    {ret.reason && (
+                      <p className="text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg">
+                        Alasan: {ret.reason}
+                      </p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">
                   <tr>
@@ -1270,10 +1309,10 @@ export const SalesHistoryScreen: React.FC = () => {
         )}
       </div>
 
-      {/* Modal 1: Invoice Detail Modal */}
+      {/* Modal 1: Invoice Detail Modal (Bottom Sheet on Mobile) */}
       {isDetailOpen && selectedSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 md:p-4 animate-fade-in">
+          <div className="bg-white rounded-t-3xl md:rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90dvh] md:max-h-[90vh]">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
               <div>
                 <h3 className="text-base font-extrabold text-slate-900">
@@ -1481,7 +1520,7 @@ export const SalesHistoryScreen: React.FC = () => {
 
       {/* Modal 2: Interactive Sales Return Modal */}
       {isReturnModalOpen && returnLookupData && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 animate-fade-in">
+        <div className="fixed inset-0 z-60 flex items-end md:items-center justify-center bg-slate-900/60 backdrop-blur-xs p-0 md:p-4 animate-fade-in">
           <div className="bg-white rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh] border border-slate-100">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-rose-50/50">
               <div className="flex items-center space-x-2">

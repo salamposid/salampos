@@ -387,6 +387,7 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
 
       {/* Smart Branch Switcher Dropdown */}
       <div className="relative min-w-0 flex-1 sm:flex-initial" ref={branchMenuRef}>
+        {/* Mobile Native AppBar Title + Branch Trigger (< 640px) */}
         <button
           type="button"
           onClick={() => {
@@ -398,7 +399,37 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               ? 'Tutup shift aktif dan kosongkan keranjang sebelum pindah cabang'
               : 'Pilih Outlet / Cabang'
           }
-          className="w-full sm:w-auto min-w-0 max-w-full sm:max-w-[205px] h-9 px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-xs font-bold text-white flex items-center gap-1 sm:gap-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 overflow-hidden cursor-pointer"
+          className="sm:hidden w-full min-w-0 text-left py-1 px-1 rounded-xl active:bg-white/10 transition-colors flex flex-col justify-center cursor-pointer"
+        >
+          <span className="text-[14px] font-extrabold text-white leading-tight truncate block">
+            {isPosScreen ? activeBranchName : activeTabTitle}
+          </span>
+          <span className="text-[10.5px] font-medium text-teal-100/85 leading-tight flex items-center gap-1 truncate mt-0.5">
+            <span className="truncate">
+              {isPosScreen ? effectiveStoreName : activeBranchName}
+            </span>
+            {isBranchSwitchLocked && <Lock className="w-2.5 h-2.5 text-amber-300 shrink-0" />}
+            <ChevronDown
+              className={`w-3 h-3 text-teal-200 shrink-0 transition-transform duration-200 ${
+                isBranchMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </span>
+        </button>
+
+        {/* Tablet & Desktop Branch Pill (>= 640px) */}
+        <button
+          type="button"
+          onClick={() => {
+            setBranchSwitchWarning(null);
+            setIsBranchMenuOpen(!isBranchMenuOpen);
+          }}
+          title={
+            isBranchSwitchLocked
+              ? 'Tutup shift aktif dan kosongkan keranjang sebelum pindah cabang'
+              : 'Pilih Outlet / Cabang'
+          }
+          className="hidden sm:flex w-auto min-w-0 max-w-[205px] h-9 px-2.5 py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-xl text-xs font-bold text-white items-center gap-1.5 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 overflow-hidden cursor-pointer"
         >
           <Store className="w-3.5 h-3.5 text-teal-200 shrink-0" />
           <span className="truncate min-w-0">{activeBranchName}</span>
@@ -886,23 +917,23 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
   );
 
   return (
-    <div className="px-2 sm:px-3 pt-2 sm:pt-2.5 shrink-0 z-30">
-      <header className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#115E59] text-white rounded-2xl shadow-lg shadow-teal-950/15 border border-teal-400/20 select-none animate-fade-in transition-all duration-300">
-        <div className="w-full px-2.5 sm:px-5">
+    <div className="px-0 sm:px-3 pt-0 sm:pt-2.5 shrink-0 z-30">
+      <header className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#115E59] text-white rounded-none sm:rounded-2xl shadow-md sm:shadow-lg shadow-teal-950/15 border-b sm:border border-teal-400/20 select-none animate-fade-in transition-all duration-300 pt-[env(safe-area-inset-top,0px)] sm:pt-0">
+        <div className="w-full px-3 sm:px-5">
           {isPosScreen ? (
-            <div className="flex items-center justify-between h-14 sm:h-16 gap-1.5 sm:gap-2">
+            <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
               {/* Kiri (POS): Logo, Nama Toko & Cabang */}
               <div className="flex-1 min-w-0">{brandAndBranchBlock}</div>
 
-              {/* Kanan (POS): dashboard, riwayat, order online, shift, fullscreen, sinyal, lonceng, jam, mode malam, platform, user */}
-              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              {/* Kanan (POS): Mobile menampilkan kontrol esensial (Order, Shift, Profil); Tablet/Desktop penuh */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {dashboardButton}
                 {historyButton}
                 {onlineOrdersButton}
                 {shiftButton}
                 {fullscreenButton}
                 {signalBadge}
-                {notifBellBlock}
+                <div className="hidden sm:block">{notifBellBlock}</div>
                 {clockWidget}
                 {darkModeButton}
                 {platformConsoleButton}
@@ -910,8 +941,8 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               </div>
             </div>
           ) : (
-            <div className="flex items-center justify-between h-14 sm:h-16 gap-1.5 sm:gap-2">
-              {/* Left (Non-POS): Brand + Branch + Breadcrumb */}
+            <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
+              {/* Left (Non-POS): Mobile AppBar Title/Branch | Tablet/Desktop Brand + Branch + Breadcrumb */}
               <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
                 {brandAndBranchBlock}
                 <div className="hidden lg:flex items-center space-x-2 text-xs text-teal-200/70 truncate">
@@ -921,11 +952,11 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               </div>
 
               {/* Right (Non-POS) */}
-              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                {onlineOrdersButton}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <div className="hidden sm:block">{onlineOrdersButton}</div>
                 {shiftButton}
                 {signalBadge}
-                {notifBellBlock}
+                <div className="hidden sm:block">{notifBellBlock}</div>
                 {darkModeButton}
                 {platformConsoleButton}
                 {profileMenuBlock}

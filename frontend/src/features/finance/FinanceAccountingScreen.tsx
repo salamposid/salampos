@@ -386,7 +386,55 @@ export const FinanceAccountingScreen: React.FC = () => {
                 Universal Cash Book
               </span>
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Card List (< 768px) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {cashTx.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400">
+                  Belum ada mutasi kas tercatat.
+                </div>
+              ) : (
+                cashTx.map((tx) => {
+                  const isIn = tx.transaction_type === 'cash_in' || tx.debit_amount > 0;
+                  return (
+                    <div key={`m-tx-${tx.id}`} className="p-3.5 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-mono text-xs font-bold text-slate-900 truncate">
+                            {tx.transaction_number}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {tx.financial_account_name || tx.financial_account?.account_name || 'Kas Toko'}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            isIn
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                          }`}
+                        >
+                          {isIn ? 'Masuk' : 'Keluar'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-0.5">
+                        <span className="text-[11px] text-slate-600 truncate">
+                          {tx.description || tx.notes || tx.reference_type || '-'}
+                        </span>
+                        <span
+                          className={`text-xs font-black tabular-nums shrink-0 ${
+                            isIn ? 'text-emerald-700' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatRupiah(tx.amount || tx.debit_amount || tx.credit_amount)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
@@ -598,7 +646,34 @@ export const FinanceAccountingScreen: React.FC = () => {
                 Balanced Debit/Credit
               </span>
             </div>
-            <div className="overflow-x-auto">
+            {/* Mobile Card List (< 768px) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {journals.length === 0 ? (
+                <div className="py-10 px-4 text-center text-xs text-slate-400">
+                  Belum ada entri jurnal double-entry yang tercatat.
+                </div>
+              ) : (
+                journals.map((j) => (
+                  <div key={`m-j-${j.id}`} className="p-3.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-slate-900">{j.entry_number}</span>
+                      <span className="text-[11px] text-slate-500">{formatDateId(j.entry_date)}</span>
+                    </div>
+                    <p className="text-xs text-slate-700 font-medium line-clamp-2">{j.narration}</p>
+                    <div className="flex items-center justify-between text-[11px] pt-1 tabular-nums">
+                      <span className="text-slate-500">
+                        D: <strong className="text-slate-900">{formatRupiah(j.total_debit)}</strong>
+                      </span>
+                      <span className="text-slate-500">
+                        K: <strong className="text-slate-900">{formatRupiah(j.total_credit)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 text-[10px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">

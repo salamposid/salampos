@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
 import { PosCashierScreen } from './features/sales/PosCashierScreen';
 import { catalogService } from './services/api/catalogService';
 import { storeSettingsService } from './services/api/storeSettingsService';
@@ -32,6 +32,50 @@ import {
 import { BusinessSidebar } from './components/navigation/BusinessSidebar';
 import { BusinessHeader } from './components/navigation/BusinessHeader';
 import { MobileBottomNavigation } from './components/navigation/MobileBottomNavigation';
+import { useDeviceMode } from './hooks/useDeviceMode';
+import { initCapacitorBridge, setNativeStatusBarTheme } from './utils/capacitorBridge';
+
+const IonicShell = lazy(() =>
+  import('./components/ionic/IonicShell').then((mod) => ({ default: mod.IonicShell }))
+);
+const IonicPosCashier = lazy(() =>
+  import('./features/sales/ionic/IonicPosCashier').then((mod) => ({ default: mod.IonicPosCashier }))
+);
+const IonicDashboardView = lazy(() =>
+  import('./features/reporting/ionic/IonicDashboardView').then((mod) => ({
+    default: mod.IonicDashboardView,
+  }))
+);
+const IonicCatalogView = lazy(() =>
+  import('./features/catalog/ionic/IonicCatalogView').then((mod) => ({
+    default: mod.IonicCatalogView,
+  }))
+);
+const IonicSalesHistoryView = lazy(() =>
+  import('./features/sales/ionic/IonicSalesHistoryView').then((mod) => ({
+    default: mod.IonicSalesHistoryView,
+  }))
+);
+const IonicReportView = lazy(() =>
+  import('./features/reporting/ionic/IonicReportView').then((mod) => ({
+    default: mod.IonicReportView,
+  }))
+);
+const IonicInventoryView = lazy(() =>
+  import('./features/inventory/ionic/IonicInventoryView').then((mod) => ({
+    default: mod.IonicInventoryView,
+  }))
+);
+const IonicCustomerCrmView = lazy(() =>
+  import('./features/crm/ionic/IonicCustomerCrmView').then((mod) => ({
+    default: mod.IonicCustomerCrmView,
+  }))
+);
+const IonicProcurementView = lazy(() =>
+  import('./features/procurement/ionic/IonicProcurementView').then((mod) => ({
+    default: mod.IonicProcurementView,
+  }))
+);
 import { CommandPaletteModal } from './components/navigation/CommandPaletteModal';
 import { SupportModeBanner } from './components/layout/SupportModeBanner';
 import { SubscriptionBanner } from './components/layout/SubscriptionBanner';
@@ -121,6 +165,21 @@ export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isAuthChecked, setIsAuthChecked] = useState(false);
   const { setActiveShift } = usePosStore();
+  const { isDesktop } = useDeviceMode();
+
+  useEffect(() => {
+    setNativeStatusBarTheme(Boolean(currentUser));
+  }, [currentUser]);
+
+  useEffect(() => {
+    return initCapacitorBridge({
+      onDeepLinkRoute: (target) => {
+        if (target.startsWith('#/')) {
+          window.location.hash = target;
+        }
+      },
+    });
+  }, []);
 
   const tabTitles: Record<string, string> = {
     pos: 'Kasir (POS)',
@@ -580,6 +639,51 @@ export const App: React.FC = () => {
     );
   }
 
+  const effectiveTenantName = demoSession
+    ? demoSession.tenant.name
+    : impersonatedTenant
+    ? impersonatedTenant.name
+    : currentUser?.store || 'Toko Sumber Rejeki';
+
+  const businessScreenContent = (
+    <>
+      {activeTab === 'pos' && (isDesktop ? <PosCashierScreen /> : <IonicPosCashier />)}
+      {activeTab === 'sales_history' &&
+        (isDesktop ? <SalesHistoryScreen /> : <IonicSalesHistoryView />)}
+      {activeTab === 'omnichannel' && <OmnichannelScreen />}
+      {activeTab === 'dashboard' &&
+        (isDesktop ? (
+          <ExecutiveDashboardScreen
+            onNavigateToReport={(opts) => {
+              setReportNavTarget({ ...(opts || {}), nonce: Date.now() });
+              navigateToBusinessTab('reports');
+            }}
+          />
+        ) : (
+          <IonicDashboardView
+            onOpenPos={() => navigateToBusinessTab('pos')}
+            onNavigateToReport={() => navigateToBusinessTab('reports')}
+          />
+        ))}
+      {activeTab === 'reports' &&
+        (isDesktop ? (
+          <ReportCenterScreen initialTarget={reportNavTarget} />
+        ) : (
+          <IonicReportView />
+        ))}
+      {activeTab === 'catalog' && (isDesktop ? <CatalogManagementScreen /> : <IonicCatalogView />)}
+      {activeTab === 'inventory' && (isDesktop ? <InventoryScreen /> : <IonicInventoryView />)}
+      {activeTab === 'procurement' && (isDesktop ? <ProcurementScreen /> : <IonicProcurementView />)}
+      {activeTab === 'finance' && <FinanceAccountingScreen />}
+      {activeTab === 'crm' && (isDesktop ? <CustomerCrmScreen /> : <IonicCustomerCrmView />)}
+      {activeTab === 'store_settings' && <StoreSettingsScreen />}
+      {activeTab === 'audit_logs' && <TenantAuditScreen />}
+      {activeTab === 'support_tickets' && <TenantSupportTicketsScreen />}
+      {activeTab === 'devices' && <DeviceSettingsScreen />}
+      {activeTab === 'preferences' && <MyPreferencesScreen currentUser={currentUser} />}
+    </>
+  );
+
   // 2. JIKA BERADA DI DALAM LINGKUNGAN BUSINESS MANAGEMENT (TENANT APP / POS TOKO)
   return (
     <ToastProvider>
@@ -591,67 +695,67 @@ export const App: React.FC = () => {
         <SupportModeBanner />
         <SubscriptionBanner onOpenSubscriptionTab={() => navigateToBusinessTab('store_settings')} />
 
-        {/* Full-Width Floating Header (seperti Platform Console, memanjang tanpa terpotong Sidebar) */}
-        <BusinessHeader
-          activeTab={activeTab}
-          activeTabTitle={activeTabTitle}
-          tenantName={demoSession ? demoSession.tenant.name : impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-          onOpenLoginModal={() => setIsLoginModalOpen(true)}
-          currentUser={currentUser}
-          onLogout={handleLogout}
-          onSelectTab={navigateToBusinessTab}
-        />
-
-        {/* Main Dual-Column Layout: Sidebar (hidden on dedicated POS screen) + Content */}
-        <div className="flex-1 flex overflow-hidden min-h-0">
-          {/* Desktop Sidebar (Collapsible 250px / 72px) - disembunyikan khusus pada halaman Kasir (POS) */}
-          {activeTab !== 'pos' && (
-            <BusinessSidebar
+        {isDesktop ? (
+          <>
+            {/* DESKTOP >= 1024px: Tetap memakai React + Tailwind Web Desktop utuh */}
+            <BusinessHeader
               activeTab={activeTab}
-              setActiveTab={navigateToBusinessTab}
-              tenantName={demoSession ? demoSession.tenant.name : impersonatedTenant ? impersonatedTenant.name : currentUser?.store || 'Toko Sumber Rejeki'}
+              activeTabTitle={activeTabTitle}
+              tenantName={effectiveTenantName}
+              onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+              onOpenLoginModal={() => setIsLoginModalOpen(true)}
               currentUser={currentUser}
+              onLogout={handleLogout}
+              onSelectTab={navigateToBusinessTab}
             />
-          )}
 
-          {/* Right Area: Dynamic Screen */}
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <main className={`flex-1 overflow-hidden flex flex-col ${activeTab === 'pos' ? 'pb-0' : 'pb-16 md:pb-0'}`}>
-              {activeTab === 'pos' && <PosCashierScreen />}
-              {activeTab === 'sales_history' && <SalesHistoryScreen />}
-              {activeTab === 'omnichannel' && <OmnichannelScreen />}
-              {activeTab === 'dashboard' && (
-                <ExecutiveDashboardScreen
-                  onNavigateToReport={(opts) => {
-                    setReportNavTarget({ ...(opts || {}), nonce: Date.now() });
-                    navigateToBusinessTab('reports');
-                  }}
+            <div className="flex-1 flex overflow-hidden min-h-0">
+              {activeTab !== 'pos' && (
+                <BusinessSidebar
+                  activeTab={activeTab}
+                  setActiveTab={navigateToBusinessTab}
+                  tenantName={effectiveTenantName}
+                  currentUser={currentUser}
                 />
               )}
-              {activeTab === 'reports' && <ReportCenterScreen initialTarget={reportNavTarget} />}
-              {activeTab === 'catalog' && <CatalogManagementScreen />}
-              {activeTab === 'inventory' && <InventoryScreen />}
-              {activeTab === 'procurement' && <ProcurementScreen />}
-              {activeTab === 'finance' && <FinanceAccountingScreen />}
-              {activeTab === 'crm' && <CustomerCrmScreen />}
-              {activeTab === 'store_settings' && <StoreSettingsScreen />}
-              {activeTab === 'audit_logs' && <TenantAuditScreen />}
-              {activeTab === 'support_tickets' && <TenantSupportTicketsScreen />}
-              {activeTab === 'devices' && <DeviceSettingsScreen />}
-              {activeTab === 'preferences' && <MyPreferencesScreen currentUser={currentUser} />}
-            </main>
-          </div>
-        </div>
 
-        {/* 5-Item Mobile Bottom Navigation (disembunyikan khusus pada halaman Kasir POS) */}
-        {activeTab !== 'pos' && (
-          <MobileBottomNavigation
-            activeTab={activeTab}
-            setActiveTab={navigateToBusinessTab}
-            onLogout={handleLogout}
-            currentUser={currentUser}
-          />
+              <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+                <main className={`flex-1 overflow-hidden flex flex-col ${activeTab === 'pos' ? 'pb-0' : 'pb-24 md:pb-0'}`}>
+                  {businessScreenContent}
+                </main>
+              </div>
+            </div>
+
+            {activeTab !== 'pos' && (
+              <MobileBottomNavigation
+                activeTab={activeTab}
+                setActiveTab={navigateToBusinessTab}
+                onLogout={handleLogout}
+                currentUser={currentUser}
+              />
+            )}
+          </>
+        ) : (
+          /* MOBILE & TABLET < 1024px: Ionic React Shell terisolasi */
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center bg-slate-50 text-xs font-bold text-slate-500">
+                Memuat antarmuka perangkat...
+              </div>
+            }
+          >
+            <IonicShell
+              activeTab={activeTab}
+              activeTabTitle={activeTabTitle}
+              setActiveTab={navigateToBusinessTab}
+              tenantName={effectiveTenantName}
+              currentUser={currentUser}
+              onLogout={handleLogout}
+              onOpenLoginModal={() => setIsLoginModalOpen(true)}
+            >
+              {businessScreenContent}
+            </IonicShell>
+          </Suspense>
         )}
 
         {/* Global Command Palette (Ctrl + K) */}

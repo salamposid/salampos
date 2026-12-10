@@ -676,9 +676,89 @@ export const CustomerCrmScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Table View */}
-        <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+        {/* Mobile Card List + Tablet/Desktop Table View */}
+        <div className="bg-white rounded-2xl sm:rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+          {/* Mobile Card List (< 768px) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {isLoading && customers.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                <Loader2 className="w-6 h-6 mx-auto animate-spin text-[#0D9488] mb-2" />
+                <span>Memuat data pelanggan...</span>
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Tidak ada data pelanggan yang sesuai.
+              </div>
+            ) : (
+              filtered.map((c) => {
+                const creditVal = getCreditLimit(c);
+                const pointsVal = getLoyaltyPoints(c);
+                return (
+                  <div key={`m-cust-${c.id}`} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-xs font-extrabold text-slate-900 truncate">{c.name}</h4>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                              c.customer_type === 'business'
+                                ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {c.customer_type === 'business' ? 'Reseller' : 'Individu'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                          {c.phone || '-'} • <span className="font-mono text-[10px]">{c.customer_code}</span>
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-900 border border-amber-200 shrink-0">
+                        {getTierName(c)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-3 text-[11px] tabular-nums">
+                        {canCreditLimit && (
+                          <span className="text-slate-600">
+                            Plafon: <strong className="text-slate-900">{creditVal > 0 ? `Rp ${creditVal.toLocaleString('id-ID')}` : '-'}</strong>
+                          </span>
+                        )}
+                        {canLoyalty && (
+                          <span className="font-bold text-teal-800">
+                            {pointsVal.toLocaleString('id-ID')} Poin
+                          </span>
+                        )}
+                      </div>
+
+                      {c.deleted_at ? (
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreCustomer(c)}
+                          disabled={restoringId === c.id}
+                          className="min-h-[36px] px-3 py-1 rounded-xl bg-teal-50 text-[#0F766E] border border-teal-200 text-[11px] font-bold active:scale-95 transition-transform"
+                        >
+                          Pulihkan
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(c)}
+                          className="min-h-[36px] px-3 py-1 rounded-xl bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold flex items-center gap-1 active:scale-95 transition-transform"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-extrabold uppercase tracking-wider">

@@ -355,7 +355,8 @@ export function groupUnifiedNavigation(items: UnifiedNavItem[]): UnifiedNavGroup
 export function buildMobileNavigationSlots(
   items: UnifiedNavItem[],
   config: ExperienceConfiguration | null,
-  userRole: UserRole
+  userRole: UserRole,
+  maxPrimarySlots = 3
 ): {
   primarySlots: UnifiedNavItem[];
   drawerItems: UnifiedNavItem[];
@@ -367,25 +368,25 @@ export function buildMobileNavigationSlots(
 
   const fallbackPreferred: Record<string, BusinessTab[]> = {
     cashier: ['sales_history', 'crm', 'preferences'],
-    supervisor: ['dashboard', 'inventory', 'sales_history'],
-    admin: ['dashboard', 'catalog', 'inventory'],
-    owner: ['dashboard', 'catalog', 'finance'],
-    super_admin: ['dashboard', 'catalog', 'finance'],
+    supervisor: ['dashboard', 'catalog', 'sales_history', 'reports'],
+    admin: ['dashboard', 'catalog', 'sales_history', 'reports'],
+    owner: ['dashboard', 'catalog', 'sales_history', 'reports'],
+    super_admin: ['dashboard', 'catalog', 'sales_history', 'reports'],
   };
 
   const favoriteIds = (config?.user_preferences?.effective_favorite_menus ?? []) as BusinessTab[];
   const preferredIds: BusinessTab[] = [
     ...favoriteIds,
-    ...(config?.mobile_primary_tabs && config.mobile_primary_tabs.length > 0
+    ...(maxPrimarySlots === 3 && config?.mobile_primary_tabs && config.mobile_primary_tabs.length > 0
       ? config.mobile_primary_tabs
-      : fallbackPreferred[userRole] || ['dashboard', 'catalog', 'reports']),
+      : fallbackPreferred[userRole] || ['dashboard', 'catalog', 'sales_history', 'reports']),
   ];
 
   const primarySlots: UnifiedNavItem[] = [];
   const usedIds = new Set<BusinessTab>(['pos']);
 
   for (const id of preferredIds) {
-    if (primarySlots.length >= 3) break;
+    if (primarySlots.length >= maxPrimarySlots) break;
     if (usedIds.has(id)) continue;
     const matched = byId.get(id);
     if (matched) {
@@ -394,10 +395,10 @@ export function buildMobileNavigationSlots(
     }
   }
 
-  // Lengkapi slot jika kurang dari 3 dari menu lain yang tersedia
-  if (primarySlots.length < 3) {
+  // Lengkapi slot jika kurang dari maxPrimarySlots dari menu lain yang tersedia
+  if (primarySlots.length < maxPrimarySlots) {
     for (const item of items) {
-      if (primarySlots.length >= 3) break;
+      if (primarySlots.length >= maxPrimarySlots) break;
       if (usedIds.has(item.id)) continue;
       primarySlots.push(item);
       usedIds.add(item.id);
