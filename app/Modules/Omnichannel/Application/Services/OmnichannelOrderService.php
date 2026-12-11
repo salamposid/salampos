@@ -219,8 +219,9 @@ class OmnichannelOrderService
                 $itemSubtotal = ($qty * $price) - $disc;
 
                 // Varian wajib milik tenant pemesan agar produk toko lain tidak bisa dipesan
+                // Pastikan relasi product juga bypass global scope karena checkout storefront bersifat publik (tanpa auth)
                 $variant = ProductVariant::withoutGlobalScopes()
-                    ->with('product')
+                    ->with(['product' => fn ($q) => $q->withoutGlobalScopes()])
                     ->where('tenant_id', $tenantId)
                     ->where('id', $variantId)
                     ->first();
@@ -231,11 +232,15 @@ class OmnichannelOrderService
                     ]);
                 }
 
+                $resolvedProductName = $variant->product?->product_name
+                    ?: DB::table('products')->where('id', $variant->product_id)->value('product_name')
+                    ?: 'Produk';
+
                 SalesOrderItem::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
                     'sales_order_id' => $order->id,
                     'product_variant_id' => $variantId,
-                    'product_name' => $variant->product ? $variant->product->product_name : 'Produk',
+                    'product_name' => $resolvedProductName,
                     'variant_name' => $variant->variant_name,
                     'sku' => $variant->sku,
                     'quantity' => $qty,

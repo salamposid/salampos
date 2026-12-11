@@ -15,13 +15,17 @@ import {
   RotateCcw,
   Compass,
   BarChart3,
+  Camera,
   CheckCircle2,
   Eye,
+  User as UserIcon,
 } from 'lucide-react';
+import { apiClient } from '../../services/api/apiClient';
 import { usePosStore } from '../../stores/usePosStore';
 import { useExperience } from '../../hooks/useExperience';
 import { getUnifiedNavigationItems } from '../../components/navigation/navigationConfig';
 import { normalizeUserRole } from '../../utils/navigation';
+import { updateCachedCurrentUser, uploadMyProfileAvatar } from '../../utils/userProfile';
 
 const WIDGET_LABELS: Record<string, { label: string; desc: string }> = {
   today_sales: { label: 'Penjualan Hari Ini', desc: 'Ringkasan omzet penjualan pada periode terpilih' },
@@ -96,10 +100,59 @@ export const MyPreferencesScreen: React.FC<{ currentUser?: any }> = ({ currentUs
   );
 
   const [prefToast, setPrefToast] = useState<string | null>(null);
+  const [profileName, setProfileName] = useState<string>(() => user?.name || '');
+  const [profilePhone, setProfilePhone] = useState<string>(() => user?.phone || '');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  const [profileMessage, setProfileMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [oldPassword, setOldPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordMessage, setPasswordMessage] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsUploadingAvatar(true);
+    setProfileMessage(null);
+    try {
+      await uploadMyProfileAvatar(file);
+      setProfileMessage({ text: 'Foto profil berhasil diperbarui.', type: 'success' });
+    } catch (err: any) {
+      setProfileMessage({
+        text: err?.response?.data?.message || err?.message || 'Gagal mengunggah foto profil.',
+        type: 'error',
+      });
+    } finally {
+      setIsUploadingAvatar(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveProfileInfo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileName.trim() || isSavingProfile) return;
+    setIsSavingProfile(true);
+    setProfileMessage(null);
+    try {
+      const res: any = await apiClient.put('/auth/me', {
+        name: profileName.trim(),
+        phone: profilePhone.trim() || null,
+      });
+      const updatedUser = res?.data?.data?.user || res?.data?.user;
+      updateCachedCurrentUser(
+        updatedUser || { name: profileName.trim(), phone: profilePhone.trim() || null }
+      );
+      setProfileMessage({ text: 'Profil akun berhasil diperbarui.', type: 'success' });
+    } catch (err: any) {
+      setProfileMessage({
+        text: err?.response?.data?.message || err?.message || 'Gagal memperbarui profil.',
+        type: 'error',
+      });
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   const showPrefToast = (msg: string) => {
     setPrefToast(msg);
@@ -628,9 +681,93 @@ export const MyPreferencesScreen: React.FC<{ currentUser?: any }> = ({ currentUs
               )}
             </div>
 
-            {/* 4. Preferensi Lainnya: Keamanan & Kata Sandi */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-3.5">
+            {/* 4. Foto & Profil Akun + Keamanan */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
               <div className="pb-3 border-b border-slate-100">
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#0D9488]" />
+                  <span>Foto &amp; Profil Akun</span>
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-3.5">
+                <div className="w-16 h-16 rounded-full bg-teal-50 border-2 border-teal-200 overflow-hidden flex items-center justify-center shrink-0">
+                  {user?.avatar_url ? (
+                    <img
+                      src={user.avatar_url}
+                      alt={user?.name || 'Profil'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon className="w-7 h-7 text-[#0D9488]" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <p className="text-xs font-bold text-slate-800 truncate">{user?.name}</p>
+                  <label className="min-h-[36px] px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-xs font-bold text-[#0F766E] inline-flex items-center gap-1.5 cursor-pointer hover:bg-teal-100 transition-colors">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>
+                      {isUploadingAvatar
+                        ? 'Mengunggah...'
+                        : user?.avatar_url
+                        ? 'Ganti Foto Profil'
+                        : 'Tambah Foto Profil'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      disabled={isUploadingAvatar}
+                      onChange={handleAvatarUpload}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveProfileInfo} className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Nama Lengkap</label>
+                    <input
+                      type="text"
+                      required
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-[#0D9488] focus:border-[#0D9488] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">No. HP</label>
+                    <input
+                      type="tel"
+                      value={profilePhone}
+                      onChange={(e) => setProfilePhone(e.target.value)}
+                      placeholder="08xxxxxxxxxx"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs tabular-nums focus:ring-2 focus:ring-[#0D9488] focus:border-[#0D9488] outline-none"
+                    />
+                  </div>
+                </div>
+                {profileMessage && (
+                  <div
+                    className={`p-2.5 rounded-xl text-xs font-bold border ${
+                      profileMessage.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-rose-50 border-rose-200 text-rose-600'
+                    }`}
+                  >
+                    {profileMessage.text}
+                  </div>
+                )}
+                <button
+                  type="submit"
+                  disabled={isSavingProfile}
+                  className="w-full min-h-[42px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isSavingProfile ? 'Menyimpan...' : 'Simpan Profil'}
+                </button>
+              </form>
+
+              <div className="pt-3 border-t border-slate-100">
                 <h2 className="text-sm sm:text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
                   <span>Preferensi Lainnya &amp; Keamanan</span>

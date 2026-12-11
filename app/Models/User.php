@@ -21,6 +21,7 @@ class User extends Authenticatable
         'name',
         'email',
         'phone',
+        'avatar_path',
         'password',
         'role',
         'status',
@@ -48,6 +49,18 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function resolveAvatarUrl(string $baseUrl = ''): ?string
+    {
+        if (!$this->avatar_path) {
+            return null;
+        }
+        if (str_starts_with((string) $this->avatar_path, 'http')) {
+            return (string) $this->avatar_path;
+        }
+        $prefix = rtrim($baseUrl, '/');
+        return $prefix . "/api/v2/auth/avatar/{$this->id}?v=" . substr(md5((string) $this->avatar_path), 0, 8);
     }
 
     /**

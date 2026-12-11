@@ -242,8 +242,16 @@ export const PosNavbar: React.FC<PosNavbarProps> = ({
                 className="flex items-center space-x-2 cursor-pointer group"
                 title="Klik untuk ganti user kasir / owner"
               >
-                <div className="w-8 h-8 rounded-full bg-emerald-100 group-hover:bg-emerald-200 flex items-center justify-center text-emerald-800 transition-colors">
-                  <UserIcon className="w-4 h-4" />
+                <div className="w-8 h-8 rounded-full bg-emerald-100 group-hover:bg-emerald-200 flex items-center justify-center text-emerald-800 transition-colors overflow-hidden">
+                  {currentUser?.avatar_url ? (
+                    <img
+                      src={currentUser.avatar_url}
+                      alt={displayName}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <UserIcon className="w-4 h-4" />
+                  )}
                 </div>
                 <div className="text-left hidden xl:block">
                   <p className="text-xs font-bold text-slate-800 group-hover:text-emerald-700 transition-colors leading-none">

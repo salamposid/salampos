@@ -20,12 +20,39 @@ try {
   // ignore
 }
 
-// Register Service Worker for Offline PWA Support
+// Register Service Worker for Offline PWA Support + Update Detection
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('./sw.js')
-      .then((reg) => console.log('SalamPOS ServiceWorker registered:', reg.scope))
+      .then((reg) => {
+        const notifyUpdate = () => {
+          window.dispatchEvent(
+            new CustomEvent('salampos:sw-update-available', { detail: { registration: reg } })
+          );
+        };
+
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          notifyUpdate();
+        }
+
+        reg.addEventListener('updatefound', () => {
+          const newWorker = reg.installing;
+          if (!newWorker) return;
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              notifyUpdate();
+            }
+          });
+        });
+
+        // Cek pembaruan saat PWA dibuka kembali dari background
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(() => {});
+          }
+        });
+      })
       .catch((err) => console.warn('SalamPOS ServiceWorker registration failed:', err));
   });
 }

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { usePosStore } from '../../stores/usePosStore';
+import { useDeviceMode } from '../../hooks/useDeviceMode';
 import { useExperience } from '../../hooks/useExperience';
 import { getEffectiveStoreInfo, getEffectiveTaxConfig } from '../../services/api/storeSettingsService';
 import {
@@ -14,6 +15,7 @@ import { Printer, Check, X, MessageCircle, Image as ImageIcon, FileText, Downloa
 export const ReceiptModal: React.FC = () => {
   const { lastSale, isReceiptModalOpen, setIsReceiptModalOpen, recipientMode, enableRecipients } =
     usePosStore();
+  const { isMobile } = useDeviceMode();
   const { mode: experienceMode, hasFeature } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
   const canWhatsappReceipt = hasFeature('pos.whatsapp_receipt');
@@ -592,6 +594,82 @@ export const ReceiptModal: React.FC = () => {
         )}
 
         {/* Action Buttons */}
+        {isMobile ? (
+          <div
+            className={`shrink-0 p-3 bg-white border-t border-slate-100 grid gap-1.5 ${
+              !isSimpleMode ? 'grid-cols-4' : 'grid-cols-3'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="min-h-[44px] py-2 px-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-[11px] font-bold shadow-md shadow-teal-600/20 flex items-center justify-center gap-1 transition-all cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span>Cetak</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadImage}
+              disabled={isSendingWa}
+              title="Unduh Struk (.PNG)"
+              className="min-h-[44px] py-2 px-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+              <span>Unduh</span>
+            </button>
+
+            {!isSimpleMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  const { storeName, branchName, storeAddress, storePhone } = getStoreInfo();
+                  openDownloadableInvoiceA4({
+                    storeName,
+                    branchName,
+                    storeAddress,
+                    storePhone,
+                    invoice_number: lastSale.invoice_number,
+                    sale_date: lastSale.sale_date,
+                    cashier_name: lastSale.cashier_name,
+                    customer_name: lastSale.customer_name,
+                    recipient_name: shouldShowRecipient ? lastSale.recipient_name : undefined,
+                    recipient_phone: shouldShowRecipient ? lastSale.recipient_phone : undefined,
+                    recipient_notes: shouldShowRecipient ? lastSale.recipient_notes : undefined,
+                    order_note: lastSale.order_note,
+                    payment_method: lastSale.payment_method,
+                    items: lastSale.items || [],
+                    subtotal: lastSale.subtotal,
+                    discount: lastSale.discount,
+                    tax: lastSale.tax,
+                    tax_enabled: shouldShowTax,
+                    tax_label: lastSale.tax_label || effectiveTaxCfg.taxLabel,
+                    rounding: lastSale.rounding || 0,
+                    rounding_label: lastSale.rounding_label || getEffectiveTaxConfig().roundingLabel,
+                    grand_total: lastSale.grand_total,
+                    paid_amount: lastSale.paid_amount,
+                    change_amount: lastSale.change_amount,
+                    is_tempo: lastSale.is_tempo,
+                    receivable: lastSale.receivable,
+                  });
+                }}
+                className="min-h-[44px] py-2 px-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span>Faktur</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsReceiptModalOpen(false)}
+              className="min-h-[44px] py-2 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer"
+            >
+              Baru
+            </button>
+          </div>
+        ) : (
         <div className="shrink-0 p-3.5 bg-white border-t border-slate-100 flex flex-wrap items-center gap-2">
           <button
             onClick={handlePrint}
@@ -683,6 +761,7 @@ export const ReceiptModal: React.FC = () => {
             Baru
           </button>
         </div>
+        )}
       </div>
     </div>
   );

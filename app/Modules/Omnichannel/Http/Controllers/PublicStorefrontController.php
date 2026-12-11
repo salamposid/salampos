@@ -881,6 +881,163 @@ class PublicStorefrontController extends Controller
         ], 'Bukti pembayaran berhasil diunggah dan menunggu verifikasi kasir/admin toko.');
     }
 
+    /**
+     * Lacak status pengiriman publik via Nomor Resi (hasil scan QR label pengiriman).
+     * Hanya menampilkan status & timeline tanpa PII/isi belanja, dan aktif hingga selesai + 15 hari.
+     * GET /api/v2/omnichannel/public/store/{slug}/track/{trackingNumber}
+     */
+    public function trackByWaybill(Request $request, string $slug, string $trackingNumber): JsonResponse
+    {
+        $store = OnlineStore::withoutGlobalScopes()
+            ->where('slug', $slug)
+            ->first();
+
+        if (!$store) {
+            return ApiResponse::error('Toko Tidak Ditemukan', 'Storefront tidak ditemukan atau sedang nonaktif.', 404, 'ERR_STORE_NOT_FOUND');
+        }
+
+        if ($entitlementErr = $this->ensureStorefrontEntitled($store)) {
+            return $entitlementErr;
+        }
+
+        $cleanWaybill = trim($trackingNumber);
+        if ($cleanWaybill === '' || strlen($cleanWaybill) > 100) {
+            return ApiResponse::error('Nomor Resi Tidak Valid', 'Nomor resi tidak valid.', 422, 'ERR_INVALID_WAYBILL');
+        }
+
+        $shipment = DB::table('shipments as s')
+            ->join('order_fulfillments as f', 'f.id', '=', 's.order_fulfillment_id')
+            ->join('sales_orders as o', 'o.id', '=', 'f.sales_order_id')
+            ->where('s.tenant_id', $store->tenant_id)
+            ->where('s.waybill_number', $cleanWaybill)
+            ->whereNull('o.deleted_at')
+            ->select([
+                'o.id as order_id',
+                'o.status',
+                'o.customer_name',
+                'o.shipping_city',
+                'o.shipping_service_name',
+                'o.sales_channel_account_id',
+                'o.notes as order_notes',
+                'o.created_at as order_created_at',
+                'o.updated_at as order_updated_at',
+                'f.packed_at',
+                'f.shipped_at',
+                's.waybill_number',
+                's.shipped_date',
+                's.delivered_date',
+                's.notes as shipment_notes',
+            ])
+            ->first();
+
+        if (!$shipment) {
+            $fallbackOrder = DB::table('sales_orders')
+                ->where('tenant_id', $store->tenant_id)
+                ->whereNull('deleted_at')
+                ->where('notes', 'like', '%Resi: ' . $cleanWaybill . '%')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($fallbackOrder) {
+                $shipment = (object) [
+                    'order_id' => $fallbackOrder->id,
+                    'status' => $fallbackOrder->status,
+                    'customer_name' => $fallbackOrder->customer_name,
+                    'shipping_city' => $fallbackOrder->shipping_city,
+                    'shipping_service_name' => $fallbackOrder->shipping_service_name,
+                    'sales_channel_account_id' => $fallbackOrder->sales_channel_account_id,
+                    'order_notes' => $fallbackOrder->notes,
+                    'order_created_at' => $fallbackOrder->created_at,
+                    'order_updated_at' => $fallbackOrder->updated_at,
+                    'packed_at' => null,
+                    'shipped_at' => null,
+                    'waybill_number' => $cleanWaybill,
+                    'shipped_date' => null,
+                    'delivered_date' => null,
+                    'shipment_notes' => null,
+                ];
+            }
+        }
+
+        if (!$shipment) {
+            return ApiResponse::error('Resi Tidak Ditemukan', 'Nomor resi tidak ditemukan pada toko ini.', 404, 'ERR_WAYBILL_NOT_FOUND');
+        }
+
+        $status = (string) $shipment->status;
+        $expiresAt = null;
+        if (in_array($status, ['delivered', 'cancelled'], true)) {
+            $completedRaw = $shipment->delivered_date ?: $shipment->order_updated_at ?: $shipment->order_created_at;
+            $completedAt = \Carbon\Carbon::parse($completedRaw);
+            $expiresAt = $completedAt->copy()->addDays(15);
+            if (now()->greaterThan($expiresAt)) {
+                return ApiResponse::error(
+                    'Masa Aktif Pelacakan Berakhir',
+                    'Masa aktif pelacakan resi ini telah berakhir (lebih dari 15 hari setelah pengiriman selesai).',
+                    410,
+                    'ERR_TRACKING_EXPIRED'
+                );
+            }
+        }
+
+        $courierName = trim((string) ($shipment->shipping_service_name ?? ''));
+        if (preg_match('/Pengiriman:\s*([^|(]+?)\s*\(Resi:/i', (string) ($shipment->order_notes ?? ''), $m)) {
+            $courierName = trim((string) $m[1]);
+        } elseif (preg_match('/Kurir:\s*(.+)$/i', (string) ($shipment->shipment_notes ?? ''), $m)) {
+            $courierName = trim((string) $m[1]);
+        }
+        if ($courierName === '') {
+            $courierName = 'Kurir Toko';
+        }
+
+        $channelName = 'Storefront';
+        if (!empty($shipment->sales_channel_account_id)) {
+            $ch = DB::table('sales_channel_accounts as a')
+                ->join('sales_channels as c', 'c.id', '=', 'a.sales_channel_id')
+                ->where('a.id', $shipment->sales_channel_account_id)
+                ->value('c.name');
+            if ($ch) {
+                $channelName = (string) $ch;
+            }
+        }
+
+        $statusLabels = [
+            'pending' => 'Menunggu Konfirmasi',
+            'confirmed' => 'Dikonfirmasi',
+            'processing' => 'Sedang Dipacking',
+            'shipped' => 'Dalam Pengiriman',
+            'delivered' => 'Telah Diterima (Selesai)',
+            'cancelled' => 'Dibatalkan',
+        ];
+
+        $maskedName = collect(preg_split('/\s+/', trim((string) ($shipment->customer_name ?? 'Pelanggan'))) ?: [])
+            ->filter()
+            ->map(fn ($part) => mb_substr($part, 0, 1) . str_repeat('*', max(2, mb_strlen($part) - 1)))
+            ->implode(' ');
+
+        return ApiResponse::success([
+            'store' => [
+                'name' => $store->name,
+                'slug' => $store->slug,
+                'logo_url' => $store->logo_url,
+                'primary_color' => $store->primary_color ?: '#0D9488',
+            ],
+            'tracking_number' => $shipment->waybill_number,
+            'courier_name' => $courierName,
+            'channel_name' => $channelName,
+            'status' => $status,
+            'status_label' => $statusLabels[$status] ?? ucfirst($status),
+            'recipient_masked' => $maskedName ?: 'P***',
+            'shipping_city' => $shipment->shipping_city ?: null,
+            'timeline' => [
+                'created_at' => $shipment->order_created_at,
+                'packed_at' => $shipment->packed_at,
+                'shipped_at' => $shipment->shipped_date ?: $shipment->shipped_at,
+                'delivered_at' => $shipment->delivered_date ?: ($status === 'delivered' ? $shipment->order_updated_at : null),
+            ],
+            'expires_at' => $expiresAt?->toIso8601String(),
+        ], 'Status pengiriman berhasil dimuat.');
+    }
+
     private function hasValidProofMagicBytes(string|false $realPath): bool
     {
         if (!$realPath || !is_file($realPath)) {

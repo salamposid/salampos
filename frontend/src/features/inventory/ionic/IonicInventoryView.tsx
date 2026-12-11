@@ -87,12 +87,12 @@ export const IonicInventoryView: React.FC = () => {
   }, [mutations, searchQuery]);
 
   return (
-    <IonContent className="bg-[#f8fafc]">
+    <IonContent className="bg-[#f1f5f9]">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-2.5 pt-2 pb-1.5 space-y-1.5">
+      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 pt-2.5 pb-2 space-y-2">
         <IonSearchbar
           value={searchQuery}
           debounce={0}
@@ -127,31 +127,31 @@ export const IonicInventoryView: React.FC = () => {
             Belum ada saldo stok.
           </div>
         ) : (
-          <IonList lines="full" className="bg-white pb-6">
+          <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
             {filteredBalances.map((b) => {
               const available = Number(b.available_qty || 0);
               const needsReorder = available <= Number(b.reorder_point_qty || 10);
               return (
-                <IonItem
+                <button
                   key={b.id}
-                  button
-                  detail
+                  type="button"
                   onClick={() => setSelectedBalance(b)}
+                  className="w-full salampos-card-elevated p-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform"
                 >
-                  <IonLabel className="py-1.5">
+                  <div className="min-w-0 flex-1">
                     <h3 className="text-[13px] font-bold text-slate-900 truncate">
                       {getBalanceName(b)}
                     </h3>
                     <p className="text-[11px] text-slate-500 truncate mt-0.5">
                       {getBalanceWarehouse(b)} • <span className="font-mono">{getBalanceSku(b)}</span>
                     </p>
-                  </IonLabel>
-                  <div slot="end" className="text-right shrink-0">
+                  </div>
+                  <div className="text-right shrink-0">
                     <p className="text-xs font-black text-[#0D9488] tabular-nums">
                       {available.toLocaleString('id-ID')} {getBalanceUnit(b)}
                     </p>
                     <span
-                      className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
                         needsReorder
                           ? 'bg-rose-50 text-rose-700'
                           : 'bg-emerald-50 text-emerald-700'
@@ -160,42 +160,41 @@ export const IonicInventoryView: React.FC = () => {
                       {needsReorder ? 'Reorder' : 'Aman'}
                     </span>
                   </div>
-                </IonItem>
+                </button>
               );
             })}
-          </IonList>
+          </div>
         )
       ) : filteredMutations.length === 0 ? (
         <div className="py-12 px-4 text-center text-xs font-semibold text-slate-400">
           Belum ada mutasi stok.
         </div>
       ) : (
-        <IonList lines="full" className="bg-white pb-6">
+        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
           {filteredMutations.map((m, idx) => {
             const qty = Number(m.quantity_change ?? m.quantity ?? 0);
             const isOut = qty < 0 || String(m.transaction_type || '').includes('out');
             return (
-              <IonItem key={m.id || idx}>
-                <IonLabel className="py-1.5">
+              <div key={m.id || idx} className="salampos-card-elevated p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
                   <h3 className="text-xs font-bold text-slate-900 truncate">
                     {m.product_name || m.variant?.product?.name || 'Mutasi Stok'}
                   </h3>
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">
                     {m.transaction_type || '-'} • {m.reference_number || '-'}
                   </p>
-                </IonLabel>
+                </div>
                 <span
-                  slot="end"
-                  className={`text-xs font-black tabular-nums ${
+                  className={`text-xs font-black tabular-nums shrink-0 ${
                     isOut ? 'text-rose-600' : 'text-emerald-700'
                   }`}
                 >
                   {qty > 0 ? `+${qty.toLocaleString('id-ID')}` : qty.toLocaleString('id-ID')}
                 </span>
-              </IonItem>
+              </div>
             );
           })}
-        </IonList>
+        </div>
       )}
 
       {/* Detail Saldo Stok Sheet */}
@@ -205,9 +204,12 @@ export const IonicInventoryView: React.FC = () => {
         initialBreakpoint={0.5}
         breakpoints={[0, 0.5, 0.75]}
       >
-        <IonHeader>
-          <IonToolbar>
-            <IonTitle className="text-sm font-extrabold">Rincian Stok Gudang</IonTitle>
+        <IonHeader className="salampos-sheet-header">
+          <div className="pt-2.5 pb-1 flex justify-center bg-white">
+            <div className="w-10 h-1.5 rounded-full bg-slate-300" />
+          </div>
+          <IonToolbar className="salampos-sheet-toolbar">
+            <IonTitle className="text-sm font-extrabold text-slate-900">Rincian Stok Gudang</IonTitle>
             <IonButtons slot="end">
               <IonButton onClick={() => setSelectedBalance(null)}>Tutup</IonButton>
             </IonButtons>

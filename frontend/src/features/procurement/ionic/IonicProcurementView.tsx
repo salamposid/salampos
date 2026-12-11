@@ -106,12 +106,12 @@ export const IonicProcurementView: React.FC = () => {
   );
 
   return (
-    <IonContent className="bg-[#f8fafc]">
+    <IonContent className="bg-[#f1f5f9]">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-2.5 pt-2 pb-1.5 space-y-1.5">
+      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 pt-2.5 pb-2 space-y-2">
         <IonSearchbar
           value={searchQuery}
           debounce={0}
@@ -144,80 +144,80 @@ export const IonicProcurementView: React.FC = () => {
           <p className="text-xs font-semibold">Memuat data pengadaan...</p>
         </div>
       ) : subTab === 'orders' ? (
-        <IonList lines="full" className="bg-white pb-6">
+        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
           {filteredOrders.length === 0 ? (
             <div className="py-12 px-4 text-center text-xs text-slate-400">
               Belum ada Purchase Order.
             </div>
           ) : (
             filteredOrders.map((po) => (
-              <IonItem key={po.id} button detail onClick={() => setSelectedPo(po)}>
-                <IonLabel className="py-1.5">
+              <button
+                key={po.id}
+                type="button"
+                onClick={() => setSelectedPo(po)}
+                className="w-full salampos-card-elevated p-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform"
+              >
+                <div className="min-w-0 flex-1">
                   <h3 className="text-xs font-mono font-extrabold text-slate-900">
                     {po.po_number}
                   </h3>
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">
                     {po.supplier?.name || `Supplier #${po.supplier_id}`} • {po.items?.length || 0} item
                   </p>
-                </IonLabel>
-                <div slot="end" className="text-right shrink-0">
+                </div>
+                <div className="text-right shrink-0">
                   <p className="text-xs font-black text-[#0D9488] tabular-nums">
                     Rp {Number(po.total_amount || 0).toLocaleString('id-ID')}
                   </p>
-                  <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
                     {String(po.status || 'draft').replace('_', ' ')}
                   </span>
                 </div>
-              </IonItem>
+              </button>
             ))
           )}
-        </IonList>
+        </div>
       ) : subTab === 'receipts' ? (
-        <IonList lines="full" className="bg-white pb-6">
+        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
           {filteredReceipts.length === 0 ? (
             <div className="py-12 px-4 text-center text-xs text-slate-400">
               Belum ada penerimaan barang (GRN).
             </div>
           ) : (
             filteredReceipts.map((r) => (
-              <IonItem key={r.id}>
-                <IonLabel className="py-1.5">
+              <div key={r.id} className="salampos-card-elevated p-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
                   <h3 className="text-xs font-mono font-extrabold text-slate-900">
                     {r.receipt_number}
                   </h3>
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">
                     {r.supplier?.name || '-'} • PO: {r.purchase_order?.po_number || '-'}
                   </p>
-                </IonLabel>
-                <span
-                  slot="end"
-                  className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700"
-                >
+                </div>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 shrink-0">
                   Diterima
                 </span>
-              </IonItem>
+              </div>
             ))
           )}
-        </IonList>
+        </div>
       ) : (
-        <IonList lines="full" className="bg-white pb-6">
+        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
           {filteredSuppliers.length === 0 ? (
             <div className="py-12 px-4 text-center text-xs text-slate-400">
               Belum ada data supplier.
             </div>
           ) : (
             filteredSuppliers.map((s) => (
-              <IonItem key={s.id}>
-                <IonLabel className="py-1.5">
-                  <h3 className="text-[13px] font-bold text-slate-900 truncate">{s.name}</h3>
-                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                    {s.phone || '-'} {s.company_name ? `• ${s.company_name}` : ''}
-                  </p>
-                </IonLabel>
-              </IonItem>
+              <div key={s.id} className="salampos-card-elevated p-3.5">
+                <h3 className="text-[13px] font-bold text-slate-900 truncate">{s.name}</h3>
+                <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                  {s.phone || '-'} {s.company_name ? `• ${s.company_name}` : ''}
+                </p>
+              </div>
             ))
           )}
-        </IonList>
+        </div>
       )}
 
       {/* PO Detail Sheet */}
@@ -227,9 +227,12 @@ export const IonicProcurementView: React.FC = () => {
         initialBreakpoint={0.65}
         breakpoints={[0, 0.65, 0.9]}
       >
-        <IonHeader>
-          <IonToolbar>
-            <IonTitle className="text-sm font-extrabold">
+        <IonHeader className="salampos-sheet-header">
+          <div className="pt-2.5 pb-1 flex justify-center bg-white">
+            <div className="w-10 h-1.5 rounded-full bg-slate-300" />
+          </div>
+          <IonToolbar className="salampos-sheet-toolbar">
+            <IonTitle className="text-sm font-extrabold text-slate-900">
               {selectedPo?.po_number || 'Detail PO'}
             </IonTitle>
             <IonButtons slot="end">

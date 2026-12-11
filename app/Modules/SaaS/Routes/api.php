@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Platform\Http\Controllers\PlatformBillingController;
+use App\Modules\SaaS\Http\Controllers\NotificationController;
 use App\Modules\SaaS\Http\Controllers\StoreSettingsController;
 use App\Modules\SaaS\Http\Controllers\TenantAuditController;
 use App\Modules\SaaS\Http\Controllers\TenantExperienceController;
@@ -16,6 +17,9 @@ Route::get('/store-logo/{tenantId}', [StoreSettingsController::class, 'showLogo'
 Route::get('/qris-image', [PlatformBillingController::class, 'showQrisImage']);
 
 Route::middleware('auth:sanctum')->group(function () {
+    Route::get('/notifications', [NotificationController::class, 'index']);
+    Route::post('/notifications/read', [NotificationController::class, 'markRead']);
+    Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);
     Route::get('/entitlements', [StoreSettingsController::class, 'entitlements']);
     Route::get('/experience/configuration', [TenantExperienceController::class, 'show']);
     Route::put('/experience/settings', [TenantExperienceController::class, 'update']);
@@ -41,6 +45,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/store-settings/employees', [StoreSettingsController::class, 'storeEmployee']);
     Route::put('/store-settings/employees/{id}', [StoreSettingsController::class, 'updateEmployee']);
     Route::put('/store-settings/employees/{id}/warehouses', [StoreSettingsController::class, 'updateEmployeeWarehouses']);
+    Route::post('/store-settings/employees/{id}/avatar', [StoreSettingsController::class, 'uploadEmployeeAvatar']);
     Route::post('/store-settings/employees/{id}/reset-password', [StoreSettingsController::class, 'resetEmployeePassword']);
     Route::put('/store-settings/shift', [StoreSettingsController::class, 'updateShiftSettings']);
     Route::put('/store-settings/pos', [StoreSettingsController::class, 'updatePosSettings']);

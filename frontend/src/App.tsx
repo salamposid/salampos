@@ -76,10 +76,16 @@ const IonicProcurementView = lazy(() =>
     default: mod.IonicProcurementView,
   }))
 );
+const IonicOmnichannelView = lazy(() =>
+  import('./features/omnichannel/ionic/IonicOmnichannelView').then((mod) => ({
+    default: mod.IonicOmnichannelView,
+  }))
+);
 import { CommandPaletteModal } from './components/navigation/CommandPaletteModal';
 import { SupportModeBanner } from './components/layout/SupportModeBanner';
 import { SubscriptionBanner } from './components/layout/SubscriptionBanner';
 import { OfflineBanner } from './components/feedback/OfflineBanner';
+import { SwUpdateBanner } from './components/common/SwUpdateBanner';
 
 // Platform Super Admin Console Components
 import { PlatformAdminLayout } from './features/platform/PlatformAdminLayout';
@@ -170,6 +176,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     setNativeStatusBarTheme(Boolean(currentUser));
   }, [currentUser]);
+
+  useEffect(() => {
+    const onUserUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail) {
+        setCurrentUser((prev: any) => (prev ? { ...prev, ...detail } : detail));
+      }
+    };
+    window.addEventListener('salampos:user-updated', onUserUpdated);
+    return () => window.removeEventListener('salampos:user-updated', onUserUpdated);
+  }, []);
 
   useEffect(() => {
     return initCapacitorBridge({
@@ -588,6 +605,7 @@ export const App: React.FC = () => {
       <ToastProvider>
         <PlatformAdminLayout onLogout={handleLogout}>
           <OfflineBanner />
+          <SwUpdateBanner />
           {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
           {activePlatformTab === 'retention' && <PlatformRetentionScreen />}
           {activePlatformTab === 'tenants' && <TenantDirectoryScreen />}
@@ -650,7 +668,7 @@ export const App: React.FC = () => {
       {activeTab === 'pos' && (isDesktop ? <PosCashierScreen /> : <IonicPosCashier />)}
       {activeTab === 'sales_history' &&
         (isDesktop ? <SalesHistoryScreen /> : <IonicSalesHistoryView />)}
-      {activeTab === 'omnichannel' && <OmnichannelScreen />}
+      {activeTab === 'omnichannel' && (isDesktop ? <OmnichannelScreen /> : <IonicOmnichannelView />)}
       {activeTab === 'dashboard' &&
         (isDesktop ? (
           <ExecutiveDashboardScreen
@@ -688,8 +706,9 @@ export const App: React.FC = () => {
   return (
     <ToastProvider>
       <div className="h-screen flex flex-col bg-slate-100/80 font-sans antialiased text-slate-900 overflow-hidden">
-        {/* Offline Mode Indicator */}
+        {/* Offline Mode Indicator & PWA Update Prompt */}
         <OfflineBanner />
+        <SwUpdateBanner />
 
         {/* Support Mode Top Banner (Muncul jika Super Admin sedang masuk toko) */}
         <SupportModeBanner />

@@ -274,6 +274,11 @@ export const ShippingManagementPanel: React.FC = () => {
                       <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600">
                         {p.code}
                       </span>
+                      {String(p.code).toUpperCase() === 'KURIR_TOKO' && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-[#0F766E] border border-teal-200">
+                          Bawaan
+                        </span>
+                      )}
                       {p.is_active ? (
                         <CheckCircle2 size={14} className="text-emerald-600" />
                       ) : (
@@ -294,13 +299,15 @@ export const ShippingManagementPanel: React.FC = () => {
                     >
                       <Pencil size={14} />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteProvider(p.id)}
-                      className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50"
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    {String(p.code).toUpperCase() !== 'KURIR_TOKO' && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProvider(p.id)}
+                        className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))

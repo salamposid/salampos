@@ -112,6 +112,7 @@ export const OmnichannelScreen: React.FC = () => {
   const [branches, setBranches] = useState<StoreBranch[]>(() => getCachedStoreSettings()?.branches || []);
   const [employees, setEmployees] = useState<OmnichannelEmployeeOption[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<ApiPaymentMethod[]>([]);
+  const [shippingProviders, setShippingProviders] = useState<Array<{ id: number; code: string; name: string; is_active: boolean }>>([]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [pendingCancelOrderId, setPendingCancelOrderId] = useState<number | null>(null);
 
@@ -156,8 +157,10 @@ export const OmnichannelScreen: React.FC = () => {
 
   // Courier / Resi Modal & Bulk Shipping Label Print
   const [shippingModalOrder, setShippingModalOrder] = useState<OmnichannelOrder | null>(null);
+  const [shippingCourierSelect, setShippingCourierSelect] = useState<string>('Kurir Toko');
   const [shippingCourier, setShippingCourier] = useState('Kurir Toko');
   const [shippingResi, setShippingResi] = useState('');
+  const [shippingOriginalResi, setShippingOriginalResi] = useState('');
   const [isUpdatingShipping, setIsUpdatingShipping] = useState(false);
   const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
   const [labelPrintLayout, setLabelPrintLayout] = useState<'thermal_100x150' | 'a4_grid'>('thermal_100x150');
@@ -230,7 +233,7 @@ export const OmnichannelScreen: React.FC = () => {
     setIsLoading(true);
     try {
       const effectiveQuery = queryOverride !== undefined ? queryOverride : searchQuery;
-      const [orderResult, channelData, accountData, logData, storeData, whData, settingsRes, pmList, wsCatalog] =
+      const [orderResult, channelData, accountData, logData, storeData, whData, settingsRes, pmList, wsCatalog, providerList] =
         await Promise.all([
           canOrderQueue
             ? omnichannelService.getOrdersWithMeta(
@@ -252,6 +255,7 @@ export const OmnichannelScreen: React.FC = () => {
           omnichannelService.getSettings().catch(() => null),
           posService.getPaymentMethods(),
           canOnlineStore ? omnichannelService.getWebstoreCatalog().catch(() => null) : Promise.resolve(null),
+          omnichannelService.getShippingProviders({ only_active: true }).catch(() => []),
         ]);
 
       setOrders(orderResult.orders);
@@ -260,6 +264,9 @@ export const OmnichannelScreen: React.FC = () => {
       setAccounts(accountData);
       setSyncLogs(logData);
       setPaymentMethods(pmList);
+      if (Array.isArray(providerList)) {
+        setShippingProviders(providerList);
+      }
       if (pmList.length > 0) {
         setConfirmPaymentMethodId((prev) =>
           pmList.some((m: ApiPaymentMethod) => m.id === prev) ? prev : pmList[0].id
@@ -562,17 +569,36 @@ export const OmnichannelScreen: React.FC = () => {
     const wh = warehouses.find((w: any) => Number(w.id) === Number(omniSettings.default_warehouse_id));
     return {
       storeName: storeName || info.storeName || 'SalamPOS',
+      storeSlug: storeSlug || storeProfile?.slug || '',
       branchName: wh?.name || info.branchName || 'Gudang Online',
       storeAddress: wh?.address || info.storeAddress || '',
       storePhone: info.storePhone || '',
     };
   };
 
+  const masterCourierNames = React.useMemo(() => {
+    const names = shippingProviders
+      .filter((p) => p.is_active !== false && String(p.name || '').trim() !== '')
+      .map((p) => String(p.name).trim());
+    if (!names.some((n) => n.toLowerCase() === 'kurir toko')) {
+      names.unshift('Kurir Toko');
+    } else {
+      names.sort((a, b) =>
+        a.toLowerCase() === 'kurir toko' ? -1 : b.toLowerCase() === 'kurir toko' ? 1 : a.localeCompare(b)
+      );
+    }
+    return Array.from(new Set(names));
+  }, [shippingProviders]);
+
   const openShippingModal = (order: OmnichannelOrder) => {
     const meta = extractShippingMeta(order.notes);
+    const initialCourier = meta.courier || 'Kurir Toko';
+    const isPreset = masterCourierNames.includes(initialCourier);
     setShippingModalOrder(order);
-    setShippingCourier(meta.courier || 'Kurir Toko');
+    setShippingCourierSelect(isPreset ? initialCourier : '__custom__');
+    setShippingCourier(initialCourier);
     setShippingResi(meta.trackingNumber || '');
+    setShippingOriginalResi(meta.trackingNumber || '');
   };
 
   const handleSubmitShipping = async (andPrint: boolean) => {
@@ -581,18 +607,22 @@ export const OmnichannelScreen: React.FC = () => {
     const trackingNumber = shippingResi.trim() || undefined;
     setIsUpdatingShipping(true);
     try {
-      await omnichannelService.updateOrderStatus(
+      const updated = await omnichannelService.updateOrderStatus(
         shippingModalOrder.id,
         'shipped',
         courierName,
         trackingNumber
       );
+      const finalTracking =
+        updated?.tracking_number ||
+        extractShippingMeta(updated?.notes).trackingNumber ||
+        trackingNumber;
       if (andPrint) {
         const printed = openShippingLabelsPrintWindow(
           [shippingModalOrder],
           getSenderLabelInfo(),
           labelPrintLayout,
-          { [shippingModalOrder.id]: { courier: courierName, trackingNumber } }
+          { [shippingModalOrder.id]: { courier: courierName, trackingNumber: finalTracking } }
         );
         if (!printed) {
           showError('Popup cetak resi diblokir browser. Izinkan popup untuk mencetak label.');
@@ -2939,40 +2969,62 @@ export const OmnichannelScreen: React.FC = () => {
 
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">Nama Kurir / Ekspedisi</label>
-                <div className="flex flex-wrap gap-1.5 mb-2">
-                  {['Kurir Toko', 'JNE', 'J&T Express', 'SiCepat', 'AnterAja', 'GoSend', 'GrabExpress'].map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => setShippingCourier(preset)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
-                        shippingCourier === preset
-                          ? 'bg-teal-50 text-[#0F766E] border-teal-300'
-                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                      }`}
-                    >
+                <select
+                  value={shippingCourierSelect}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setShippingCourierSelect(val);
+                    if (val === '__custom__') {
+                      if (masterCourierNames.includes(shippingCourier)) {
+                        setShippingCourier('');
+                      }
+                    } else {
+                      setShippingCourier(val);
+                      if (val !== 'Kurir Toko' && !shippingOriginalResi && /^KT-/i.test(shippingResi)) {
+                        setShippingResi('');
+                      }
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                >
+                  {masterCourierNames.map((preset) => (
+                    <option key={preset} value={preset}>
                       {preset}
-                    </button>
+                    </option>
                   ))}
-                </div>
-                <input
-                  type="text"
-                  value={shippingCourier}
-                  onChange={(e) => setShippingCourier(e.target.value)}
-                  placeholder="Contoh: JNE Reguler / Kurir Toko"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
-                />
+                  <option value="__custom__">Lainnya (Tulis Sendiri)</option>
+                </select>
+                {shippingCourierSelect === '__custom__' && (
+                  <input
+                    type="text"
+                    value={shippingCourier}
+                    onChange={(e) => setShippingCourier(e.target.value)}
+                    placeholder="Contoh: JNE Reguler / Travel Lokal"
+                    className="mt-2 w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
+                  />
+                )}
               </div>
 
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Nomor Resi / Plat Kurir (Opsional)</label>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Nomor Resi {shippingCourier.trim() === 'Kurir Toko' && !shippingOriginalResi ? '(Otomatis)' : '/ Plat Kurir (Opsional)'}
+                </label>
                 <input
                   type="text"
                   value={shippingResi}
                   onChange={(e) => setShippingResi(e.target.value)}
-                  placeholder="Contoh: JNE1234567890 atau B 1234 XYZ"
+                  placeholder={
+                    shippingCourier.trim() === 'Kurir Toko' && !shippingOriginalResi
+                      ? 'Otomatis oleh sistem (KT-XXXXXXXX)'
+                      : 'Contoh: JNE1234567890 atau B 1234 XYZ'
+                  }
                   className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono focus:outline-none focus:ring-2 focus:ring-[#0D9488]/20 focus:border-[#0D9488]"
                 />
+                {shippingCourier.trim() === 'Kurir Toko' && !shippingResi.trim() && (
+                  <p className="text-[11px] text-[#0F766E] font-semibold mt-1">
+                    Kosongkan untuk membuat nomor resi otomatis unik (`KT-XXXXXXXX`).
+                  </p>
+                )}
               </div>
 
               <div>

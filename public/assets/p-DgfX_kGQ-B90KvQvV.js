@@ -1,0 +1,3 @@
+import{L as n,M as s,N as i,Y as a,O as m}from"./index-CsJJBXD8.js";import"./x-D40wenWh.js";import"./main-GyM__cMf.js";import"./StoreTemplateRenderer-DO3uGJBW.js";import"./PublicStorefrontPage-B7H64Rrp.js";import"./OfflineBanner-BkOpBCjY.js";import"./App-DEHc0Do2.js";/*!
+ * (C) Ionic http://ionicframework.com - MIT License
+ */const h=()=>{const o=window;o.addEventListener("statusTap",()=>{n(()=>{const e=document.elementFromPoint(o.innerWidth/2,o.innerHeight/2);if(!e)return;const t=s(e);t&&new Promise(r=>i(t,r)).then(()=>{a(async()=>{t.style.setProperty("--overflow","hidden"),await m(t,300),t.style.removeProperty("--overflow")})})})})};export{h as startStatusTap};

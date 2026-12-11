@@ -295,7 +295,7 @@ export const OrderPaymentCard: React.FC<OrderPaymentCardProps> = ({
                     <div className="font-bold text-slate-800 truncate">{item.product_name}</div>
                     <div className="text-[11px] text-slate-500 tabular-nums">
                       {item.variant_name ? `${item.variant_name} · ` : ''}
-                      {Number(item.quantity)} &times; {formatRupiah(item.unit_price)}
+                      {Number(item.quantity || 0).toLocaleString('id-ID')} &times; {formatRupiah(item.unit_price)}
                     </div>
                   </div>
                   <div className="font-bold text-slate-900 tabular-nums shrink-0">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IonButton,
   IonChip,
@@ -16,10 +16,16 @@ import {
   alertCircleOutline,
   arrowForwardOutline,
   bagHandleOutline,
+  cameraOutline,
   checkmarkCircleOutline,
+  documentTextOutline,
+  gridOutline,
+  listOutline,
+  personAddOutline,
   personOutline,
   pricetagOutline,
   refreshOutline,
+  starOutline,
   timeOutline,
 } from 'ionicons/icons';
 import { useDeviceMode } from '../../../hooks/useDeviceMode';
@@ -29,6 +35,7 @@ import { getCachedStoreSettings } from '../../../services/api/storeSettingsServi
 import { crmService } from '../../../services/api/crmService';
 import { usePosCatalog } from '../hooks/usePosCatalog';
 import { IonicPosCartSheet } from './IonicPosCartSheet';
+import { IonicCameraScannerModal } from './IonicCameraScannerModal';
 import { CartSidebar } from '../CartSidebar';
 import { CustomerSelectModal } from '../CustomerSelectModal';
 import { RecipientSelectModal } from '../RecipientSelectModal';
@@ -50,10 +57,17 @@ export const IonicPosCashier: React.FC = () => {
   const {
     cart,
     customerName,
+    customerPoints,
     recipientName,
     recipientMode,
     enableRecipients,
     setRecipientMode,
+    redeemedPoints,
+    pointsDiscount,
+    redeemPoints,
+    orderNote,
+    setOrderNote,
+    getSubtotal,
     getTotalDiscounts,
     getGrandTotal,
     setIsPaymentModalOpen,
@@ -62,6 +76,8 @@ export const IonicPosCashier: React.FC = () => {
   } = usePosStore();
 
   const {
+    catalogViewMode,
+    setCatalogViewMode,
     categories,
     filteredProducts,
     selectedCategory,
@@ -84,7 +100,24 @@ export const IonicPosCashier: React.FC = () => {
   const [isRecipientModalOpen, setIsRecipientModalOpen] = useState(false);
   const [isDiscountModalOpen, setIsDiscountModalOpen] = useState(false);
   const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
+  const [isCameraScannerOpen, setIsCameraScannerOpen] = useState(false);
+  const [showOrderNoteBar, setShowOrderNoteBar] = useState(false);
   const [, setSettingsTick] = useState(0);
+  const resumeCartAfterModalRef = useRef(false);
+  const isChainingRecipientRef = useRef(false);
+
+  const openSubModalFromCart = (openFn: () => void) => {
+    resumeCartAfterModalRef.current = true;
+    setIsMobileCartOpen(false);
+    openFn();
+  };
+
+  const maybeResumeCart = () => {
+    if (resumeCartAfterModalRef.current) {
+      resumeCartAfterModalRef.current = false;
+      setIsMobileCartOpen(true);
+    }
+  };
 
   useEffect(() => {
     const syncCachedPosPolicy = () => {
@@ -132,15 +165,25 @@ export const IonicPosCashier: React.FC = () => {
   }, [cart]);
 
   const discounts = getTotalDiscounts();
+  const totalDiscountWithPoints = discounts + pointsDiscount;
   const grandTotal = getGrandTotal();
   const totalItemCount = cart.reduce((a, b) => a + b.quantity, 0);
 
+  const handleToggleRedeemPoints = () => {
+    if (redeemedPoints > 0) {
+      redeemPoints(0);
+    } else {
+      const maxPoints = Math.min(customerPoints, Math.floor(getSubtotal() / 100));
+      redeemPoints(maxPoints);
+    }
+  };
+
   return (
-    <div className="flex-1 flex flex-col md:flex-row h-full bg-[#f8fafc] overflow-hidden relative">
-      {/* Katalog Area (HP: full width compact list | Tablet: left pane 2-col workspace) */}
+    <div className="flex-1 flex flex-col md:flex-row h-full bg-[#f1f5f9] overflow-hidden relative">
+      {/* Katalog Area (HP: full width compact card list | Tablet: left pane 2-col workspace) */}
       <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden">
         {/* Search & Quick Filter Bar */}
-        <div className="bg-white border-b border-slate-200 px-2.5 pt-2 pb-1.5 shrink-0 space-y-1.5">
+        <div className="bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 pt-2.5 pb-2 shrink-0 space-y-2">
           <div className="flex items-center gap-1.5">
             <div className="flex-1 min-w-0">
               <IonSearchbar
@@ -157,19 +200,54 @@ export const IonicPosCashier: React.FC = () => {
                 className="p-0"
               />
             </div>
-            <IonButton
-              fill="clear"
-              color="primary"
-              onClick={() => void loadProducts(true)}
-              aria-label="Segarkan katalog"
-              className="shrink-0"
+            <button
+              type="button"
+              onClick={() => setIsCameraScannerOpen(true)}
+              aria-label="Scan barcode dengan kamera"
+              title="Scan barcode dengan kamera"
+              className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/80 text-[#0F766E] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
             >
-              {isLoading || isSyncing ? (
-                <IonSpinner name="crescent" className="w-5 h-5" />
-              ) : (
-                <IonIcon slot="icon-only" icon={refreshOutline} />
-              )}
-            </IonButton>
+              <IonIcon icon={cameraOutline} className="text-lg" />
+            </button>
+            {!isMobile && (
+              <IonButton
+                fill="clear"
+                color="primary"
+                onClick={() => void loadProducts(true)}
+                aria-label="Segarkan katalog"
+                className="shrink-0"
+              >
+                {isLoading || isSyncing ? (
+                  <IonSpinner name="crescent" className="w-5 h-5" />
+                ) : (
+                  <IonIcon slot="icon-only" icon={refreshOutline} />
+                )}
+              </IonButton>
+            )}
+
+            {/* Saklar 1 Tombol: Kartu <-> Daftar */}
+            <button
+              type="button"
+              onClick={() =>
+                setCatalogViewMode(catalogViewMode === 'card' ? 'list' : 'card')
+              }
+              aria-label={
+                catalogViewMode === 'card'
+                  ? 'Ubah ke tampilan daftar'
+                  : 'Ubah ke tampilan kartu'
+              }
+              title={
+                catalogViewMode === 'card'
+                  ? 'Ubah ke tampilan daftar'
+                  : 'Ubah ke tampilan kartu'
+              }
+              className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/80 text-[#0F766E] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+            >
+              <IonIcon
+                icon={catalogViewMode === 'card' ? listOutline : gridOutline}
+                className="text-lg"
+              />
+            </button>
           </div>
 
           {/* Category Segment */}
@@ -191,42 +269,126 @@ export const IonicPosCashier: React.FC = () => {
             </IonSegment>
           )}
 
-          {/* Mobile Quick Chips (Pelanggan, Diskon, Ditahan) */}
+          {/* Mobile Quick Chips (Pelanggan, Penerima, Diskon, Poin, Catatan, Ditahan) */}
           {isMobile && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-              <IonChip
-                outline
-                color="primary"
-                onClick={() => setIsCustomerModalOpen(true)}
-                className="m-0 h-8 text-xs font-bold shrink-0"
-              >
-                <IonIcon icon={personOutline} />
-                <IonLabel className="max-w-[115px] truncate">{customerName}</IonLabel>
-              </IonChip>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <IonChip
+                  outline
+                  color="primary"
+                  onClick={() => setIsCustomerModalOpen(true)}
+                  className="m-0 h-8 text-xs font-bold shrink-0"
+                >
+                  <IonIcon icon={personOutline} />
+                  <IonLabel className="max-w-[115px] truncate">
+                    {customerName}
+                    {customerPoints > 0 ? ` (${customerPoints})` : ''}
+                  </IonLabel>
+                </IonChip>
 
-              <IonChip
-                outline={discounts <= 0}
-                color="primary"
-                onClick={() => setIsDiscountModalOpen(true)}
-                className="m-0 h-8 text-xs font-bold shrink-0"
-              >
-                <IonIcon icon={pricetagOutline} />
-                <IonLabel className="tabular-nums">
-                  {discounts > 0 ? `-Rp ${discounts.toLocaleString('id-ID')}` : 'Diskon'}
-                </IonLabel>
-              </IonChip>
+                {recipientMode !== 'off' && enableRecipients && (
+                  <IonChip
+                    outline={!recipientName}
+                    color={recipientName ? 'primary' : recipientMode === 'required' ? 'warning' : 'medium'}
+                    onClick={() => setIsRecipientModalOpen(true)}
+                    className="m-0 h-8 text-xs font-bold shrink-0"
+                  >
+                    <IonIcon icon={personAddOutline} />
+                    <IonLabel className="max-w-[115px] truncate">
+                      {recipientName || (recipientMode === 'required' ? 'Penerima *' : 'Penerima')}
+                    </IonLabel>
+                  </IonChip>
+                )}
 
-              <IonChip
-                outline
-                color="medium"
-                onClick={() => setIsHeldOrdersModalOpen(true)}
-                className="m-0 h-8 text-xs font-bold shrink-0"
-              >
-                <IonIcon icon={timeOutline} />
-                <IonLabel className="tabular-nums">
-                  Ditahan{heldOrders.length > 0 ? ` (${heldOrders.length})` : ''}
-                </IonLabel>
-              </IonChip>
+                <IonChip
+                  outline={totalDiscountWithPoints <= 0}
+                  color="primary"
+                  onClick={() => setIsDiscountModalOpen(true)}
+                  className="m-0 h-8 text-xs font-bold shrink-0"
+                >
+                  <IonIcon icon={pricetagOutline} />
+                  <IonLabel className="tabular-nums">
+                    {totalDiscountWithPoints > 0
+                      ? `-Rp ${totalDiscountWithPoints.toLocaleString('id-ID')}`
+                      : 'Diskon'}
+                  </IonLabel>
+                </IonChip>
+
+                {customerPoints > 0 && (
+                  <IonChip
+                    outline={redeemedPoints <= 0}
+                    color="warning"
+                    onClick={handleToggleRedeemPoints}
+                    className="m-0 h-8 text-xs font-bold shrink-0"
+                  >
+                    <IonIcon icon={starOutline} />
+                    <IonLabel className="tabular-nums">
+                      {redeemedPoints > 0 ? 'Batal Poin' : `Poin (${customerPoints})`}
+                    </IonLabel>
+                  </IonChip>
+                )}
+
+                <IonChip
+                  outline={!orderNote.trim()}
+                  color={orderNote.trim() ? 'primary' : 'medium'}
+                  onClick={() => setShowOrderNoteBar((prev) => !prev)}
+                  className="m-0 h-8 text-xs font-bold shrink-0"
+                >
+                  <IonIcon icon={documentTextOutline} />
+                  <IonLabel className="max-w-[100px] truncate">
+                    {orderNote.trim() ? orderNote.trim() : 'Catatan'}
+                  </IonLabel>
+                </IonChip>
+
+                <IonChip
+                  outline
+                  color="medium"
+                  onClick={() => setIsHeldOrdersModalOpen(true)}
+                  className="m-0 h-8 text-xs font-bold shrink-0"
+                >
+                  <IonIcon icon={timeOutline} />
+                  <IonLabel className="tabular-nums">
+                    Ditahan{heldOrders.length > 0 ? ` (${heldOrders.length})` : ''}
+                  </IonLabel>
+                </IonChip>
+
+                <IonChip
+                  outline
+                  color="primary"
+                  onClick={() => void loadProducts(true)}
+                  className="m-0 h-8 text-xs font-bold shrink-0"
+                >
+                  {isLoading || isSyncing ? (
+                    <IonSpinner name="crescent" className="w-3.5 h-3.5" />
+                  ) : (
+                    <IonIcon icon={refreshOutline} />
+                  )}
+                  <IonLabel>Segarkan</IonLabel>
+                </IonChip>
+              </div>
+
+              {showOrderNoteBar && (
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-teal-200 bg-teal-50/50">
+                  <IonIcon icon={documentTextOutline} className="text-[#0F766E] shrink-0 text-sm" />
+                  <input
+                    type="text"
+                    value={orderNote}
+                    onChange={(e) => setOrderNote(e.target.value)}
+                    placeholder="Tulis catatan transaksi..."
+                    aria-label="Catatan transaksi"
+                    className="w-full bg-transparent text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none"
+                  />
+                  {orderNote && (
+                    <button
+                      type="button"
+                      onClick={() => setOrderNote('')}
+                      className="text-[11px] font-bold text-slate-500 shrink-0"
+                    >
+                      Hapus
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -283,9 +445,9 @@ export const IonicPosCashier: React.FC = () => {
                   : 'Belum ada produk aktif di katalog.'}
               </p>
             </div>
-          ) : isMobile ? (
-            /* HP: Compact Product List (IonList) */
-            <IonList lines="full" className="bg-white">
+          ) : catalogViewMode === 'list' ? (
+            /* Tampilan Daftar Produk Ringkas (HP & Tablet) */
+            <div className="p-3 space-y-2">
               {filteredProducts.map((product) => {
                 const stock = Number(product.stock_available);
                 const isLowStock = stock <= 10 && stock > 0;
@@ -293,14 +455,15 @@ export const IonicPosCashier: React.FC = () => {
                 const inCartQty = cartQtyByVariant.get(product.product_variant_id) || 0;
 
                 return (
-                  <IonItem
+                  <button
                     key={product.product_variant_id}
-                    button
-                    detail={false}
+                    type="button"
                     onClick={() => handleAddProduct(product)}
-                    className={isOutOfStock && !allowNegativeStock ? 'opacity-60' : ''}
+                    className={`w-full salampos-card-elevated px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left active:scale-[0.98] transition-transform ${
+                      isOutOfStock && !allowNegativeStock ? 'opacity-60' : ''
+                    }`}
                   >
-                    <IonLabel className="py-1.5">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <h3 className="text-[13px] font-bold text-slate-900 truncate">
                           {product.product_name}
@@ -331,41 +494,71 @@ export const IonicPosCashier: React.FC = () => {
                             : `Stok ${Number(stock).toLocaleString('id-ID')}`}
                         </span>
                       </div>
-                    </IonLabel>
+                    </div>
 
-                    <div
-                      slot="end"
-                      className="w-10 h-10 rounded-xl bg-teal-50 text-[#0D9488] flex items-center justify-center shrink-0"
-                    >
+                    <div className="w-10 h-10 rounded-xl bg-teal-50 text-[#0D9488] flex items-center justify-center shrink-0">
                       <IonIcon icon={addOutline} className="text-xl" />
                     </div>
-                  </IonItem>
+                  </button>
                 );
               })}
-            </IonList>
+            </div>
           ) : (
-            /* TABLET: Compact 2/3-Column Touch Product Grid */
-            <div className="p-3 grid grid-cols-2 lg:grid-cols-3 gap-2.5">
+            /* Tampilan Kartu Produk Lengkap dengan Foto (HP 2 Kolom / Tablet 2-3 Kolom) */
+            <div
+              className={`p-3 grid gap-2.5 ${
+                isMobile ? 'grid-cols-2' : 'grid-cols-2 lg:grid-cols-3'
+              }`}
+            >
               {filteredProducts.map((product) => {
                 const stock = Number(product.stock_available);
                 const isLowStock = stock <= 10 && stock > 0;
                 const isOutOfStock = stock <= 0;
                 const inCartQty = cartQtyByVariant.get(product.product_variant_id) || 0;
+                const initials = product.product_name
+                  .split(/\s+/)
+                  .filter(Boolean)
+                  .slice(0, 2)
+                  .map((word) => word[0]?.toUpperCase() || '')
+                  .join('') || 'SP';
 
                 return (
                   <button
                     key={product.product_variant_id}
                     type="button"
                     onClick={() => handleAddProduct(product)}
-                    className={`bg-white border border-slate-200 rounded-2xl p-3 flex flex-col justify-between text-left active:scale-[0.98] transition-all cursor-pointer min-h-[104px] ${
+                    className={`salampos-card-elevated p-2.5 flex flex-col justify-between text-left active:scale-[0.98] transition-all cursor-pointer ${
+                      inCartQty > 0 ? 'ring-2 ring-[#0D9488]/70' : ''
+                    } ${
                       isOutOfStock && !allowNegativeStock
-                        ? 'opacity-60 hover:border-rose-300'
-                        : 'hover:border-[#0D9488] shadow-2xs'
+                        ? 'opacity-60'
+                        : ''
                     }`}
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-1 mb-1.5">
-                        <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 truncate max-w-[60%]">
+                      {/* Foto Produk / Placeholder Inisial */}
+                      <div className="relative h-24 w-full rounded-xl bg-teal-50/75 overflow-hidden mb-2 flex items-center justify-center">
+                        {product.image_url ? (
+                          <img
+                            src={product.image_url}
+                            alt={product.product_name}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <span className="text-base font-extrabold text-[#0F766E] tracking-wide">
+                            {initials}
+                          </span>
+                        )}
+                        {inCartQty > 0 && (
+                          <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-[#0D9488] text-white text-[10px] font-extrabold tabular-nums shadow-xs">
+                            {inCartQty}x
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 truncate max-w-[55%]">
                           {product.category || 'Umum'}
                         </span>
                         <span
@@ -391,24 +584,17 @@ export const IonicPosCashier: React.FC = () => {
                       )}
                     </div>
 
-                    <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
+                    <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
                       <div className="min-w-0">
                         <span className="text-[13px] font-extrabold text-[#0F766E] tabular-nums">
                           Rp {Number(product.price).toLocaleString('id-ID')}
                         </span>
-                        <span className="text-[10px] text-slate-500 ml-1">
+                        <span className="text-[10px] text-slate-500 ml-0.5">
                           /{product.unit_symbol || 'Pcs'}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {inCartQty > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-[#0D9488] text-white text-[10px] font-extrabold tabular-nums">
-                            {inCartQty}
-                          </span>
-                        )}
-                        <div className="w-7 h-7 rounded-lg bg-teal-50 text-[#0F766E] flex items-center justify-center">
-                          <IonIcon icon={addOutline} />
-                        </div>
+                      <div className="w-8 h-8 rounded-lg bg-teal-50 text-[#0F766E] flex items-center justify-center shrink-0">
+                        <IonIcon icon={addOutline} />
                       </div>
                     </div>
                   </button>
@@ -463,15 +649,21 @@ export const IonicPosCashier: React.FC = () => {
         <IonicPosCartSheet
           isOpen={isMobileCartOpen}
           onDismiss={() => setIsMobileCartOpen(false)}
-          onOpenCustomerModal={() => setIsCustomerModalOpen(true)}
-          onOpenDiscountModal={() => setIsDiscountModalOpen(true)}
-          onOpenHeldOrdersModal={() => setIsHeldOrdersModalOpen(true)}
+          onOpenCustomerModal={() => openSubModalFromCart(() => setIsCustomerModalOpen(true))}
+          onOpenRecipientModal={() => openSubModalFromCart(() => setIsRecipientModalOpen(true))}
+          onOpenDiscountModal={() => openSubModalFromCart(() => setIsDiscountModalOpen(true))}
+          onOpenHeldOrdersModal={() => {
+            setIsMobileCartOpen(false);
+            setIsHeldOrdersModalOpen(true);
+          }}
           onProceedPayment={() => {
             if (recipientMode === 'required' && !recipientName.trim()) {
+              resumeCartAfterModalRef.current = true;
               setIsMobileCartOpen(false);
               setIsRecipientModalOpen(true);
               return;
             }
+            resumeCartAfterModalRef.current = false;
             setIsMobileCartOpen(false);
             setIsPaymentModalOpen(true);
           }}
@@ -481,7 +673,14 @@ export const IonicPosCashier: React.FC = () => {
       {/* Auxiliary POS Modals (shared 100% with Desktop) */}
       <CustomerSelectModal
         isOpen={isCustomerModalOpen}
-        onClose={() => setIsCustomerModalOpen(false)}
+        onClose={() => {
+          setIsCustomerModalOpen(false);
+          window.setTimeout(() => {
+            if (!isChainingRecipientRef.current) {
+              maybeResumeCart();
+            }
+          }, 120);
+        }}
         onCustomerSelected={async (cust) => {
           if (
             cust.recipientAlreadyChosen ||
@@ -514,6 +713,7 @@ export const IonicPosCashier: React.FC = () => {
                 notes: only.notes || '',
               });
             } else if (list.length > 1) {
+              isChainingRecipientRef.current = true;
               setIsRecipientModalOpen(true);
             }
           } catch {
@@ -524,15 +724,27 @@ export const IonicPosCashier: React.FC = () => {
       {recipientMode !== 'off' && enableRecipients && (
         <RecipientSelectModal
           isOpen={isRecipientModalOpen}
-          onClose={() => setIsRecipientModalOpen(false)}
+          onClose={() => {
+            isChainingRecipientRef.current = false;
+            setIsRecipientModalOpen(false);
+            maybeResumeCart();
+          }}
         />
       )}
       <DiscountModal
         isOpen={isDiscountModalOpen}
-        onClose={() => setIsDiscountModalOpen(false)}
+        onClose={() => {
+          setIsDiscountModalOpen(false);
+          maybeResumeCart();
+        }}
       />
       <HeldOrdersModal />
       {canFnbTables && <TableSelectModal />}
+      <IonicCameraScannerModal
+        isOpen={isCameraScannerOpen}
+        onDismiss={() => setIsCameraScannerOpen(false)}
+        onBarcodeDetected={(code) => handleBarcodeLookup(code)}
+      />
     </div>
   );
 };

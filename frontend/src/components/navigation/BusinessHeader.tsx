@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import { omnichannelService, type CashierQueueResponse } from '../../services/api/omnichannelService';
 import { OnlineOrdersCashierModal } from '../../features/sales/OnlineOrdersCashierModal';
+import { useNotifications } from '../../hooks/useNotifications';
 
 interface BusinessHeaderProps {
   activeTab?: string;
@@ -149,19 +150,15 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
     };
   }, [currentUser?.id, activeBranchId]);
 
-  // Notifications State
+  // Notifications State (terhubung ke backend + status lokal perangkat)
   const [isNotifOpen, setIsNotifOpen] = useState(false);
   const [notifCategory, setNotifCategory] = useState<'semua' | 'persediaan' | 'transaksi' | 'sistem'>('semua');
-  const [notifications, setNotifications] = useState([
-    {
-      id: 'notif-1',
-      category: 'sistem',
-      title: 'SalamPOS Siap Operasi',
-      message: 'Sistem POS kasir dan sinkronisasi data aktif.',
-      time: 'Baru saja',
-      unread: false,
-    },
-  ]);
+  const {
+    notifications,
+    unreadCount,
+    markAllAsRead,
+    markItemAsRead,
+  } = useNotifications(Boolean(currentUser));
 
   // Profile Menu & Header Popover Refs
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -178,16 +175,6 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
 
   const userRole = normalizeUserRole(currentUser?.role, currentUser?.email);
   const isSuperAdmin = userRole === 'super_admin';
-
-  const unreadCount = notifications.filter((n) => n.unread).length;
-
-  const markAllAsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
-  };
-
-  const markItemAsRead = (id: string) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
-  };
 
   useEffect(() => {
     const handleOnline = () => {
@@ -769,7 +756,17 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
               .map((n) => (
                 <div
                   key={n.id}
-                  onClick={() => markItemAsRead(n.id)}
+                  onClick={() => {
+                    void markItemAsRead(n.id);
+                    if (n.action_tab === '__sw_reload__') {
+                      window.location.reload();
+                      return;
+                    }
+                    if (n.action_tab && onSelectTab) {
+                      setIsNotifOpen(false);
+                      onSelectTab(n.action_tab as any);
+                    }
+                  }}
                   className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
                     n.unread
                       ? 'bg-teal-50/50 border-teal-200 shadow-2xs'
@@ -834,8 +831,16 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
         className="flex items-center gap-1.5 sm:gap-2 p-0.5 sm:p-1 hover:bg-white/15 rounded-xl transition-all duration-200 cursor-pointer group"
         aria-label="Menu Akun Pengguna"
       >
-        <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs transition-transform duration-200 group-hover:scale-105 shrink-0">
-          <UserIcon className="w-4 h-4" />
+        <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs transition-transform duration-200 group-hover:scale-105 shrink-0 overflow-hidden ring-2 ring-white/30">
+          {currentUser?.avatar_url ? (
+            <img
+              src={currentUser.avatar_url}
+              alt={displayName}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <UserIcon className="w-4 h-4" />
+          )}
         </div>
         <div className="text-left hidden 2xl:block">
           <p className="text-xs font-bold text-white leading-none">{displayName}</p>
@@ -846,14 +851,27 @@ export const BusinessHeader: React.FC<BusinessHeaderProps> = ({
 
       {isProfileMenuOpen && (
         <div className="absolute right-0 origin-top-right mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 p-2 z-50 text-xs animate-fade-in space-y-1">
-          <div className="px-3 py-2 border-b border-slate-100">
-            <p className="font-bold text-slate-800 text-sm truncate">{displayName}</p>
-            <p className="text-[11px] text-slate-500 truncate mt-0.5">
-              {currentUser?.email || 'kasir@salampos.id'}
-            </p>
-            <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-teal-50 text-[#0F766E] font-semibold text-[10px]">
-              {displayRoleTitle}
-            </span>
+          <div className="px-3 py-2 border-b border-slate-100 flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-full bg-teal-100 text-[#0F766E] flex items-center justify-center overflow-hidden shrink-0">
+              {currentUser?.avatar_url ? (
+                <img
+                  src={currentUser.avatar_url}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <UserIcon className="w-5 h-5" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="font-bold text-slate-800 text-sm truncate">{displayName}</p>
+              <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                {currentUser?.email || 'kasir@salampos.id'}
+              </p>
+              <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-teal-50 text-[#0F766E] font-semibold text-[10px]">
+                {displayRoleTitle}
+              </span>
+            </div>
           </div>
 
           {onSelectTab && (

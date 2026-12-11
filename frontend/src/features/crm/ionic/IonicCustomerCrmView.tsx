@@ -61,12 +61,12 @@ export const IonicCustomerCrmView: React.FC = () => {
   }, [customers, searchQuery]);
 
   return (
-    <IonContent className="bg-[#f8fafc]">
+    <IonContent className="bg-[#f1f5f9]">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-2.5 py-2">
+      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 py-2.5">
         <IonSearchbar
           value={searchQuery}
           debounce={0}
@@ -86,26 +86,26 @@ export const IonicCustomerCrmView: React.FC = () => {
           Tidak ada data pelanggan yang sesuai.
         </div>
       ) : (
-        <IonList lines="full" className="bg-white pb-6">
+        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
           {filtered.map((c) => (
-            <IonItem
+            <button
               key={c.id}
-              button
-              detail
+              type="button"
               onClick={() => setSelectedCustomer(c)}
+              className="w-full salampos-card-elevated p-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform"
             >
-              <IonLabel className="py-1.5">
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   <h3 className="text-[13px] font-bold text-slate-900 truncate">{c.name}</h3>
                   <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold shrink-0">
                     {c.tier?.name || c.loyalty_tier || 'Reguler'}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
                   {c.phone || '-'} • <span className="font-mono">{c.customer_code}</span>
                 </p>
-              </IonLabel>
-              <div slot="end" className="text-right shrink-0">
+              </div>
+              <div className="text-right shrink-0">
                 <p className="text-xs font-extrabold text-[#0D9488] tabular-nums">
                   {Number(c.loyalty_points ?? c.points ?? 0).toLocaleString('id-ID')} Poin
                 </p>
@@ -115,9 +115,9 @@ export const IonicCustomerCrmView: React.FC = () => {
                   </p>
                 )}
               </div>
-            </IonItem>
+            </button>
           ))}
-        </IonList>
+        </div>
       )}
 
       {/* Detail Pelanggan Sheet */}
@@ -127,9 +127,12 @@ export const IonicCustomerCrmView: React.FC = () => {
         initialBreakpoint={0.55}
         breakpoints={[0, 0.55, 0.8]}
       >
-        <IonHeader>
-          <IonToolbar>
-            <IonTitle className="text-sm font-extrabold">Detail Pelanggan</IonTitle>
+        <IonHeader className="salampos-sheet-header">
+          <div className="pt-2.5 pb-1 flex justify-center bg-white">
+            <div className="w-10 h-1.5 rounded-full bg-slate-300" />
+          </div>
+          <IonToolbar className="salampos-sheet-toolbar">
+            <IonTitle className="text-sm font-extrabold text-slate-900">Detail Pelanggan</IonTitle>
             <IonButtons slot="end">
               <IonButton onClick={() => setSelectedCustomer(null)}>Tutup</IonButton>
             </IonButtons>

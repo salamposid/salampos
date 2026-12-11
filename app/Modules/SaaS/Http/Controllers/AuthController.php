@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
@@ -304,6 +305,7 @@ class AuthController
                 'name' => $user->name,
                 'email' => $user->email,
                 'phone' => $user->phone,
+                'avatar_url' => $user->resolveAvatarUrl($request->getBaseUrl()),
                 'role' => $primaryRole,
             ],
             'tenant' => [
@@ -340,6 +342,7 @@ class AuthController
                 'name' => $user->name,
                 'email' => $user->email,
                 'phone' => $user->phone,
+                'avatar_url' => $user->resolveAvatarUrl($request->getBaseUrl()),
                 'role' => $user->role,
                 'status' => $user->status,
                 'last_login_at' => $user->last_login_at,
@@ -397,11 +400,65 @@ class AuthController
                 'name' => $user->name,
                 'email' => $user->email,
                 'phone' => $user->phone,
+                'avatar_url' => $user->resolveAvatarUrl($request->getBaseUrl()),
                 'role' => $user->role,
                 'status' => $user->status,
                 'last_login_at' => $user->last_login_at,
             ],
         ], 'Profil akun berhasil diperbarui.');
+    }
+
+    /**
+     * Unggah / perbarui foto profil pengguna aktif
+     * POST /api/v2/auth/me/avatar
+     */
+    public function uploadAvatar(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        $request->validate([
+            'avatar' => ['required', 'image', 'mimes:jpeg,png,webp', 'max:2048'],
+        ]);
+
+        $oldPath = $user->avatar_path;
+        $newPath = $request->file('avatar')->store("users/{$user->id}/avatar", 'public');
+
+        $user->avatar_path = $newPath;
+        $user->save();
+
+        if ($oldPath && $oldPath !== $newPath && !str_starts_with((string) $oldPath, 'http')) {
+            Storage::disk('public')->delete((string) $oldPath);
+        }
+
+        return ApiResponse::success([
+            'user' => [
+                'id' => $user->id,
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone' => $user->phone,
+                'avatar_url' => $user->resolveAvatarUrl($request->getBaseUrl()),
+                'role' => $user->role,
+                'status' => $user->status,
+                'last_login_at' => $user->last_login_at,
+            ],
+            'avatar_url' => $user->resolveAvatarUrl($request->getBaseUrl()),
+        ], 'Foto profil berhasil diperbarui.');
+    }
+
+    /**
+     * Sajikan foto profil pengguna
+     * GET /api/v2/auth/avatar/{id}
+     */
+    public function showAvatar(int $id)
+    {
+        $user = User::find($id);
+        if (!$user || !$user->avatar_path || !Storage::disk('public')->exists((string) $user->avatar_path)) {
+            abort(404);
+        }
+
+        return Storage::disk('public')->response((string) $user->avatar_path, null, [
+            'Cache-Control' => 'public, max-age=86400',
+        ]);
     }
 
     /**

@@ -78,12 +78,12 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
   const kpis = data?.kpis;
 
   return (
-    <IonContent className="bg-[#f8fafc]">
+    <IonContent className="bg-[#f1f5f9]">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="p-3 sm:p-4 space-y-3 pb-6">
+      <div className="p-3.5 sm:p-4 space-y-3.5 pb-24 md:pb-6">
         {/* Period Switcher + Quick POS Button */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <IonSegment
@@ -93,7 +93,6 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
                 setPeriod(e.detail.value as 'today' | '7d' | '30d');
               }
             }}
-            className="bg-white rounded-xl border border-slate-200"
           >
             <IonSegmentButton value="today">
               <IonLabel className="text-xs font-bold">Hari Ini</IonLabel>
@@ -106,14 +105,14 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
             </IonSegmentButton>
           </IonSegment>
 
-          <IonButton
-            color="primary"
+          <button
+            type="button"
             onClick={onOpenPos}
-            className="min-h-[44px] font-bold shrink-0"
+            className="min-h-[48px] px-4 bg-gradient-to-r from-[#0D9488] to-[#0F766E] text-white rounded-2xl font-bold text-xs flex items-center justify-center gap-2 shadow-md shadow-teal-900/15 active:scale-[0.98] transition-transform shrink-0"
           >
-            <IonIcon slot="start" icon={cartOutline} />
-            Buka Kasir (POS)
-          </IonButton>
+            <IonIcon icon={cartOutline} className="text-base" />
+            <span>Buka Kasir (POS)</span>
+          </button>
         </div>
 
         {isLoading && !data ? (
@@ -133,8 +132,8 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
         ) : (
           <>
             {/* KPI Summary Cards */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-              <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <IonCard className="m-0 salampos-card-elevated">
                 <IonCardContent className="p-3.5">
                   <p className="text-[11px] font-bold text-slate-500 uppercase">Omzet Bersih</p>
                   <p className="text-base sm:text-lg font-black text-[#0D9488] tabular-nums mt-1">
@@ -146,7 +145,7 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
                 </IonCardContent>
               </IonCard>
 
-              <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <IonCard className="m-0 salampos-card-elevated">
                 <IonCardContent className="p-3.5">
                   <p className="text-[11px] font-bold text-slate-500 uppercase">Transaksi</p>
                   <p className="text-base sm:text-lg font-black text-slate-900 tabular-nums mt-1">
@@ -160,7 +159,7 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
 
               {!isSimpleMode && (
                 <>
-                  <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
+                  <IonCard className="m-0 salampos-card-elevated">
                     <IonCardContent className="p-3.5">
                       <p className="text-[11px] font-bold text-slate-500 uppercase">Laba Kotor</p>
                       <p className="text-base sm:text-lg font-black text-emerald-700 tabular-nums mt-1">
@@ -172,7 +171,7 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
                     </IonCardContent>
                   </IonCard>
 
-                  <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
+                  <IonCard className="m-0 salampos-card-elevated">
                     <IonCardContent className="p-3.5">
                       <p className="text-[11px] font-bold text-slate-500 uppercase">Stok Menipis</p>
                       <p className="text-base sm:text-lg font-black text-amber-600 tabular-nums mt-1">
@@ -186,8 +185,8 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
             </div>
 
             {/* Top Products & Low Stock Alerts */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <IonCard className="m-0 salampos-card-elevated">
                 <IonCardHeader className="pb-2 flex flex-row items-center justify-between">
                   <IonCardTitle className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
                     <IonIcon icon={trendingUpOutline} className="text-[#0D9488]" />
@@ -233,7 +232,7 @@ export const IonicDashboardView: React.FC<IonicDashboardViewProps> = ({
                 </IonCardContent>
               </IonCard>
 
-              <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
+              <IonCard className="m-0 salampos-card-elevated">
                 <IonCardHeader className="pb-2">
                   <IonCardTitle className="text-sm font-extrabold text-slate-900 flex items-center gap-1.5">
                     <IonIcon icon={alertCircleOutline} className="text-amber-600" />

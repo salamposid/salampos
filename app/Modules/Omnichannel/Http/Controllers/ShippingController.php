@@ -20,6 +20,27 @@ class ShippingController extends Controller
         $search = trim((string) $request->query('q', ''));
         $onlyActive = $request->boolean('only_active', false);
 
+        // Pastikan kurir bawaan permanen "Kurir Toko" selalu tersedia untuk resi otomatis KT-XXXXXXXX
+        $hasKurirToko = ShippingProvider::withoutGlobalScopes()
+            ->withTrashed()
+            ->where('tenant_id', $tenantId)
+            ->where('code', 'KURIR_TOKO')
+            ->first();
+
+        if (!$hasKurirToko) {
+            ShippingProvider::withoutGlobalScopes()->create([
+                'tenant_id' => $tenantId,
+                'code' => 'KURIR_TOKO',
+                'name' => 'Kurir Toko',
+                'service_type' => 'standard',
+                'is_active' => true,
+            ]);
+        } elseif ($hasKurirToko->trashed()) {
+            $hasKurirToko->restore();
+            $hasKurirToko->is_active = true;
+            $hasKurirToko->save();
+        }
+
         $query = ShippingProvider::withoutGlobalScopes()
             ->withCount('rates')
             ->where('tenant_id', $tenantId)
@@ -85,6 +106,15 @@ class ShippingController extends Controller
             return ApiResponse::error('Tidak Ditemukan', 'Kurir pengiriman tidak ditemukan.', 404, 'ERR_SHIPPING_PROVIDER_NOT_FOUND');
         }
 
+        if (strtoupper((string) $provider->code) === 'KURIR_TOKO') {
+            return ApiResponse::error(
+                'Kurir Bawaan Permanen',
+                'Kurir Toko adalah kurir bawaan permanen untuk resi otomatis dan tidak dapat dihapus.',
+                409,
+                'ERR_PERMANENT_COURIER'
+            );
+        }
+
         $validated = $request->validate([
             'code' => [
                 'sometimes',
@@ -133,6 +163,15 @@ class ShippingController extends Controller
 
         if (!$provider) {
             return ApiResponse::error('Tidak Ditemukan', 'Kurir pengiriman tidak ditemukan.', 404, 'ERR_SHIPPING_PROVIDER_NOT_FOUND');
+        }
+
+        if (strtoupper((string) $provider->code) === 'KURIR_TOKO') {
+            return ApiResponse::error(
+                'Kurir Bawaan Permanen',
+                'Kurir Toko adalah kurir bawaan permanen untuk resi otomatis dan tidak dapat dihapus.',
+                409,
+                'ERR_PERMANENT_COURIER'
+            );
         }
 
         $hasShipments = DB::table('shipments')

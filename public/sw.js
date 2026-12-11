@@ -1,4 +1,4 @@
-const CACHE_NAME = 'salampos-cache-v3';
+const CACHE_NAME = 'salampos-cache-v4';
 const STATIC_ASSETS = [
   './',
   './manifest.json',
@@ -13,6 +13,12 @@ self.addEventListener('install', (event) => {
     })
   );
   self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

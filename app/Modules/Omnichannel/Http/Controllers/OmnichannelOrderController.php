@@ -1215,24 +1215,48 @@ class OmnichannelOrderController extends Controller
                 ));
             }
 
-            $extraNote = '';
-            if (!empty($validated['courier_name']) || !empty($validated['tracking_number'])) {
-                $courier = trim((string) ($validated['courier_name'] ?? 'Kurir'));
-                $resi = trim((string) ($validated['tracking_number'] ?? '-'));
-                $candidateNote = "Pengiriman: {$courier} (Resi: {$resi})";
-                if (!str_contains((string) ($order->notes ?? ''), $candidateNote)) {
-                    $extraNote = " | {$candidateNote}";
+            $effectiveCourier = trim((string) ($validated['courier_name'] ?? ''));
+            $effectiveWaybill = trim((string) ($validated['tracking_number'] ?? ''));
+
+            // Pertahankan resi lama jika ada dan tidak diisi ulang; jika Kurir Toko tanpa resi, generate KT-XXXXXXXX unik
+            $existingNotesWaybill = '';
+            if (preg_match('/Pengiriman:\s*[^|(]+?\s*\(Resi:\s*([^)]+)\)/i', (string) ($order->notes ?? ''), $m)) {
+                $candidateExisting = trim((string) ($m[1] ?? ''));
+                if ($candidateExisting !== '' && $candidateExisting !== '-') {
+                    $existingNotesWaybill = $candidateExisting;
                 }
             }
 
-            $order->status = $nextStatus;
-            if ($extraNote) {
-                $order->notes = trim(($order->notes ?? '') . $extraNote, ' |');
+            if ($effectiveWaybill === '' && $existingNotesWaybill !== '') {
+                $effectiveWaybill = $existingNotesWaybill;
             }
+
+            if (
+                $nextStatus === 'shipped'
+                && strcasecmp($effectiveCourier, 'Kurir Toko') === 0
+                && $effectiveWaybill === ''
+            ) {
+                $effectiveWaybill = $this->generateKurirTokoWaybill();
+            }
+
+            if ($effectiveCourier !== '' || $effectiveWaybill !== '') {
+                $courierLabel = $effectiveCourier !== '' ? $effectiveCourier : 'Kurir';
+                $resiLabel = $effectiveWaybill !== '' ? $effectiveWaybill : '-';
+                $candidateNote = "Pengiriman: {$courierLabel} (Resi: {$resiLabel})";
+                $cleanedNotes = collect(explode('|', (string) ($order->notes ?? '')))
+                    ->map(fn ($part) => trim($part))
+                    ->filter(fn ($part) => $part !== '' && !preg_match('/^Pengiriman:/i', $part))
+                    ->values()
+                    ->all();
+                $cleanedNotes[] = $candidateNote;
+                $order->notes = implode(' | ', $cleanedNotes);
+            }
+
+            $order->status = $nextStatus;
             $order->save();
 
             // Catat/perbarui fulfillment & shipment terstruktur jika status shipped/delivered atau ada nomor resi (AUD3-MED-05)
-            $waybill = trim((string) ($validated['tracking_number'] ?? ''));
+            $waybill = $effectiveWaybill;
             if (in_array($nextStatus, ['shipped', 'delivered'], true) || $waybill !== '') {
                 $providerId = (int) ($order->shipping_provider_id ?: DB::table('shipping_providers')
                     ->where('tenant_id', $tenantId)
@@ -1309,10 +1333,39 @@ class OmnichannelOrderController extends Controller
                 }
             }
 
+            if ($effectiveWaybill !== '') {
+                $order->setAttribute('tracking_number', $effectiveWaybill);
+            }
+            if ($effectiveCourier !== '') {
+                $order->setAttribute('courier_name', $effectiveCourier);
+            }
+
             return $order;
         }, 5);
 
         return ApiResponse::success($order, 'Status fulfillment pesanan online berhasil diperbarui.');
+    }
+
+    /**
+     * Generator nomor resi unik Kurir Toko (KT-XXXXXXXX, acak aman-baca, collision-checked).
+     */
+    private function generateKurirTokoWaybill(): string
+    {
+        $alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+        $maxIdx = strlen($alphabet) - 1;
+
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $code = 'KT-';
+            for ($i = 0; $i < 8; $i++) {
+                $code .= $alphabet[random_int(0, $maxIdx)];
+            }
+            $exists = DB::table('shipments')->where('waybill_number', $code)->exists();
+            if (!$exists) {
+                return $code;
+            }
+        }
+
+        return 'KT-' . strtoupper(substr(bin2hex(random_bytes(5)), 0, 8));
     }
 
     /**

@@ -19,6 +19,43 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [trackCode, setTrackCode] = useState<string | null>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('track');
+      return q ? q.trim() : null;
+    } catch {
+      return null;
+    }
+  });
+  const [trackLoading, setTrackLoading] = useState(false);
+  const [trackError, setTrackError] = useState<string | null>(null);
+  const [trackData, setTrackData] = useState<any | null>(null);
+
+  useEffect(() => {
+    if (!trackCode) return;
+    let active = true;
+    setTrackLoading(true);
+    setTrackError(null);
+    omnichannelService
+      .trackPublicByWaybill(storeSlug, trackCode)
+      .then((res) => {
+        if (!active) return;
+        setTrackData(res);
+      })
+      .catch((err: any) => {
+        if (!active) return;
+        setTrackError(
+          err?.message || 'Resi tidak ditemukan atau masa aktif pelacakan telah berakhir.'
+        );
+      })
+      .finally(() => {
+        if (active) setTrackLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [storeSlug, trackCode]);
+
   const cartStorageKey = `salampos_storefront_cart_${storeSlug}`;
   const orderStorageKey = `salampos_storefront_last_order_${storeSlug}`;
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
@@ -342,6 +379,159 @@ export const PublicStorefrontPage: React.FC<PublicStorefrontPageProps> = ({ stor
     );
     return `https://wa.me/${phone}?text=${text}`;
   };
+
+  const closeTrackingView = () => {
+    setTrackCode(null);
+    setTrackData(null);
+    setTrackError(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('track');
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Abaikan
+    }
+  };
+
+  if (trackCode) {
+    const primaryColor = trackData?.store?.primary_color || '#0D9488';
+    const formatTrackTime = (iso?: string | null) => {
+      if (!iso) return null;
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return null;
+      return d.toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    };
+    const steps = trackData
+      ? [
+          { label: 'Pesanan Dibuat', time: formatTrackTime(trackData.timeline?.created_at), done: true },
+          {
+            label: 'Dipacking',
+            time: formatTrackTime(trackData.timeline?.packed_at),
+            done: ['processing', 'shipped', 'delivered'].includes(trackData.status),
+          },
+          {
+            label: `Dikirim (${trackData.courier_name || 'Kurir'})`,
+            time: formatTrackTime(trackData.timeline?.shipped_at),
+            done: ['shipped', 'delivered'].includes(trackData.status),
+          },
+          {
+            label: 'Diterima (Selesai)',
+            time: formatTrackTime(trackData.timeline?.delivered_at),
+            done: trackData.status === 'delivered',
+          },
+        ]
+      : [];
+
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 font-sans">
+        <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="p-5 text-white" style={{ background: primaryColor }}>
+            <p className="text-[11px] font-bold uppercase tracking-wider opacity-85">
+              Pelacakan Pengiriman
+            </p>
+            <h1 className="text-lg font-black mt-0.5">
+              {trackData?.store?.name || bundle?.store?.name || 'Toko Online'}
+            </h1>
+          </div>
+
+          <div className="p-5 space-y-4">
+            {trackLoading ? (
+              <p className="text-xs font-semibold text-slate-500 text-center py-8">
+                Memuat status pengiriman...
+              </p>
+            ) : trackError ? (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700 text-center space-y-2">
+                <p>{trackError}</p>
+              </div>
+            ) : trackData ? (
+              <>
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">No. Resi</p>
+                      <p className="text-sm font-black font-mono text-slate-900">
+                        {trackData.tracking_number}
+                      </p>
+                    </div>
+                    <span
+                      className="px-3 py-1 rounded-full text-xs font-extrabold text-white"
+                      style={{ background: primaryColor }}
+                    >
+                      {trackData.status_label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 text-xs">
+                    <div>
+                      <p className="text-[10px] text-slate-400 font-bold">Kurir</p>
+                      <p className="font-bold text-slate-800">{trackData.courier_name}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-400 font-bold">Saluran</p>
+                      <p className="font-bold text-slate-800">{trackData.channel_name}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-400 font-bold">Penerima</p>
+                      <p className="font-bold text-slate-800">{trackData.recipient_masked}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] text-slate-400 font-bold">Kota Tujuan</p>
+                      <p className="font-bold text-slate-800">{trackData.shipping_city || '-'}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5">
+                  <p className="text-xs font-extrabold text-slate-800">Riwayat Pengiriman</p>
+                  {steps.map((st, idx) => (
+                    <div key={idx} className="flex items-start gap-3">
+                      <div
+                        className={`w-2.5 h-2.5 rounded-full mt-1 shrink-0 ${
+                          st.done ? 'bg-[#0D9488]' : 'bg-slate-200'
+                        }`}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p
+                          className={`text-xs font-bold ${
+                            st.done ? 'text-slate-900' : 'text-slate-400'
+                          }`}
+                        >
+                          {st.label}
+                        </p>
+                        {st.time && (
+                          <p className="text-[11px] text-slate-400 tabular-nums">{st.time}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {trackData.expires_at && (
+                  <p className="text-[11px] text-slate-400 text-center">
+                    Halaman pelacakan aktif hingga{' '}
+                    {formatTrackTime(trackData.expires_at)}.
+                  </p>
+                )}
+              </>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={closeTrackingView}
+              className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold"
+            >
+              Lihat Etalase Toko
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <StoreTemplateRenderer

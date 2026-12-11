@@ -368,18 +368,17 @@ export function buildMobileNavigationSlots(
 
   const fallbackPreferred: Record<string, BusinessTab[]> = {
     cashier: ['sales_history', 'crm', 'preferences'],
-    supervisor: ['dashboard', 'catalog', 'sales_history', 'reports'],
-    admin: ['dashboard', 'catalog', 'sales_history', 'reports'],
-    owner: ['dashboard', 'catalog', 'sales_history', 'reports'],
-    super_admin: ['dashboard', 'catalog', 'sales_history', 'reports'],
+    supervisor: ['dashboard', 'catalog', 'sales_history'],
+    admin: ['dashboard', 'catalog', 'sales_history'],
+    owner: ['dashboard', 'catalog', 'sales_history'],
+    super_admin: ['dashboard', 'catalog', 'sales_history'],
   };
 
   const favoriteIds = (config?.user_preferences?.effective_favorite_menus ?? []) as BusinessTab[];
   const preferredIds: BusinessTab[] = [
     ...favoriteIds,
-    ...(maxPrimarySlots === 3 && config?.mobile_primary_tabs && config.mobile_primary_tabs.length > 0
-      ? config.mobile_primary_tabs
-      : fallbackPreferred[userRole] || ['dashboard', 'catalog', 'sales_history', 'reports']),
+    ...(fallbackPreferred[userRole] || ['dashboard', 'catalog', 'sales_history']),
+    ...(maxPrimarySlots === 3 && config?.mobile_primary_tabs ? config.mobile_primary_tabs : []),
   ];
 
   const primarySlots: UnifiedNavItem[] = [];

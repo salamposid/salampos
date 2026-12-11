@@ -13,6 +13,7 @@ Route::get('/ping', function () {
 Route::get('/public/store/{slug}', [PublicStorefrontController::class, 'show']);
 Route::post('/public/store/{slug}/checkout', [PublicStorefrontController::class, 'checkout'])->middleware('throttle:20,1');
 Route::get('/public/store/{slug}/orders/{orderNumber}', [PublicStorefrontController::class, 'trackOrder'])->middleware('throttle:30,1');
+Route::get('/public/store/{slug}/track/{trackingNumber}', [PublicStorefrontController::class, 'trackByWaybill'])->middleware('throttle:30,1');
 Route::post('/public/store/{slug}/orders/{orderNumber}/payment-proof', [PublicStorefrontController::class, 'uploadPaymentProof'])->middleware('throttle:15,1');
 
 // Webhook Marketplace (Shopee, Tokopedia, TikTok Shop, WhatsApp)

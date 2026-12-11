@@ -35,10 +35,12 @@ Route::prefix('v2')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('/auth/register-tenant', [AuthController::class, 'registerTenant'])->middleware('throttle:10,1');
     Route::post('/auth/exchange-impersonate-ticket', [AuthController::class, 'exchangeImpersonateTicket'])->middleware('throttle:10,1');
+    Route::get('/auth/avatar/{id}', [AuthController::class, 'showAvatar'])->whereNumber('id');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::put('/auth/me', [AuthController::class, 'updateProfile']);
+        Route::post('/auth/me/avatar', [AuthController::class, 'uploadAvatar']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
         Route::post('/auth/impersonate-ticket', [AuthController::class, 'createImpersonateTicket']);
 
@@ -50,10 +52,12 @@ Route::prefix('v2')->group(function () {
 // v1 API Endpoints (Backward compatibility)
 Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+    Route::get('/auth/avatar/{id}', [AuthController::class, 'showAvatar'])->whereNumber('id');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::put('/auth/me', [AuthController::class, 'updateProfile']);
+        Route::post('/auth/me/avatar', [AuthController::class, 'uploadAvatar']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
 
         // POS Offline Batch Sync Engine

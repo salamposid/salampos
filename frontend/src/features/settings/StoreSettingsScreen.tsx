@@ -20,6 +20,8 @@ import {
   Package,
   UserCheck,
   Ban,
+  Camera,
+  User,
   Wallet,
 } from 'lucide-react';
 import { TenantSubscriptionTab } from './TenantSubscriptionTab';
@@ -38,6 +40,7 @@ import {
 import { usePosStore } from '../../stores/usePosStore';
 import { useExperience } from '../../hooks/useExperience';
 import { FormattedNumberInput } from '../../components/common/FormattedNumberInput';
+import { uploadEmployeeProfileAvatar } from '../../utils/userProfile';
 
 type SettingsTab =
   | 'profile'
@@ -68,6 +71,8 @@ export const StoreSettingsScreen: React.FC = () => {
   const [profileSnapshot, setProfileSnapshot] = useState<StoreProfile | null>(null);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [empAvatarFile, setEmpAvatarFile] = useState<File | null>(null);
+  const [empAvatarPreview, setEmpAvatarPreview] = useState<string | null>(null);
 
   const [branches, setBranches] = useState<StoreBranch[]>([]);
   const [warehouses, setWarehouses] = useState<any[]>([]);
@@ -283,6 +288,8 @@ export const StoreSettingsScreen: React.FC = () => {
 
   const openEmpModal = (emp?: StoreEmployee) => {
     setEmpFeedback(null);
+    setEmpAvatarFile(null);
+    setEmpAvatarPreview((emp as any)?.avatar_url || null);
     if (emp) {
       setEditingEmp(emp);
       setEmpForm({
@@ -343,13 +350,16 @@ export const StoreSettingsScreen: React.FC = () => {
             ? { password: empForm.password, password_confirmation: empForm.password_confirmation }
             : {}),
         });
+        if (empAvatarFile) {
+          await uploadEmployeeProfileAvatar(editingEmp.id, empAvatarFile);
+        }
         showToast(
           empForm.password
             ? 'Data karyawan & kata sandi berhasil diperbarui (sesi login lama dicabut).'
             : 'Data karyawan berhasil diperbarui.'
         );
       } else {
-        await storeSettingsService.createEmployee({
+        const createdEmp = await storeSettingsService.createEmployee({
           name: empForm.name,
           email: empForm.email,
           phone: empForm.phone || undefined,
@@ -359,6 +369,9 @@ export const StoreSettingsScreen: React.FC = () => {
           branch_id: branchId,
           warehouse_ids: empForm.warehouse_ids,
         });
+        if (empAvatarFile && createdEmp?.id) {
+          await uploadEmployeeProfileAvatar(Number(createdEmp.id), empAvatarFile);
+        }
         showToast('Akun karyawan baru berhasil dibuat.');
       }
       setEmpModalOpen(false);
@@ -1761,6 +1774,34 @@ export const StoreSettingsScreen: React.FC = () => {
                   {empFeedback}
                 </div>
               )}
+              <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="w-12 h-12 rounded-full bg-teal-50 border border-teal-200 overflow-hidden flex items-center justify-center shrink-0">
+                  {empAvatarPreview ? (
+                    <img src={empAvatarPreview} alt="Foto Profil" className="w-full h-full object-cover" />
+                  ) : (
+                    <User className="w-5 h-5 text-[#0D9488]" />
+                  )}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-[11px] font-bold text-slate-700 mb-1">Foto Profil (Opsional)</p>
+                  <label className="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-[11px] font-bold text-[#0F766E] inline-flex items-center gap-1 cursor-pointer hover:bg-teal-100">
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>{empAvatarPreview ? 'Ganti Foto' : 'Pilih Foto'}</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setEmpAvatarFile(file);
+                        setEmpAvatarPreview(
+                          file ? URL.createObjectURL(file) : ((editingEmp as any)?.avatar_url || null)
+                        );
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">Nama Lengkap Karyawan</label>
                 <input

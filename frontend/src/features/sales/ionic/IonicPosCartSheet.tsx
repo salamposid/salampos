@@ -15,10 +15,12 @@ import {
   addOutline,
   cardOutline,
   closeOutline,
-  pauseCircleOutline,
+  documentTextOutline,
+  personAddOutline,
   personOutline,
   pricetagOutline,
   removeOutline,
+  starOutline,
   timeOutline,
   trashOutline,
 } from 'ionicons/icons';
@@ -30,6 +32,7 @@ interface IonicPosCartSheetProps {
   isOpen: boolean;
   onDismiss: () => void;
   onOpenCustomerModal: () => void;
+  onOpenRecipientModal: () => void;
   onOpenDiscountModal: () => void;
   onOpenHeldOrdersModal: () => void;
   onProceedPayment: () => void;
@@ -43,6 +46,7 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
   isOpen,
   onDismiss,
   onOpenCustomerModal,
+  onOpenRecipientModal,
   onOpenDiscountModal,
   onOpenHeldOrdersModal,
   onProceedPayment,
@@ -54,6 +58,15 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
     removeItem,
     clearCart,
     customerName,
+    customerPoints,
+    recipientName,
+    recipientMode,
+    enableRecipients,
+    redeemedPoints,
+    pointsDiscount,
+    redeemPoints,
+    orderNote,
+    setOrderNote,
     getSubtotal,
     getTotalDiscounts,
     getTaxAmount,
@@ -61,9 +74,17 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
     disableRounding,
     setDisableRounding,
     getGrandTotal,
-    holdCurrentOrder,
     heldOrders,
   } = usePosStore();
+
+  const handleToggleRedeemPoints = () => {
+    if (redeemedPoints > 0) {
+      redeemPoints(0);
+    } else {
+      const maxPoints = Math.min(customerPoints, Math.floor(getSubtotal() / 100));
+      redeemPoints(maxPoints);
+    }
+  };
 
   const { mode: experienceMode } = useExperience();
   const isSimpleMode = experienceMode === 'simple';
@@ -83,12 +104,12 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
       className="salampos-cart-sheet-modal"
     >
       <div className="flex flex-col h-full bg-white overflow-hidden">
-        <IonHeader className="shrink-0">
+        <IonHeader className="shrink-0 salampos-sheet-header">
           <div className="pt-2 pb-1 flex justify-center bg-white">
             <div className="w-10 h-1.5 rounded-full bg-slate-300" />
           </div>
-          <IonToolbar>
-            <IonTitle className="text-sm font-extrabold">
+          <IonToolbar className="salampos-sheet-toolbar">
+            <IonTitle className="text-sm font-extrabold text-slate-900">
               Keranjang ({totalItemCount} Item)
             </IonTitle>
             <IonButtons slot="end">
@@ -120,32 +141,56 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
               <span className="max-w-[120px] truncate">{customerName}</span>
             </button>
 
+            {recipientMode !== 'off' && enableRecipients && (
+              <button
+                type="button"
+                onClick={onOpenRecipientModal}
+                className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform ${
+                  recipientName
+                    ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
+                    : recipientMode === 'required'
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-white border-slate-200 text-slate-700'
+                }`}
+              >
+                <IonIcon icon={personAddOutline} className="text-[#0D9488]" />
+                <span className="max-w-[120px] truncate">
+                  {recipientName || (recipientMode === 'required' ? 'Penerima *' : 'Penerima')}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenDiscountModal}
               className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform ${
-                discounts > 0
+                discounts + pointsDiscount > 0
                   ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
                   : 'bg-white border-slate-200 text-slate-700'
               }`}
             >
               <IonIcon icon={pricetagOutline} className="text-[#0D9488]" />
               <span className="tabular-nums">
-                {discounts > 0 ? `-Rp ${discounts.toLocaleString('id-ID')}` : 'Diskon'}
+                {discounts + pointsDiscount > 0
+                  ? `-Rp ${(discounts + pointsDiscount).toLocaleString('id-ID')}`
+                  : 'Diskon'}
               </span>
             </button>
 
-            {cart.length > 0 && (
+            {customerPoints > 0 && (
               <button
                 type="button"
-                onClick={() => {
-                  holdCurrentOrder();
-                  onDismiss();
-                }}
-                className="min-h-[36px] px-3 py-1 rounded-xl border border-amber-200 bg-amber-50 text-xs font-bold text-amber-800 flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+                onClick={handleToggleRedeemPoints}
+                className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform ${
+                  redeemedPoints > 0
+                    ? 'bg-amber-50 border-amber-300 text-amber-800'
+                    : 'bg-white border-slate-200 text-slate-700'
+                }`}
               >
-                <IonIcon icon={pauseCircleOutline} className="text-amber-600" />
-                <span>Tahan Nota</span>
+                <IonIcon icon={starOutline} className="text-amber-500" />
+                <span className="tabular-nums">
+                  {redeemedPoints > 0 ? 'Batal Poin' : `Tukar Poin (${customerPoints})`}
+                </span>
               </button>
             )}
 
@@ -155,11 +200,15 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
                 onDismiss();
                 onOpenHeldOrdersModal();
               }}
-              className="min-h-[36px] px-3 py-1 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
+              className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform ${
+                heldOrders.length > 0
+                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
             >
-              <IonIcon icon={timeOutline} className="text-teal-700" />
+              <IonIcon icon={timeOutline} className={heldOrders.length > 0 ? 'text-amber-600' : 'text-teal-700'} />
               <span className="tabular-nums">
-                Ditahan{heldOrders.length > 0 ? ` (${heldOrders.length})` : ''}
+                Tahan{heldOrders.length > 0 ? ` (${heldOrders.length})` : ''}
               </span>
             </button>
           </div>
@@ -258,6 +307,19 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
         </div>
 
         <div className="shrink-0 p-4 border-t border-slate-200 bg-white space-y-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+          {/* Catatan Transaksi */}
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus-within:border-[#0D9488] focus-within:bg-white transition-colors">
+            <IonIcon icon={documentTextOutline} className="text-slate-400 shrink-0 text-base" />
+            <input
+              type="text"
+              value={orderNote}
+              onChange={(e) => setOrderNote(e.target.value)}
+              placeholder="Catatan transaksi (opsional)..."
+              aria-label="Catatan transaksi"
+              className="w-full bg-transparent text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none"
+            />
+          </div>
+
           <div className="space-y-1 text-xs">
             <div className="flex justify-between text-slate-600">
               <span>Subtotal</span>
@@ -269,6 +331,12 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
               <div className="flex justify-between text-[#0D9488] font-bold">
                 <span>Diskon</span>
                 <span className="tabular-nums">-Rp {discounts.toLocaleString('id-ID')}</span>
+              </div>
+            )}
+            {pointsDiscount > 0 && (
+              <div className="flex justify-between text-amber-700 font-bold">
+                <span>Tukar Poin Member ({redeemedPoints} pt)</span>
+                <span className="tabular-nums">-Rp {pointsDiscount.toLocaleString('id-ID')}</span>
               </div>
             )}
             {taxConfig.taxEnabled && (

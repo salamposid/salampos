@@ -81,18 +81,17 @@ export const IonicReportView: React.FC = () => {
   const rows: any[] = Array.isArray(payload?.rows) ? payload.rows : [];
 
   return (
-    <IonContent className="bg-[#f8fafc]">
+    <IonContent className="bg-[#f1f5f9]">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="p-3 sm:p-4 space-y-3 pb-6">
+      <div className="p-3.5 sm:p-4 space-y-3.5 pb-24 md:pb-6">
         <IonSegment
           value={group}
           onIonChange={(e) => {
             if (e.detail.value) setGroup(e.detail.value as QuickReportGroup);
           }}
-          className="bg-white rounded-xl border border-slate-200"
         >
           <IonSegmentButton value="sales">
             <IonLabel className="text-xs font-bold">Penjualan</IonLabel>
@@ -133,10 +132,10 @@ export const IonicReportView: React.FC = () => {
             )}
 
             {kpis.length > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                 {kpis.map((kpi, idx) => (
-                  <IonCard key={idx} className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs">
-                    <IonCardContent className="p-3">
+                  <IonCard key={idx} className="m-0 salampos-card-elevated">
+                    <IonCardContent className="p-3.5">
                       <p className="text-[10.5px] font-bold text-slate-500 uppercase truncate">
                         {kpi.label}
                       </p>
@@ -149,7 +148,7 @@ export const IonicReportView: React.FC = () => {
               </div>
             )}
 
-            <IonCard className="m-0 rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+            <IonCard className="m-0 salampos-card-elevated overflow-hidden">
               {rows.length === 0 ? (
                 <IonCardContent className="text-center py-8 text-xs text-slate-400">
                   Belum ada data baris laporan pada periode ini.

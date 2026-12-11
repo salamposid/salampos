@@ -231,18 +231,19 @@ class StoreSettingsController
                 ->pluck('joined_at', 'user_id');
 
             $employees = User::query()
-                ->select(['id', 'name', 'email', 'phone', 'role', 'status', 'last_login_at', 'created_at'])
+                ->select(['id', 'name', 'email', 'phone', 'avatar_path', 'role', 'status', 'last_login_at', 'created_at'])
                 ->where('role', '!=', 'super_admin')
                 ->whereIn('id', $this->tenantMemberIds($tenantId))
                 ->orderBy('id')
                 ->get()
-                ->map(function ($u) use ($employeeBranchMap, $employeeWarehouseMap, $joinedAtMap) {
+                ->map(function ($u) use ($request, $employeeBranchMap, $employeeWarehouseMap, $joinedAtMap) {
                     $joinedAt = $joinedAtMap[$u->id] ?? null;
                     return [
                         'id' => $u->id,
                         'name' => $u->name,
                         'email' => $u->email,
                         'phone' => $u->phone,
+                        'avatar_url' => $u->resolveAvatarUrl($request->getBaseUrl()),
                         'role' => $u->role,
                         'status' => $u->status ?? 'active',
                         'branch_id' => $employeeBranchMap[(string) $u->id] ?? null,
@@ -1275,6 +1276,62 @@ class StoreSettingsController
         });
 
         return $cleanIds;
+    }
+
+    /**
+     * Unggah / perbarui foto profil karyawan oleh Owner/Admin Toko
+     * POST /api/v2/saas/store-settings/employees/{id}/avatar
+     */
+    public function uploadEmployeeAvatar(Request $request, int $id): JsonResponse
+    {
+        if (!$this->isAdminRole($request)) {
+            return $this->forbidNonAdmin();
+        }
+
+        $tenantId = $this->resolveTenantId($request);
+        $user = User::query()
+            ->where('id', $id)
+            ->where('role', '!=', 'super_admin')
+            ->whereIn('id', $this->tenantMemberIds($tenantId))
+            ->first();
+
+        if (!$user) {
+            return ApiResponse::error(
+                title: 'Karyawan Tidak Ditemukan',
+                message: 'Akun karyawan tidak ditemukan pada toko ini.',
+                statusCode: Response::HTTP_NOT_FOUND,
+                errorCode: 'ERR_EMPLOYEE_NOT_FOUND'
+            );
+        }
+
+        $authUser = $request->user();
+        if (!$this->isTenantOwnerUser($tenantId, $authUser) && $this->isTenantOwnerUser($tenantId, $user)) {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Pemilik toko yang dapat mengubah foto profil akun Pemilik.',
+                statusCode: Response::HTTP_FORBIDDEN,
+                errorCode: 'ERR_OWNER_PROTECTED'
+            );
+        }
+
+        $request->validate([
+            'avatar' => ['required', 'image', 'mimes:jpeg,png,webp', 'max:2048'],
+        ]);
+
+        $oldPath = $user->avatar_path;
+        $newPath = $request->file('avatar')->store("users/{$user->id}/avatar", 'public');
+
+        $user->avatar_path = $newPath;
+        $user->save();
+
+        if ($oldPath && $oldPath !== $newPath && !str_starts_with((string) $oldPath, 'http')) {
+            Storage::disk('public')->delete((string) $oldPath);
+        }
+
+        return ApiResponse::success([
+            'id' => $user->id,
+            'avatar_url' => $user->resolveAvatarUrl($request->getBaseUrl()),
+        ], 'Foto profil karyawan berhasil diperbarui.');
     }
 
     /**

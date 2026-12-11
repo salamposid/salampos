@@ -26,6 +26,8 @@ export interface OmnichannelOrder {
   online_store?: any;
   onlineStore?: any;
   sales_channel_account_id?: number;
+  sales_channel_account?: { id?: number; account_name?: string; channel?: { id?: number; name?: string; code?: string } };
+  channel_name?: string;
   customer_id?: number;
   customer_name: string;
   customer_phone?: string;
@@ -553,6 +555,13 @@ export const omnichannelService = {
     return res.data?.data || res.data;
   },
 
+  async trackPublicByWaybill(slug: string, trackingNumber: string): Promise<any> {
+    const res: any = await apiClient.get(
+      `/omnichannel/public/store/${encodeURIComponent(slug)}/track/${encodeURIComponent(trackingNumber)}`
+    );
+    return res.data?.data || res.data;
+  },
+
   async uploadPublicPaymentProof(
     slug: string,
     orderNumber: string,
@@ -639,7 +648,7 @@ export const omnichannelService = {
   },
 
   // --- Shipping CRUD (Kurir & Tarif Pengiriman) ---
-  async getShippingProviders(params?: { is_active?: boolean; q?: string }): Promise<any[]> {
+  async getShippingProviders(params?: { is_active?: boolean; only_active?: boolean; q?: string }): Promise<any[]> {
     const res: any = await apiClient.get('/omnichannel/shipping/providers', { params });
     return res.data?.data || res.data || [];
   },
