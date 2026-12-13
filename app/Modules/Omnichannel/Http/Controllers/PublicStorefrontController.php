@@ -128,18 +128,29 @@ class PublicStorefrontController extends Controller
             ->orderBy('p.product_name')
             ->get()
             ->unique('product_variant_id')
-            ->map(function ($item) use ($store, $warehouseBranchId, $salesChannelId) {
+            ->values();
+
+        $pricePairs = $products->map(fn ($item) => [
+            'product_variant_id' => (int) $item->product_variant_id,
+            'unit_id' => $item->base_unit_id ? (int) $item->base_unit_id : null,
+        ])->all();
+
+        $batchPrices = !empty($pricePairs)
+            ? $this->pricingEngine->resolvePricesBatch(
+                tenantId: (int) $store->tenant_id,
+                pairs: $pricePairs,
+                branchId: $warehouseBranchId,
+                salesChannelId: $salesChannelId
+            )
+            : [];
+
+        $products = $products
+            ->map(function ($item) use ($batchPrices) {
                 $item->stock_available = max(0.0, (float) $item->stock_available);
-                $resolved = $this->pricingEngine->resolvePrice(
-                    tenantId: (int) $store->tenant_id,
-                    productVariantId: (int) $item->product_variant_id,
-                    unitId: $item->base_unit_id ? (int) $item->base_unit_id : null,
-                    quantity: 1.0,
-                    branchId: $warehouseBranchId,
-                    salesChannelId: $salesChannelId
-                );
-                $item->price = !empty($resolved['price_list_id'])
-                    ? (int) round((float) $resolved['unit_price'])
+                $key = ((int) $item->product_variant_id) . ':' . ($item->base_unit_id ? (int) $item->base_unit_id : 0);
+                $resolved = $batchPrices[$key] ?? null;
+                $item->price = ($resolved && !empty($resolved['price_list_id']))
+                    ? (int) round((float) ($resolved['unit_price'] ?? 0))
                     : 0;
                 unset($item->base_unit_id);
                 return $item;

@@ -47,7 +47,7 @@ Route::prefix('v2')->group(function () {
         Route::post('/auth/impersonate-ticket', [AuthController::class, 'createImpersonateTicket']);
 
         // POS Offline Batch Sync Engine
-        Route::post('/pos/sync/batch', [PosOfflineSyncController::class, 'syncBatch']);
+        Route::post('/pos/sync/batch', [PosOfflineSyncController::class, 'syncBatch'])->middleware('tenant');
     });
 });
 
@@ -65,6 +65,6 @@ Route::prefix('v1')->group(function () {
         Route::post('/auth/logout', [AuthController::class, 'logout']);
 
         // POS Offline Batch Sync Engine
-        Route::post('/pos/sync/batch', [PosOfflineSyncController::class, 'syncBatch']);
+        Route::post('/pos/sync/batch', [PosOfflineSyncController::class, 'syncBatch'])->middleware('tenant');
     });
 });

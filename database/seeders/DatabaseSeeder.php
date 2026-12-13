@@ -13,7 +13,12 @@ class DatabaseSeeder extends Seeder
     {
         $this->call([
             SuperAdminSeeder::class,
-            DemoTenantSeeder::class,
         ]);
+
+        if (!app()->isProduction()) {
+            $this->call([
+                DemoTenantSeeder::class,
+            ]);
+        }
     }
 }

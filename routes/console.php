@@ -44,6 +44,18 @@ Schedule::command('saas:process-expirations')
     ->hourly()
     ->withoutOverlapping();
 
+// Retry pengiriman webhook yang berstatus retrying dengan exponential backoff
+Artisan::command('webhooks:retry {--limit=50}', function () {
+    $limit = max(1, (int) $this->option('limit'));
+    $stats = app(\App\Modules\Platform\Application\Services\OutboundWebhookService::class)->retryPendingDeliveries($limit);
+    $this->info("Webhooks retried: processed={$stats['processed']}, succeeded={$stats['succeeded']}, retrying={$stats['retried']}, failed={$stats['failed']}");
+})->purpose('Retry pending outbound webhook deliveries');
+
+Schedule::command('webhooks:retry --limit=50')
+    ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();
+
 // Rekonsiliasi berkala pemakaian storage dan transaksi bulanan seluruh tenant secara bertahap & idempoten
 Schedule::command('saas:reconcile-capacities --chunk=50 --max-seconds=300')
     ->dailyAt('03:15')

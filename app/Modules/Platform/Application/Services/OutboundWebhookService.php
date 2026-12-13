@@ -260,4 +260,126 @@ class OutboundWebhookService
 
         return $deliveries;
     }
+
+    /**
+     * Proses ulang pengiriman webhook berstatus 'retrying' yang sudah memasuki jadwal next_retry_at.
+     */
+    public function retryPendingDeliveries(int $limit = 50): array
+    {
+        $deliveries = WebhookDelivery::withoutGlobalScopes()
+            ->where('delivery_status', 'retrying')
+            ->where(function ($q) {
+                $q->whereNull('next_retry_at')
+                    ->orWhere('next_retry_at', '<=', Carbon::now());
+            })
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        $succeeded = 0;
+        $retried = 0;
+        $failed = 0;
+
+        foreach ($deliveries as $delivery) {
+            $webhook = OutboundWebhook::withoutGlobalScopes()
+                ->where('tenant_id', $delivery->tenant_id)
+                ->where('id', $delivery->outbound_webhook_id)
+                ->where('is_active', true)
+                ->first();
+
+            if (!$webhook) {
+                $delivery->update([
+                    'delivery_status' => 'failed',
+                    'next_retry_at' => null,
+                    'last_error' => 'Webhook tidak aktif atau telah dihapus.',
+                ]);
+                $failed++;
+                continue;
+            }
+
+            $attemptCount = (int) $delivery->attempt_count + 1;
+            $retryLimit = max(1, (int) ($webhook->retry_limit ?? 5));
+            $timeout = max(1, (int) ($webhook->timeout_seconds ?? 10));
+            $payload = is_array($delivery->payload) ? $delivery->payload : [];
+            $jsonPayload = json_encode($payload, JSON_UNESCAPED_UNICODE);
+            $signature = hash_hmac('sha256', (string) $jsonPayload, (string) $webhook->secret_key);
+            $headers = array_merge(
+                $this->sanitizeCustomHeaders(is_array($webhook->headers) ? $webhook->headers : []),
+                [
+                    'Content-Type' => 'application/json',
+                    'User-Agent' => 'SalamPOS-Webhook-Engine/2.0',
+                    'X-SalamPOS-Event' => (string) $delivery->event_name,
+                    'X-SalamPOS-Signature' => $signature,
+                    'X-SalamPOS-Idempotency-Key' => (string) $delivery->idempotency_key,
+                ]
+            );
+
+            $responseStatus = 0;
+            $responseBody = null;
+            $deliveryStatus = 'failed';
+            $nextRetryAt = null;
+            $lastError = null;
+
+            try {
+                $targetUrl = (string) $webhook->target_url;
+                $this->assertSafeWebhookUrl($targetUrl);
+
+                $client = Http::withoutRedirecting()->timeout($timeout)->withHeaders($headers);
+                $urlParts = parse_url($targetUrl);
+                $host = is_array($urlParts) ? strtolower(trim((string) ($urlParts['host'] ?? ''), '[]')) : '';
+                $scheme = is_array($urlParts) ? strtolower((string) ($urlParts['scheme'] ?? 'https')) : 'https';
+                $port = is_array($urlParts) && isset($urlParts['port'])
+                    ? (int) $urlParts['port']
+                    : ($scheme === 'http' ? 80 : 443);
+
+                if ($host !== '' && !filter_var($host, FILTER_VALIDATE_IP)) {
+                    $resolvedIps = @gethostbynamel($host);
+                    if (is_array($resolvedIps) && !empty($resolvedIps[0]) && defined('CURLOPT_RESOLVE')) {
+                        $client = $client->withOptions([
+                            'curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$resolvedIps[0]}"]],
+                        ]);
+                    }
+                }
+
+                $response = $client->withBody((string) $jsonPayload, 'application/json')->post($targetUrl);
+                $responseStatus = $response->status();
+                $responseBody = substr((string) $response->body(), 0, 10000);
+
+                if ($response->successful()) {
+                    $deliveryStatus = 'success';
+                    $succeeded++;
+                } else {
+                    $canRetry = $attemptCount < $retryLimit;
+                    $deliveryStatus = $canRetry ? 'retrying' : 'failed';
+                    $backoffMinutes = min(60, (int) pow(2, max(1, $attemptCount)));
+                    $nextRetryAt = $canRetry ? Carbon::now()->addMinutes($backoffMinutes) : null;
+                    $lastError = "HTTP {$responseStatus} dari endpoint webhook.";
+                    $canRetry ? $retried++ : $failed++;
+                }
+            } catch (\Throwable $e) {
+                $canRetry = $attemptCount < $retryLimit;
+                $deliveryStatus = $canRetry ? 'retrying' : 'failed';
+                $backoffMinutes = min(60, (int) pow(2, max(1, $attemptCount)));
+                $nextRetryAt = $canRetry ? Carbon::now()->addMinutes($backoffMinutes) : null;
+                $lastError = substr($e->getMessage(), 0, 1000);
+                $canRetry ? $retried++ : $failed++;
+            }
+
+            $delivery->update([
+                'attempt_count' => $attemptCount,
+                'response_status' => $responseStatus,
+                'response_body' => $responseBody,
+                'delivery_status' => $deliveryStatus,
+                'next_retry_at' => $nextRetryAt,
+                'last_error' => $lastError,
+            ]);
+        }
+
+        return [
+            'processed' => $deliveries->count(),
+            'succeeded' => $succeeded,
+            'retried' => $retried,
+            'failed' => $failed,
+        ];
+    }
 }

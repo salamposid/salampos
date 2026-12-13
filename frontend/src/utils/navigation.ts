@@ -164,15 +164,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, BusinessTab[]> = {
   platform_support: [],
 };
 
-export function normalizeUserRole(rawRole?: string, email?: string): UserRole {
-  if (!rawRole && email) {
-    if (email.includes('superadmin') || email.includes('host')) return 'super_admin';
-    if (email.includes('owner')) return 'owner';
-    if (email.includes('admin')) return 'admin';
-    if (email.includes('supervisor')) return 'supervisor';
-    return 'cashier';
-  }
-
+export function normalizeUserRole(rawRole?: string, _email?: string): UserRole {
   const role = (rawRole || '').toLowerCase().trim();
   if (role === 'super_admin' || role === 'superadmin' || role === 'platform_admin') return 'super_admin';
   if (role === 'platform_finance') return 'platform_finance';

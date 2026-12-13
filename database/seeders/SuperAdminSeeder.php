@@ -14,9 +14,16 @@ class SuperAdminSeeder extends Seeder
     public function run(): void
     {
         // Define super admin credentials
-        $email = 'superadmin@salam.id';
+        $email = (string) env('PLATFORM_SUPERADMIN_EMAIL', 'superadmin@salam.id');
         $name = 'Super Admin Platform';
-        $password = 'StrongPassword123!';
+        $password = env('PLATFORM_SUPERADMIN_PASSWORD');
+
+        if (app()->isProduction() && empty($password)) {
+            $this->command?->warn('SuperAdminSeeder dilewati di produksi: PLATFORM_SUPERADMIN_PASSWORD belum disetel.');
+            return;
+        }
+
+        $password = (string) ($password ?: 'StrongPassword123!');
 
         $existing = User::where('email', $email)->first();
         if ($existing) {

@@ -15,6 +15,11 @@ class DemoTenantSeeder extends Seeder
      */
     public function run(): void
     {
+        if (app()->isProduction()) {
+            $this->command?->warn('DemoTenantSeeder dilewati di lingkungan produksi.');
+            return;
+        }
+
         // 1. Buat User Owner & Kasir
         $owner = User::updateOrCreate(
             ['email' => 'owner@salampos.id'],

@@ -21,6 +21,8 @@ class FinancialReportService
         $start = $startDate ? Carbon::parse($startDate)->startOfDay() : Carbon::now()->startOfMonth();
         $end = $endDate ? Carbon::parse($endDate)->endOfDay() : Carbon::now()->endOfDay();
 
+        $aggregated = $this->aggregateJournalLinesByAccount($tenantId, $start->toDateString(), $end->toDateString(), $branchId);
+
         // 1. Ambil akun Pendapatan (Revenue)
         $revenueAccounts = ChartOfAccount::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -32,19 +34,9 @@ class FinancialReportService
         $totalRevenue = 0.0;
 
         foreach ($revenueAccounts as $acc) {
-            $query = JournalEntryLine::withoutGlobalScopes()
-                ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                ->where('journal_entry_lines.tenant_id', $tenantId)
-                ->where('journal_entry_lines.account_id', $acc->id)
-                ->where('journal_entries.status', 'posted')
-                ->whereBetween('journal_entries.entry_date', [$start->toDateString(), $end->toDateString()]);
-
-            if ($branchId) {
-                $query->where('journal_entry_lines.branch_id', $branchId);
-            }
-
-            $credit = (float) $query->sum('journal_entry_lines.credit');
-            $debit = (float) $query->sum('journal_entry_lines.debit');
+            $row = $aggregated->get($acc->id);
+            $credit = (float) ($row->total_credit ?? 0);
+            $debit = (float) ($row->total_debit ?? 0);
             $balance = $credit - $debit;
 
             if ($balance != 0 || $credit > 0 || $debit > 0) {
@@ -89,19 +81,9 @@ class FinancialReportService
         $totalOpex = 0.0;
 
         foreach ($expenseAccounts as $acc) {
-            $query = JournalEntryLine::withoutGlobalScopes()
-                ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                ->where('journal_entry_lines.tenant_id', $tenantId)
-                ->where('journal_entry_lines.account_id', $acc->id)
-                ->where('journal_entries.status', 'posted')
-                ->whereBetween('journal_entries.entry_date', [$start->toDateString(), $end->toDateString()]);
-
-            if ($branchId) {
-                $query->where('journal_entry_lines.branch_id', $branchId);
-            }
-
-            $debit = (float) $query->sum('journal_entry_lines.debit');
-            $credit = (float) $query->sum('journal_entry_lines.credit');
+            $row = $aggregated->get($acc->id);
+            $debit = (float) ($row->total_debit ?? 0);
+            $credit = (float) ($row->total_credit ?? 0);
             $balance = $debit - $credit;
 
             $item = [
@@ -160,6 +142,7 @@ class FinancialReportService
         ?int $branchId = null
     ): array {
         $asOf = $asOfDate ? Carbon::parse($asOfDate)->endOfDay() : Carbon::now()->endOfDay();
+        $aggregated = $this->aggregateJournalLinesByAccount($tenantId, null, $asOf->toDateString(), $branchId);
 
         // 1. Assets (Debit normal)
         $assetAccounts = ChartOfAccount::withoutGlobalScopes()
@@ -171,19 +154,9 @@ class FinancialReportService
         $assets = [];
         $totalAssets = 0.0;
         foreach ($assetAccounts as $acc) {
-            $query = JournalEntryLine::withoutGlobalScopes()
-                ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                ->where('journal_entry_lines.tenant_id', $tenantId)
-                ->where('journal_entry_lines.account_id', $acc->id)
-                ->where('journal_entries.status', 'posted')
-                ->where('journal_entries.entry_date', '<=', $asOf->toDateString());
-
-            if ($branchId) {
-                $query->where('journal_entry_lines.branch_id', $branchId);
-            }
-
-            $debit = (float) $query->sum('journal_entry_lines.debit');
-            $credit = (float) $query->sum('journal_entry_lines.credit');
+            $row = $aggregated->get($acc->id);
+            $debit = (float) ($row->total_debit ?? 0);
+            $credit = (float) ($row->total_credit ?? 0);
             $balance = $debit - $credit;
 
             $assets[] = [
@@ -204,19 +177,9 @@ class FinancialReportService
         $liabilities = [];
         $totalLiabilities = 0.0;
         foreach ($liabilityAccounts as $acc) {
-            $query = JournalEntryLine::withoutGlobalScopes()
-                ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                ->where('journal_entry_lines.tenant_id', $tenantId)
-                ->where('journal_entry_lines.account_id', $acc->id)
-                ->where('journal_entries.status', 'posted')
-                ->where('journal_entries.entry_date', '<=', $asOf->toDateString());
-
-            if ($branchId) {
-                $query->where('journal_entry_lines.branch_id', $branchId);
-            }
-
-            $credit = (float) $query->sum('journal_entry_lines.credit');
-            $debit = (float) $query->sum('journal_entry_lines.debit');
+            $row = $aggregated->get($acc->id);
+            $credit = (float) ($row->total_credit ?? 0);
+            $debit = (float) ($row->total_debit ?? 0);
             $balance = $credit - $debit;
 
             $liabilities[] = [
@@ -237,19 +200,9 @@ class FinancialReportService
         $equity = [];
         $totalEquity = 0.0;
         foreach ($equityAccounts as $acc) {
-            $query = JournalEntryLine::withoutGlobalScopes()
-                ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                ->where('journal_entry_lines.tenant_id', $tenantId)
-                ->where('journal_entry_lines.account_id', $acc->id)
-                ->where('journal_entries.status', 'posted')
-                ->where('journal_entries.entry_date', '<=', $asOf->toDateString());
-
-            if ($branchId) {
-                $query->where('journal_entry_lines.branch_id', $branchId);
-            }
-
-            $credit = (float) $query->sum('journal_entry_lines.credit');
-            $debit = (float) $query->sum('journal_entry_lines.debit');
+            $row = $aggregated->get($acc->id);
+            $credit = (float) ($row->total_credit ?? 0);
+            $debit = (float) ($row->total_debit ?? 0);
             $balance = $credit - $debit;
 
             $equity[] = [
@@ -337,6 +290,7 @@ class FinancialReportService
         ?int $branchId = null
     ): array {
         $asOf = $asOfDate ? Carbon::parse($asOfDate)->endOfDay() : Carbon::now()->endOfDay();
+        $aggregated = $this->aggregateJournalLinesByAccount($tenantId, null, $asOf->toDateString(), $branchId);
 
         $accounts = ChartOfAccount::withoutGlobalScopes()
             ->where('tenant_id', $tenantId)
@@ -349,19 +303,9 @@ class FinancialReportService
         $grandCredit = 0.0;
 
         foreach ($accounts as $acc) {
-            $query = JournalEntryLine::withoutGlobalScopes()
-                ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                ->where('journal_entry_lines.tenant_id', $tenantId)
-                ->where('journal_entry_lines.account_id', $acc->id)
-                ->where('journal_entries.status', 'posted')
-                ->where('journal_entries.entry_date', '<=', $asOf->toDateString());
-
-            if ($branchId) {
-                $query->where('journal_entry_lines.branch_id', $branchId);
-            }
-
-            $debit = (float) $query->sum('journal_entry_lines.debit');
-            $credit = (float) $query->sum('journal_entry_lines.credit');
+            $row = $aggregated->get($acc->id);
+            $debit = (float) ($row->total_debit ?? 0);
+            $credit = (float) ($row->total_credit ?? 0);
 
             $grandDebit += $debit;
             $grandCredit += $credit;
@@ -384,5 +328,34 @@ class FinancialReportService
             'total_credit' => round($grandCredit, 2),
             'is_balanced' => abs(round($grandDebit - $grandCredit, 2)) < 0.05,
         ];
+    }
+
+    /**
+     * Agregasi total debit & kredit per account_id dalam satu query GROUP BY (menghindari N+1 per akun COA).
+     */
+    private function aggregateJournalLinesByAccount(
+        int $tenantId,
+        ?string $startDate,
+        string $endDate,
+        ?int $branchId
+    ): \Illuminate\Support\Collection {
+        $query = DB::table('journal_entry_lines')
+            ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
+            ->where('journal_entry_lines.tenant_id', $tenantId)
+            ->where('journal_entries.status', 'posted')
+            ->groupBy('journal_entry_lines.account_id')
+            ->selectRaw('journal_entry_lines.account_id, COALESCE(SUM(journal_entry_lines.debit), 0) as total_debit, COALESCE(SUM(journal_entry_lines.credit), 0) as total_credit');
+
+        if ($startDate !== null) {
+            $query->whereBetween('journal_entries.entry_date', [$startDate, $endDate]);
+        } else {
+            $query->where('journal_entries.entry_date', '<=', $endDate);
+        }
+
+        if ($branchId) {
+            $query->where('journal_entry_lines.branch_id', $branchId);
+        }
+
+        return $query->get()->keyBy('account_id');
     }
 }

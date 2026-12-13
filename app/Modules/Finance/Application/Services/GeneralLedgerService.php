@@ -270,7 +270,13 @@ class GeneralLedgerService
             ->pluck('account_id', 'event_type')
             ->toArray();
 
-        if (empty($mappings['sales_revenue']) || empty($mappings['inventory_cogs']) || empty($mappings['inventory_asset'])) {
+        $needsExtraMapping = (
+            ((float) ($sale->store_credit_amount ?? 0) > 0.0001 && empty($mappings['customer_store_credit']))
+            || ((float) ($sale->marketplace_fee_amount ?? 0) > 0.0001 && empty($mappings['marketplace_fee_expense']))
+            || ((float) ($sale->tax_withheld_amount ?? 0) > 0.0001 && empty($mappings['marketplace_withheld_tax']))
+        );
+
+        if (empty($mappings['sales_revenue']) || empty($mappings['inventory_cogs']) || empty($mappings['inventory_asset']) || $needsExtraMapping) {
             $mappings = $this->ensureDefaultAccountMappings($tenantId);
         }
 

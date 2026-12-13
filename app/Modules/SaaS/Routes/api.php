@@ -16,7 +16,7 @@ Route::get('/ping', function () {
 Route::get('/store-logo/{tenantId}', [StoreSettingsController::class, 'showLogo']);
 Route::get('/qris-image', [PlatformBillingController::class, 'showQrisImage']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications/read', [NotificationController::class, 'markRead']);
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);

@@ -378,7 +378,7 @@ class StoreSettingsController
             'address' => ['nullable', 'string', 'max:500'],
             'slogan' => ['nullable', 'string', 'max:200'],
             'receipt_footer' => ['nullable', 'string', 'max:500'],
-            'logo' => ['nullable', 'image', 'max:2048'],
+            'logo' => ['nullable', 'file', 'mimes:jpeg,png,webp', 'max:2048'],
         ]);
 
         if ($request->hasFile('logo')) {
@@ -890,7 +890,7 @@ class StoreSettingsController
             'email' => ['required', 'email', 'max:150', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'max:30'],
             'role' => ['required', 'in:cashier,supervisor,admin,owner'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'min:8'],
             'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
             'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
             'warehouse_ids' => ['sometimes', 'array'],
@@ -1031,7 +1031,7 @@ class StoreSettingsController
             'phone' => ['nullable', 'string', 'max:30'],
             'role' => ['required', 'in:cashier,supervisor,admin,owner'],
             'status' => ['required', 'in:active,inactive'],
-            'password' => ['nullable', 'string', 'min:6'],
+            'password' => ['nullable', 'string', 'min:8'],
             'password_confirmation' => ['sometimes', 'nullable', 'string', 'same:password'],
             'branch_id' => ['nullable', 'integer', \Illuminate\Validation\Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
             'warehouse_ids' => ['sometimes', 'array'],
@@ -1451,7 +1451,7 @@ class StoreSettingsController
         }
 
         $validated = $request->validate([
-            'password' => ['required', 'string', 'min:6', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
         $user->update([
