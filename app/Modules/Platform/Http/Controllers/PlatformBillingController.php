@@ -3,6 +3,7 @@
 namespace App\Modules\Platform\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Core\Authorization\PermissionService;
 use App\Http\Controllers\Controller;
 use App\Modules\Platform\Application\Services\SubscriptionBillingService;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
@@ -639,16 +640,24 @@ class PlatformBillingController extends Controller
     // TENANT-SIDE ENDPOINTS
     // =========================================================================
 
-    public function tenantInvoices(Request $request): JsonResponse
+    private function ensureTenantBillingAuthorized(Request $request, string $message): ?JsonResponse
     {
-        $userRole = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
+        if (!PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin'])) {
             return ApiResponse::error(
                 title: 'Akses Ditolak',
-                message: 'Hanya Owner atau Admin Toko yang berhak melihat tagihan langganan.',
+                message: $message,
                 statusCode: Response::HTTP_FORBIDDEN,
                 errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
             );
+        }
+
+        return null;
+    }
+
+    public function tenantInvoices(Request $request): JsonResponse
+    {
+        if ($err = $this->ensureTenantBillingAuthorized($request, 'Hanya Owner atau Admin Toko yang berhak melihat tagihan langganan.')) {
+            return $err;
         }
 
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
@@ -706,14 +715,8 @@ class PlatformBillingController extends Controller
 
     public function tenantCreateInvoice(Request $request): JsonResponse
     {
-        $userRole = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
-            return ApiResponse::error(
-                title: 'Akses Ditolak',
-                message: 'Hanya Owner atau Admin Toko yang berhak menerbitkan invoice langganan.',
-                statusCode: Response::HTTP_FORBIDDEN,
-                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
-            );
+        if ($err = $this->ensureTenantBillingAuthorized($request, 'Hanya Owner atau Admin Toko yang berhak menerbitkan invoice langganan.')) {
+            return $err;
         }
 
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
@@ -770,14 +773,8 @@ class PlatformBillingController extends Controller
 
     public function tenantCreateAddonInvoice(Request $request): JsonResponse
     {
-        $userRole = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
-            return ApiResponse::error(
-                title: 'Akses Ditolak',
-                message: 'Hanya Owner atau Admin Toko yang berhak membeli add-on.',
-                statusCode: Response::HTTP_FORBIDDEN,
-                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
-            );
+        if ($err = $this->ensureTenantBillingAuthorized($request, 'Hanya Owner atau Admin Toko yang berhak membeli add-on.')) {
+            return $err;
         }
 
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
@@ -815,14 +812,8 @@ class PlatformBillingController extends Controller
 
     public function tenantCancelInvoice(Request $request, int $id): JsonResponse
     {
-        $userRole = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
-            return ApiResponse::error(
-                title: 'Akses Ditolak',
-                message: 'Hanya Owner atau Admin Toko yang berhak membatalkan tagihan langganan.',
-                statusCode: Response::HTTP_FORBIDDEN,
-                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
-            );
+        if ($err = $this->ensureTenantBillingAuthorized($request, 'Hanya Owner atau Admin Toko yang berhak membatalkan tagihan langganan.')) {
+            return $err;
         }
 
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
@@ -862,14 +853,8 @@ class PlatformBillingController extends Controller
 
     public function tenantUploadProof(Request $request, int $id): JsonResponse
     {
-        $userRole = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($userRole, ['owner', 'admin', 'super_admin'], true)) {
-            return ApiResponse::error(
-                title: 'Akses Ditolak',
-                message: 'Hanya Owner atau Admin Toko yang berhak mengunggah bukti pembayaran langganan.',
-                statusCode: Response::HTTP_FORBIDDEN,
-                errorCode: 'ERR_FORBIDDEN_BILLING_ACTION'
-            );
+        if ($err = $this->ensureTenantBillingAuthorized($request, 'Hanya Owner atau Admin Toko yang berhak mengunggah bukti pembayaran langganan.')) {
+            return $err;
         }
 
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
@@ -952,32 +937,32 @@ class PlatformBillingController extends Controller
         $txStatus = strtolower((string) ($request->input('transaction_status') ?? $request->input('status') ?? ''));
         $normalizedProvider = strtolower(trim($provider));
 
-        // Verifikasi keaslian pengirim webhook sesuai provider
-        $isValidSignature = false;
-        if ($normalizedProvider === 'midtrans') {
-            $signatureKey = (string) $request->input('signature_key', '');
-            $statusCode = (string) $request->input('status_code', '');
-            $grossAmount = (string) $request->input('gross_amount', '');
-            if ($signatureKey !== '' && $statusCode !== '' && $grossAmount !== '') {
+        // Verifikasi keaslian pengirim webhook secara ketat per-provider (tanpa fall-through)
+        $isValidSignature = match ($normalizedProvider) {
+            'midtrans' => (function () use ($request, $invoiceNumber, $serverKey): bool {
+                $signatureKey = (string) $request->input('signature_key', '');
+                $statusCode = (string) $request->input('status_code', '');
+                $grossAmount = (string) $request->input('gross_amount', '');
+                if ($signatureKey === '' || $statusCode === '' || $grossAmount === '') {
+                    return false;
+                }
                 $expected = hash('sha512', $invoiceNumber . $statusCode . $grossAmount . $serverKey);
-                $isValidSignature = hash_equals($expected, $signatureKey);
-            }
-        }
-
-        if (!$isValidSignature) {
-            $callbackToken = (string) ($request->header('X-CALLBACK-TOKEN') ?? $request->header('X-Webhook-Secret') ?? '');
-            if ($callbackToken !== '' && hash_equals($serverKey, $callbackToken)) {
-                $isValidSignature = true;
-            }
-        }
-
-        if (!$isValidSignature) {
-            $hmacHeader = (string) ($request->header('X-Webhook-Signature') ?? '');
-            if ($hmacHeader !== '') {
-                $expectedHmac = hash_hmac('sha256', (string) $request->getContent(), $serverKey);
-                $isValidSignature = hash_equals($expectedHmac, $hmacHeader);
-            }
-        }
+                return hash_equals($expected, $signatureKey);
+            })(),
+            'xendit' => (function () use ($request, $serverKey): bool {
+                $callbackToken = (string) $request->header('X-CALLBACK-TOKEN', '');
+                return $callbackToken !== '' && hash_equals($serverKey, $callbackToken);
+            })(),
+            default => (function () use ($request, $serverKey): bool {
+                $hmacHeader = (string) $request->header('X-Webhook-Signature', '');
+                if ($hmacHeader !== '') {
+                    $expectedHmac = hash_hmac('sha256', (string) $request->getContent(), $serverKey);
+                    return hash_equals($expectedHmac, $hmacHeader);
+                }
+                $secretHeader = (string) $request->header('X-Webhook-Secret', '');
+                return $secretHeader !== '' && hash_equals($serverKey, $secretHeader);
+            })(),
+        };
 
         if (!$isValidSignature) {
             return ApiResponse::error(
@@ -1030,10 +1015,19 @@ class PlatformBillingController extends Controller
             }
 
             $rawPaidAmount = $request->input('gross_amount') ?? $request->input('paid_amount') ?? $request->input('amount');
-            if ($rawPaidAmount !== null && round((float) $rawPaidAmount) < round((float) $invoice->total_payable)) {
+            $isSettlementStatus = in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true);
+            if ($isSettlementStatus && $rawPaidAmount === null) {
                 return ApiResponse::error(
-                    title: 'Nominal Pembayaran Kurang',
-                    message: 'Nominal yang dibayarkan lebih kecil dari total tagihan invoice.',
+                    title: 'Nominal Pembayaran Kosong',
+                    message: 'Payload pelunasan webhook wajib menyertakan nominal pembayaran.',
+                    statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                    errorCode: 'ERR_AMOUNT_MISMATCH'
+                );
+            }
+            if ($rawPaidAmount !== null && round((float) $rawPaidAmount) !== round((float) $invoice->total_payable)) {
+                return ApiResponse::error(
+                    title: 'Nominal Pembayaran Tidak Cocok',
+                    message: 'Nominal yang dibayarkan tidak sama dengan total tagihan invoice.',
                     statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
                     errorCode: 'ERR_AMOUNT_MISMATCH'
                 );

@@ -123,57 +123,57 @@ export const PlatformHealthScreen: React.FC = () => {
           type="button"
           onClick={loadHealth}
           disabled={loading}
-          className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer w-fit"
+          className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1.5 cursor-pointer w-full sm:w-fit"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Cek Ulang</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-slate-400">Database MySQL</span>
-            <Database className="w-4 h-4 text-teal-600" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400">Database MySQL</span>
+            <Database className="w-4 h-4 text-teal-600 shrink-0" />
           </div>
-          <h2 className="text-2xl font-black text-emerald-700 mt-2 flex items-center space-x-1.5">
-            <CheckCircle2 className="w-5 h-5" />
+          <h2 className="text-lg sm:text-2xl font-black text-emerald-700 mt-1.5 sm:mt-2 flex items-center space-x-1.5">
+            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
             <span>{health?.db_status === 'healthy' ? 'Sehat' : 'Memeriksa...'}</span>
           </h2>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 tabular-nums">
             Latensi query: {health?.db_latency_ms ?? 0} ms
           </p>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase text-slate-400">Runtime Backend</span>
-            <Cpu className="w-4 h-4 text-indigo-600" />
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400">Runtime Backend</span>
+            <Cpu className="w-4 h-4 text-indigo-600 shrink-0" />
           </div>
-          <h2 className="text-2xl font-black text-slate-800 mt-2">PHP {health?.php_version ?? '-'}</h2>
-          <p className="text-xs text-slate-500 mt-1">
+          <h2 className="text-lg sm:text-2xl font-black text-slate-800 mt-1.5 sm:mt-2 truncate">PHP {health?.php_version ?? '-'}</h2>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 truncate">
             Laravel v{health?.laravel_version ?? '-'} ({health?.app_env ?? 'local'})
           </p>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-xs font-bold uppercase text-slate-400">Antrean Aktif (Jobs)</span>
-          <h2 className="text-2xl font-black text-slate-800 mt-2 tabular-nums">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400">Antrean Aktif (Jobs)</span>
+          <h2 className="text-lg sm:text-2xl font-black text-slate-800 mt-1.5 sm:mt-2 tabular-nums">
             {(health?.pending_jobs_count ?? 0).toLocaleString('id-ID')} Job
           </h2>
-          <p className="text-xs text-slate-500 mt-1">Menunggu eksekusi worker</p>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1">Menunggu eksekusi worker</p>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-xs font-bold uppercase text-slate-400">Antrean Gagal (Failed)</span>
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs">
+          <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400">Antrean Gagal (Failed)</span>
           <h2
-            className={`text-2xl font-black mt-2 tabular-nums ${
+            className={`text-lg sm:text-2xl font-black mt-1.5 sm:mt-2 tabular-nums ${
               (health?.failed_jobs_count ?? 0) > 0 ? 'text-rose-700' : 'text-emerald-700'
             }`}
           >
             {(health?.failed_jobs_count ?? 0).toLocaleString('id-ID')} Error
           </h2>
-          <p className="text-xs text-slate-500 mt-1">Dari tabel failed_jobs</p>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1">Dari tabel failed_jobs</p>
         </div>
       </div>
 
@@ -323,11 +323,11 @@ export const PlatformHealthScreen: React.FC = () => {
             {health?.failed_jobs.map((job) => (
               <div key={job.id} className="p-4 flex items-start space-x-3">
                 <AlertCircle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="font-mono font-bold text-slate-800">
+                <div className="min-w-0">
+                  <p className="font-mono font-bold text-slate-800 break-all">
                     [{job.queue}] {job.uuid}
                   </p>
-                  <p className="text-rose-700 mt-0.5">{job.excerpt}</p>
+                  <p className="text-rose-700 mt-0.5 break-words">{job.excerpt}</p>
                   <p className="text-[10px] text-slate-400 mt-1">{job.failed_at}</p>
                 </div>
               </div>

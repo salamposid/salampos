@@ -348,18 +348,18 @@ export const PlatformUsersScreen: React.FC = () => {
       )}
 
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-black text-slate-900 tracking-tight">Pengguna Toko (Ekosistem)</h1>
-          <p className="text-xs text-slate-500 mt-1">
-            Pengawasan seluruh pemilik toko & karyawan lintas tenant SalamPOS (terpisah dari Tim Platform).
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-black text-slate-900 tracking-tight">Pengguna Toko (Ekosistem)</h1>
+          <p className="text-xs text-slate-500 mt-0.5 sm:mt-1">
+            Pengawasan seluruh pemilik toko &amp; karyawan lintas tenant SalamPOS (terpisah dari Tim Platform).
           </p>
         </div>
-        <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start">
+        <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200 self-start shrink-0">
           <button
             type="button"
             onClick={() => setSubTab('list')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               subTab === 'list' ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -369,7 +369,7 @@ export const PlatformUsersScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => setSubTab('activity')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            className={`min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
               subTab === 'activity' ? 'bg-[#0D9488] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -382,32 +382,32 @@ export const PlatformUsersScreen: React.FC = () => {
       {subTab === 'list' && (
         <>
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Total Pengguna Toko</p>
-              <p className="text-2xl font-black text-slate-900 mt-1 tabular-nums">{summary.total.toLocaleString('id-ID')}</p>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 truncate">Total Pengguna</p>
+              <p className="text-lg sm:text-2xl font-black text-slate-900 mt-1 tabular-nums">{summary.total.toLocaleString('id-ID')}</p>
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600">Aktif</p>
-              <p className="text-2xl font-black text-emerald-700 mt-1 tabular-nums">{summary.active.toLocaleString('id-ID')}</p>
+            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-600 truncate">Aktif</p>
+              <p className="text-lg sm:text-2xl font-black text-emerald-700 mt-1 tabular-nums">{summary.active.toLocaleString('id-ID')}</p>
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600">Nonaktif / Terblokir</p>
-              <p className="text-2xl font-black text-rose-700 mt-1 tabular-nums">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-rose-600 truncate">Nonaktif / Blokir</p>
+              <p className="text-lg sm:text-2xl font-black text-rose-700 mt-1 tabular-nums">
                 {(summary.inactive + summary.blocked).toLocaleString('id-ID')}
               </p>
             </div>
-            <div className="bg-white rounded-2xl border border-slate-200 p-4">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600">Tidak Aktif &gt;30 Hari</p>
-              <p className="text-2xl font-black text-amber-700 mt-1 tabular-nums">
+            <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-amber-600 truncate">Pasif &gt;30 Hari</p>
+              <p className="text-lg sm:text-2xl font-black text-amber-700 mt-1 tabular-nums">
                 {summary.inactive_30d.toLocaleString('id-ID')}
               </p>
             </div>
           </div>
 
           {/* Filters */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {[
                 { id: 'all', label: 'Semua' },
                 { id: 'active', label: 'Pengguna Aktif' },
@@ -417,7 +417,7 @@ export const PlatformUsersScreen: React.FC = () => {
                   key={pill.id}
                   type="button"
                   onClick={() => setStatusFilter(pill.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                     statusFilter === pill.id
                       ? 'bg-[#CCFBF1] text-[#115E59] border border-[#0D9488]/30'
                       : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200'
@@ -429,27 +429,27 @@ export const PlatformUsersScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={fetchUsers}
-                className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-[#0F766E] bg-slate-50 border border-slate-200 cursor-pointer"
+                className="ml-auto min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:text-[#0F766E] bg-slate-50 border border-slate-200 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Muat Ulang
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 sm:gap-3 text-xs">
               <div className="relative md:col-span-2">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3.5 pointer-events-none" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama pengguna, email, atau nama toko..."
-                  className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                  placeholder="Cari nama, email, atau toko..."
+                  className="w-full min-h-[44px] pl-9 pr-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
                 />
               </div>
               <select
                 value={tenantFilter}
                 onChange={(e) => setTenantFilter(e.target.value)}
-                className="px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
+                className="min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
               >
                 <option value="">Semua Tenant</option>
                 {tenants.map((t) => (
@@ -461,7 +461,7 @@ export const PlatformUsersScreen: React.FC = () => {
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
+                className="min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl bg-white font-semibold outline-none focus:ring-2 focus:ring-[#0D9488]"
               >
                 <option value="all">Semua Role</option>
                 <option value="owner">Owner</option>
@@ -472,9 +472,68 @@ export const PlatformUsersScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Table */}
+          {/* Mobile Compact List & Desktop Table */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="md:hidden divide-y divide-slate-100">
+              {loading ? (
+                <div className="py-10 text-center text-xs text-slate-400 font-semibold">
+                  Memuat daftar pengguna ekosistem...
+                </div>
+              ) : items.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-400 font-semibold">
+                  Tidak ada pengguna yang cocok dengan filter.
+                </div>
+              ) : (
+                items.map((u) => (
+                  <div key={u.id} className="p-3.5 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-bold text-slate-900 truncate">{u.name}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{u.email}</p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="px-2 py-0.5 rounded-md bg-teal-50 text-[#0F766E] font-bold text-[10px] uppercase">
+                          {ROLE_LABELS[u.role] || u.role}
+                        </span>
+                        {statusBadge(u.status)}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                      {u.tenants.length === 0 ? (
+                        <span className="text-slate-400 italic">Belum terhubung tenant</span>
+                      ) : (
+                        u.tenants.map((t) => (
+                          <span
+                            key={t.id}
+                            className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold"
+                          >
+                            {t.name}
+                          </span>
+                        ))
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[10px] text-slate-500 tabular-nums truncate">
+                        Login: {formatDateTime(u.last_login_at)}
+                        {u.active_sessions_count > 0 ? ` · ${u.active_sessions_count} sesi` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openDetail(u.id)}
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-[#CCFBF1] text-slate-700 hover:text-[#115E59] font-bold text-xs cursor-pointer shrink-0"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Detail</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">
                   <tr>
@@ -660,9 +719,26 @@ export const PlatformUsersScreen: React.FC = () => {
               </div>
 
               {/* Aktivitas Penting Terbaru */}
-              <div className="bg-white rounded-2xl border border-slate-200 p-5">
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
                 <h3 className="text-sm font-black text-slate-900 mb-3">Aktivitas Penting Pengguna Terbaru</h3>
-                <div className="overflow-x-auto">
+                <div className="md:hidden divide-y divide-slate-100">
+                  {activityData.recent_activities.map((act) => (
+                    <div key={act.id} className="py-2.5 space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800 truncate">{act.user_name || '-'}</span>
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px] shrink-0">
+                          {act.action}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-600">{act.description || '-'}</p>
+                      <div className="flex items-center justify-between text-[10px] text-slate-400">
+                        <span className="truncate">{act.tenant_name || 'Platform'}</span>
+                        <span className="tabular-nums shrink-0">{formatDateTime(act.created_at)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase text-slate-500">
                       <tr>
@@ -700,11 +776,11 @@ export const PlatformUsersScreen: React.FC = () => {
 
       {/* Detail Pengguna Modal */}
       {detailOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-black text-slate-900">Detail Pengguna Toko</h3>
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-base font-black text-slate-900 truncate">Detail Pengguna Toko</h3>
                 <p className="text-[11px] text-slate-500">
                   Pengawasan akun, sesi perangkat aktif, dan tindakan keamanan Console.
                 </p>
@@ -712,13 +788,14 @@ export const PlatformUsersScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setDetailOpen(false)}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="Tutup Detail Pengguna"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-5 text-xs">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0 space-y-4 sm:space-y-5 text-xs">
               {detailLoading || !detail ? (
                 <div className="py-10 text-center text-slate-400 font-semibold">Memuat detail pengguna...</div>
               ) : (
@@ -812,7 +889,7 @@ export const PlatformUsersScreen: React.FC = () => {
                       <select
                         value={newStatus}
                         onChange={(e) => setNewStatus(e.target.value as any)}
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold"
+                        className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl bg-white font-bold"
                       >
                         <option value="active">Aktifkan Akun</option>
                         <option value="inactive">Nonaktifkan Akun</option>
@@ -824,12 +901,12 @@ export const PlatformUsersScreen: React.FC = () => {
                         value={statusReason}
                         onChange={(e) => setStatusReason(e.target.value)}
                         placeholder="Alasan perubahan status (wajib dicatat di audit log)"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                        className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
                       />
                       <button
                         type="submit"
                         disabled={actionBusy}
-                        className="w-full py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold cursor-pointer"
+                        className="w-full min-h-[44px] py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold cursor-pointer"
                       >
                         Simpan Status Akun
                       </button>
@@ -852,7 +929,7 @@ export const PlatformUsersScreen: React.FC = () => {
                           {resetFeedback.text}
                         </div>
                       )}
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <input
                           type="password"
                           required
@@ -860,7 +937,7 @@ export const PlatformUsersScreen: React.FC = () => {
                           value={resetPwd}
                           onChange={(e) => setResetPwd(e.target.value)}
                           placeholder="Password baru"
-                          className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                          className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
                         />
                         <input
                           type="password"
@@ -869,7 +946,7 @@ export const PlatformUsersScreen: React.FC = () => {
                           value={resetPwdConfirm}
                           onChange={(e) => setResetPwdConfirm(e.target.value)}
                           placeholder="Konfirmasi"
-                          className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                          className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
                         />
                       </div>
                       <input
@@ -877,12 +954,12 @@ export const PlatformUsersScreen: React.FC = () => {
                         value={resetReason}
                         onChange={(e) => setResetReason(e.target.value)}
                         placeholder="Catatan / nomor tiket bantuan (opsional)"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
+                        className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-[#0D9488]"
                       />
                       <button
                         type="submit"
                         disabled={actionBusy}
-                        className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+                        className="w-full min-h-[44px] py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
                       >
                         Reset Password & Cabut Sesi
                       </button>

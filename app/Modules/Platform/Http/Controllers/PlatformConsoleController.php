@@ -340,6 +340,12 @@ class PlatformConsoleController extends Controller
             'updated_at' => now(),
         ]);
 
+        // Cabut seluruh sesi/token aktif pemilik tenant agar token lama tidak dapat disalahgunakan
+        DB::table('personal_access_tokens')
+            ->where('tokenable_type', \App\Models\User::class)
+            ->where('tokenable_id', $owner->id)
+            ->delete();
+
         $this->recordPlatformActivity(
             $request,
             'TENANT_PASSWORD_RESET',

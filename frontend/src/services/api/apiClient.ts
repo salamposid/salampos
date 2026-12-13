@@ -1,8 +1,35 @@
 import axios from 'axios';
 import { Capacitor } from '@capacitor/core';
-import { getTokenStorageKey } from '../../utils/ecosystem';
+import { getTokenStorageKey, getUserStorageKey } from '../../utils/ecosystem';
 import { usePlatformStore } from '../../stores/usePlatformStore';
 import { useExperienceStore } from '../../stores/useExperienceStore';
+
+const isAllowedNativeApiBaseUrl = (rawUrl: string): boolean => {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    const host = parsed.hostname.toLowerCase();
+    if (
+      import.meta.env.DEV &&
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (host === 'localhost' || host === '127.0.0.1' || host === 'salampos.test')
+    ) {
+      return true;
+    }
+    if (parsed.protocol !== 'https:') {
+      return false;
+    }
+    return (
+      host === 'salampos.id' ||
+      host.endsWith('.salampos.id') ||
+      host === 'salampos.my.id' ||
+      host.endsWith('.salampos.my.id') ||
+      host === 'sudahonline.my.id' ||
+      host.endsWith('.sudahonline.my.id')
+    );
+  } catch {
+    return false;
+  }
+};
 
 const normalizeApiV2Url = (rawUrl: string): string => {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
@@ -19,7 +46,7 @@ const resolveBaseUrl = (): string => {
     if (Capacitor.isNativePlatform() || window.location.protocol === 'capacitor:' || window.location.protocol === 'file:') {
       try {
         const customUrl = localStorage.getItem('salampos_api_base_url');
-        if (customUrl) {
+        if (customUrl && isAllowedNativeApiBaseUrl(customUrl)) {
           return normalizeApiV2Url(customUrl);
         }
       } catch {
@@ -135,6 +162,7 @@ apiClient.interceptors.response.use(
 
     // Jika sesi demo aktif tetapi izin dicabut/kedaluwarsa di backend, keluar dari sesi demo secara aman
     const currentDemo = usePlatformStore.getState().demoSession;
+    const requestUrl = String(error?.config?.url || '');
     if (
       currentDemo &&
       (status === 401 ||
@@ -142,10 +170,22 @@ apiClient.interceptors.response.use(
         errorCode === 'ERR_DEMO_ACCESS_DENIED')
     ) {
       usePlatformStore.getState().exitDemoMode();
+    } else if (
+      status === 401 &&
+      typeof window !== 'undefined' &&
+      !requestUrl.includes('/auth/login') &&
+      !requestUrl.includes('/auth/register')
+    ) {
+      const tokenKey = getTokenStorageKey();
+      const userKey = getUserStorageKey();
+      if (localStorage.getItem(tokenKey)) {
+        localStorage.removeItem(tokenKey);
+        localStorage.removeItem(userKey);
+        window.dispatchEvent(new CustomEvent('salampos:auth-expired'));
+      }
     }
 
     // Auto-resync effective entitlement saat backend menolak dengan 403 FEATURE_NOT_AVAILABLE
-    const requestUrl = String(error?.config?.url || '');
     if (
       status === 403 &&
       errorCode === 'FEATURE_NOT_AVAILABLE' &&

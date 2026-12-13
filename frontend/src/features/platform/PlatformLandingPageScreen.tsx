@@ -357,12 +357,12 @@ export const PlatformLandingPageScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleSaveDraft}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer flex-1 sm:flex-none"
           >
             <Save className="h-3.5 w-3.5" />
             <span>{saving ? 'Menyimpan...' : 'Simpan Draft'}</span>
@@ -371,7 +371,7 @@ export const PlatformLandingPageScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => setPreviewOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0D9488] bg-[#F0FDFA] px-3.5 py-2 text-xs font-bold text-[#0F766E] hover:bg-[#CCFBF1]"
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#0D9488] bg-[#F0FDFA] px-3.5 py-2 text-xs font-bold text-[#0F766E] hover:bg-[#CCFBF1] cursor-pointer flex-1 sm:flex-none"
           >
             <Eye className="h-3.5 w-3.5" />
             <span>Preview Draft</span>
@@ -381,7 +381,7 @@ export const PlatformLandingPageScreen: React.FC = () => {
             type="button"
             onClick={handlePublish}
             disabled={publishing}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D9488] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F766E] disabled:opacity-50"
+            className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0D9488] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F766E] disabled:opacity-50 cursor-pointer w-full sm:w-auto"
           >
             <Send className="h-3.5 w-3.5" />
             <span>{publishing ? 'Mempublikasikan...' : 'Publikasikan'}</span>
@@ -390,8 +390,8 @@ export const PlatformLandingPageScreen: React.FC = () => {
       </div>
 
       {/* A. Dashboard Ringkas */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
           <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Status Publikasi
           </p>
@@ -436,8 +436,8 @@ export const PlatformLandingPageScreen: React.FC = () => {
       </div>
 
       {/* Workspace Navigation Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
-        <div className="flex flex-wrap gap-1">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 border-b border-slate-200">
+        <div className="flex overflow-x-auto gap-1 pb-0.5">
           {[
             { id: 'sections' as const, label: 'Section & Konten', icon: Layers },
             { id: 'seo' as const, label: 'Pengaturan SEO', icon: Globe },
@@ -451,20 +451,20 @@ export const PlatformLandingPageScreen: React.FC = () => {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveWorkspaceTab(tab.id)}
-                className={`inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-xs font-bold transition-colors ${
+                className={`min-h-[44px] inline-flex items-center gap-2 border-b-2 px-3.5 sm:px-4 py-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'border-[#0D9488] text-[#0D9488]'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-4 w-4 shrink-0" />
                 <span>{tab.label}</span>
               </button>
             );
           })}
         </div>
 
-        <div className="pb-2">
+        <div className="pb-2 w-full sm:w-auto">
           <input
             type="text"
             value={draftLabel}
@@ -473,7 +473,7 @@ export const PlatformLandingPageScreen: React.FC = () => {
               setHasUnsavedChanges(true);
             }}
             placeholder="Label versi / catatan rilis..."
-            className="w-60 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#0D9488] focus:outline-none"
+            className="w-full sm:w-60 min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-800 focus:border-[#0D9488] focus:outline-none"
           />
         </div>
       </div>
@@ -817,7 +817,43 @@ export const PlatformLandingPageScreen: React.FC = () => {
               Setiap publikasi tersimpan sebagai versi terpisah. Anda dapat memulihkan versi sebelumnya kapan saja.
             </p>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Compact Version Cards */}
+          <div className="md:hidden divide-y divide-slate-200">
+            {versions.map((v) => (
+              <div key={v.id} className="p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-slate-900 tabular-nums">v{v.version_number}</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                      v.status === 'published'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : v.status === 'draft'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {v.status}
+                  </span>
+                </div>
+                <div className="text-slate-700 font-medium">{v.label || 'Tanpa label'}</div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">{formatDateTime(v.published_at || v.updated_at)}</span>
+                  {v.status !== 'published' && v.status !== 'draft' && (
+                    <button
+                      type="button"
+                      onClick={() => handleRollback(v)}
+                      className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-[#0D9488] hover:text-[#0D9488] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Rollback</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
                 <tr>
@@ -887,7 +923,7 @@ export const PlatformLandingPageScreen: React.FC = () => {
                       key={dev.id}
                       type="button"
                       onClick={() => setPreviewDevice(dev.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                      className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                         previewDevice === dev.id
                           ? 'bg-[#0D9488] text-white'
                           : 'text-slate-300 hover:text-white'
@@ -906,7 +942,7 @@ export const PlatformLandingPageScreen: React.FC = () => {
                 type="button"
                 onClick={handleOpenExternalPreview}
                 disabled={openingExternalPreview}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                className="min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
                 <span>Buka di Tab Baru</span>
@@ -914,7 +950,8 @@ export const PlatformLandingPageScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setPreviewOpen(false)}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
+                aria-label="Tutup preview"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>

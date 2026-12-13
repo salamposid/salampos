@@ -268,7 +268,7 @@ class PosSalesService
                 $subtotalForApproval = (float) ($calcResult['subtotal'] ?? 0.0);
                 $approvedLimit = $approvalRecord->source_type === 'discount_percent'
                     ? round(($subtotalForApproval * (float) $approvalRecord->threshold_amount) / 100, 2) + 1.0
-                    : ((float) $approvalRecord->threshold_amount > 0 ? (float) $approvalRecord->threshold_amount + 1.0 : INF);
+                    : ((float) $approvalRecord->threshold_amount > 0 ? (float) $approvalRecord->threshold_amount + 1.0 : 0.0);
 
                 if ($manualDiscountAmount > $approvedLimit) {
                     throw new HttpResponseException(ApiResponse::error(

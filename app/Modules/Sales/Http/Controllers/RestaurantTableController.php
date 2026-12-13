@@ -6,6 +6,7 @@ use App\Core\Api\ApiResponse;
 use App\Modules\Sales\Domain\Models\RestaurantTable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 class RestaurantTableController
@@ -119,39 +120,64 @@ class RestaurantTableController
             'target_table_id' => ['required', 'integer', 'different:source_table_id'],
         ]);
 
-        $source = RestaurantTable::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $validated['source_table_id'])
-            ->firstOrFail();
+        $sourceId = (int) $validated['source_table_id'];
+        $targetId = (int) $validated['target_table_id'];
 
-        $target = RestaurantTable::withoutGlobalScopes()
-            ->where('tenant_id', $tenantId)
-            ->where('id', $validated['target_table_id'])
-            ->firstOrFail();
+        return DB::transaction(function () use ($user, $tenantId, $sourceId, $targetId) {
+            // Kunci kedua meja berdasarkan urutan ID menaik untuk mencegah deadlock
+            $orderedIds = [$sourceId, $targetId];
+            sort($orderedIds);
 
-        if (!$user->canAccessBranch((int) $source->branch_id, $tenantId) || !$user->canAccessBranch((int) $target->branch_id, $tenantId)) {
-            return ApiResponse::error('Akses Cabang Ditolak', 'Anda tidak memiliki akses ke meja sumber atau tujuan.', 403, 'ERR_FORBIDDEN_BRANCH_ACCESS');
-        }
+            $lockedTables = RestaurantTable::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->whereIn('id', $orderedIds)
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
 
-        // Pindahkan data tamu dan keranjang pesanan ke meja tujuan
-        $target->update([
-            'status' => 'occupied',
-            'customer_name' => $source->customer_name,
-            'current_cart' => $source->current_cart,
-            'notes' => "Dipindahkan dari {$source->table_number}. " . ($source->notes ?? ''),
-        ]);
+            $source = $lockedTables->get($sourceId);
+            $target = $lockedTables->get($targetId);
 
-        // Bebaskan meja asal
-        $source->update([
-            'status' => 'available',
-            'customer_name' => null,
-            'current_cart' => null,
-            'notes' => null,
-        ]);
+            if (!$source || !$target) {
+                return ApiResponse::error('Meja Tidak Ditemukan', 'Meja asal atau tujuan tidak ditemukan.', 404, 'ERR_TABLE_NOT_FOUND');
+            }
 
-        return ApiResponse::success([
-            'source_table' => $source,
-            'target_table' => $target,
-        ], "Pesanan dari {$source->table_number} berhasil dipindahkan ke {$target->table_number}.");
+            if (!$user->canAccessBranch((int) $source->branch_id, $tenantId) || !$user->canAccessBranch((int) $target->branch_id, $tenantId)) {
+                return ApiResponse::error('Akses Cabang Ditolak', 'Anda tidak memiliki akses ke meja sumber atau tujuan.', 403, 'ERR_FORBIDDEN_BRANCH_ACCESS');
+            }
+
+            if ((int) $source->branch_id !== (int) $target->branch_id) {
+                return ApiResponse::error('Cabang Berbeda', 'Meja hanya dapat dipindahkan dalam cabang yang sama.', 422, 'ERR_CROSS_BRANCH_TABLE_MOVE');
+            }
+
+            if ($source->status === 'available') {
+                return ApiResponse::error('Meja Asal Kosong', 'Meja asal tidak memiliki pesanan aktif untuk dipindahkan.', 422, 'ERR_SOURCE_TABLE_EMPTY');
+            }
+
+            if ($target->status !== 'available') {
+                return ApiResponse::error('Meja Tujuan Terisi', "Meja {$target->table_number} sedang digunakan. Kosongkan meja tujuan terlebih dahulu.", 422, 'ERR_TARGET_TABLE_OCCUPIED');
+            }
+
+            // Pindahkan data tamu dan keranjang pesanan ke meja tujuan
+            $target->update([
+                'status' => 'occupied',
+                'customer_name' => $source->customer_name,
+                'current_cart' => $source->current_cart,
+                'notes' => "Dipindahkan dari {$source->table_number}. " . ($source->notes ?? ''),
+            ]);
+
+            // Bebaskan meja asal
+            $source->update([
+                'status' => 'available',
+                'customer_name' => null,
+                'current_cart' => null,
+                'notes' => null,
+            ]);
+
+            return ApiResponse::success([
+                'source_table' => $source->fresh(),
+                'target_table' => $target->fresh(),
+            ], "Pesanan dari {$source->table_number} berhasil dipindahkan ke {$target->table_number}.");
+        });
     }
 }

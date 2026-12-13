@@ -223,13 +223,13 @@ export const TenantDirectoryScreen: React.FC = () => {
         />
       ) : (
         <>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-black text-slate-800 tracking-tight flex items-center space-x-2">
-                <Building2 className="w-6 h-6 text-[#0D9488]" />
-                <span>Direktori Tenant &amp; Organisasi Pelanggan</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-slate-800 tracking-tight flex items-center space-x-2">
+                <Building2 className="w-5 h-5 sm:w-6 sm:h-6 text-[#0D9488] shrink-0" />
+                <span>Direktori Tenant &amp; Organisasi</span>
               </h1>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 mt-0.5 sm:mt-1">
                 Klik nama toko atau tombol Detail untuk membuka Dashboard Tenant 360° lengkap dengan histori aktivitasnya.
               </p>
             </div>
@@ -238,7 +238,7 @@ export const TenantDirectoryScreen: React.FC = () => {
               type="button"
               onClick={loadTenants}
               disabled={loading}
-              className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer w-fit"
+              className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer w-fit shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Muat Ulang</span>
@@ -247,21 +247,21 @@ export const TenantDirectoryScreen: React.FC = () => {
 
           {actionSuccessMessage && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{actionSuccessMessage}</span>
             </div>
           )}
 
           {/* Filter & Search Bar */}
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+          <div className="bg-white p-3 sm:p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-2.5 sm:gap-3 items-stretch md:items-center justify-between">
             <div className="relative w-full md:w-80">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5 pointer-events-none" />
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5 pointer-events-none" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama toko, kode bisnis, pemilik, atau email..."
-                className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500 focus:bg-white outline-none"
+                placeholder="Cari toko, kode, atau pemilik..."
+                className="w-full min-h-[44px] pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:ring-2 focus:ring-teal-500 focus:bg-white outline-none"
               />
             </div>
 
@@ -277,7 +277,7 @@ export const TenantDirectoryScreen: React.FC = () => {
                   key={s.id}
                   type="button"
                   onClick={() => setStatusFilter(s.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                     statusFilter === s.id
                       ? 'bg-[#0D9488] text-white shadow-xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -289,9 +289,101 @@ export const TenantDirectoryScreen: React.FC = () => {
             </div>
           </div>
 
-          {/* Tenant Table */}
+          {/* Tenant List (Mobile) & Table (Tablet/Desktop) */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Compact Tenant Cards (< 768px) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {!loading && filteredTenants.length === 0 && (
+                <div className="py-8 text-center text-xs text-slate-400">
+                  Tidak ada tenant yang sesuai filter.
+                </div>
+              )}
+              {filteredTenants.map((tenant) => {
+                const badge = getStatusBadge(tenant.status);
+                return (
+                  <div key={tenant.id} className="p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedTenantId(tenant.id)}
+                        className="text-left min-w-0 flex-1 cursor-pointer"
+                      >
+                        <p className="text-[13px] font-bold text-slate-800 truncate">
+                          {tenant.name}
+                        </p>
+                        <p className="text-[11px] font-mono text-teal-700 font-semibold truncate">
+                          {tenant.business_code}
+                        </p>
+                      </button>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${badge.cls}`}>
+                        {badge.label}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50/80 rounded-xl p-2.5 border border-slate-100">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Pemilik</p>
+                        <p className="font-semibold text-slate-700 truncate">{tenant.owner_name}</p>
+                        <p className="text-[10px] text-slate-500 truncate">{tenant.owner_email}</p>
+                      </div>
+                      <div className="min-w-0 text-right">
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Paket &amp; Kapasitas</p>
+                        <p className="font-bold text-slate-800 truncate">{tenant.current_plan}</p>
+                        <p className="text-[10px] text-slate-500 tabular-nums">
+                          {tenant.branches_count} Cabang · {tenant.active_cashiers_count} User
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTenantId(tenant.id)}
+                          className="flex-1 min-h-[44px] px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold inline-flex items-center justify-center space-x-1.5 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Detail</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRequestImpersonate(tenant)}
+                          className="flex-1 min-h-[44px] px-3 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold inline-flex items-center justify-center space-x-1.5 cursor-pointer"
+                        >
+                          <LogIn className="w-3.5 h-3.5" />
+                          <span>Masuk</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenResetModal(tenant)}
+                        title="Reset Kata Sandi Pemilik"
+                        aria-label="Reset Kata Sandi Pemilik"
+                        className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl cursor-pointer shrink-0"
+                      >
+                        <KeyRound className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={togglingId === tenant.id}
+                        onClick={() => handleToggleSuspend(tenant.id)}
+                        title={tenant.status === 'suspended' ? 'Aktifkan Tenant' : 'Tangguhkan Tenant'}
+                        aria-label={tenant.status === 'suspended' ? 'Aktifkan Tenant' : 'Tangguhkan Tenant'}
+                        className={`w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl cursor-pointer disabled:opacity-50 shrink-0 ${
+                          tenant.status === 'suspended'
+                            ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700'
+                            : 'bg-rose-50 hover:bg-rose-100 text-rose-700'
+                        }`}
+                      >
+                        <Ban className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -409,19 +501,20 @@ export const TenantDirectoryScreen: React.FC = () => {
 
       {/* Modal Reset Password Pemilik */}
       {resetModalTenant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-bold text-sm text-slate-800">Reset Kata Sandi Pemilik Toko</h3>
               <button
                 type="button"
                 onClick={() => setResetModalTenant(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Tutup Modal"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <p className="font-bold text-slate-800">{resetModalTenant.name}</p>
                 <p className="text-slate-500 mt-0.5">
@@ -496,30 +589,31 @@ export const TenantDirectoryScreen: React.FC = () => {
       {impersonateConfirmTenant && (
         <div
           onClick={() => !enteringSupport && setImpersonateConfirmTenant(null)}
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] animate-fade-in"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200"
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200"
           >
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-amber-50/70">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-amber-50/70 shrink-0">
+              <div className="flex items-center space-x-2 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
                   <ShieldAlert className="w-4 h-4" />
                 </div>
-                <h3 className="font-bold text-sm text-slate-900">Konfirmasi Akses Mode Bantuan</h3>
+                <h3 className="font-bold text-sm text-slate-900 truncate">Konfirmasi Akses Mode Bantuan</h3>
               </div>
               <button
                 type="button"
                 disabled={enteringSupport}
                 onClick={() => setImpersonateConfirmTenant(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer disabled:opacity-40"
+                aria-label="Tutup Konfirmasi"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-amber-100/50 cursor-pointer disabled:opacity-40 shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <p className="font-bold text-slate-900 text-sm">{impersonateConfirmTenant.name}</p>
                 <p className="text-slate-500 mt-0.5">
@@ -551,8 +645,8 @@ export const TenantDirectoryScreen: React.FC = () => {
                   type="text"
                   value={supportReason}
                   onChange={(e) => setSupportReason(e.target.value)}
-                  placeholder="Contoh: Pendampingan pengaturan printer / pengecekan stok"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:border-[#0D9488] outline-none"
+                  placeholder="Contoh: Pendampingan printer / stok"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl focus:border-[#0D9488] outline-none"
                 />
               </div>
 
@@ -561,7 +655,7 @@ export const TenantDirectoryScreen: React.FC = () => {
                   type="button"
                   disabled={enteringSupport}
                   onClick={() => setImpersonateConfirmTenant(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer disabled:opacity-50"
                 >
                   Batal
                 </button>
@@ -569,7 +663,7 @@ export const TenantDirectoryScreen: React.FC = () => {
                   type="button"
                   disabled={enteringSupport}
                   onClick={handleConfirmImpersonate}
-                  className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold inline-flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold inline-flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <LogIn className="w-3.5 h-3.5" />
                   <span>{enteringSupport ? 'Membuka Mode Bantuan...' : 'Ya, Masuk Mode Bantuan'}</span>

@@ -385,7 +385,7 @@ export const IonicCatalogView: React.FC = () => {
   }, [products, selectedCategory, statusFilter, searchQuery]);
 
   return (
-    <IonContent className="bg-[#f1f5f9]">
+    <IonContent className="bg-[#f1f5f9] density-compact">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
@@ -400,13 +400,13 @@ export const IonicCatalogView: React.FC = () => {
       />
 
       {/* Sticky Search, Camera, View Toggle, Filter & Add Header */}
-      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 pt-2.5 pb-2 space-y-2">
+      <div className="sticky top-0 z-10 sp-sticky-bar">
         <div className="flex items-center gap-1.5">
           <div className="flex-1 min-w-0">
             <IonSearchbar
               value={searchQuery}
               debounce={0}
-              placeholder="Cari produk, SKU, barcode..."
+              placeholder="Cari produk..."
               onIonInput={(e) => setSearchQuery(String(e.detail.value ?? ''))}
               className="p-0"
             />
@@ -417,9 +417,9 @@ export const IonicCatalogView: React.FC = () => {
             onClick={() => setCameraTarget('search')}
             aria-label="Scan barcode pencarian"
             title="Scan barcode dengan kamera"
-            className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/80 text-[#0F766E] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+            className="w-10 h-10 rounded-[var(--radius-control)] bg-teal-50 border border-teal-200/80 text-[#0F766E] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
           >
-            <IonIcon icon={cameraOutline} className="text-lg" />
+            <IonIcon icon={cameraOutline} className="text-[18px]" />
           </button>
 
           <button
@@ -431,11 +431,11 @@ export const IonicCatalogView: React.FC = () => {
             title={
               viewMode === 'card' ? 'Ubah ke tampilan daftar' : 'Ubah ke tampilan kartu'
             }
-            className="w-10 h-10 rounded-xl bg-teal-50 border border-teal-200/80 text-[#0F766E] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
+            className="w-10 h-10 rounded-[var(--radius-control)] bg-teal-50 border border-teal-200/80 text-[#0F766E] flex items-center justify-center shrink-0 active:scale-95 transition-transform"
           >
             <IonIcon
               icon={viewMode === 'card' ? listOutline : gridOutline}
-              className="text-lg"
+              className="text-[18px]"
             />
           </button>
 
@@ -444,13 +444,13 @@ export const IonicCatalogView: React.FC = () => {
             onClick={() => setIsFilterModalOpen(true)}
             aria-label="Filter produk"
             title="Filter produk"
-            className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition-transform ${
+            className={`w-10 h-10 rounded-[var(--radius-control)] border flex items-center justify-center shrink-0 active:scale-95 transition-transform ${
               selectedBranchId > 0 || statusFilter !== 'all'
                 ? 'bg-[#0D9488] border-[#0D9488] text-white'
                 : 'bg-white border-slate-200 text-slate-700'
             }`}
           >
-            <IonIcon icon={filterOutline} className="text-lg" />
+            <IonIcon icon={filterOutline} className="text-[18px]" />
           </button>
 
           <button
@@ -458,26 +458,32 @@ export const IonicCatalogView: React.FC = () => {
             onClick={openCreateModal}
             aria-label="Tambah produk"
             title="Tambah produk baru"
-            className="w-10 h-10 rounded-xl bg-[#0D9488] text-white flex items-center justify-center shrink-0 shadow-xs active:scale-95 transition-transform"
+            className="w-11 h-10 rounded-[var(--radius-control)] bg-[#0D9488] text-white flex items-center justify-center shrink-0 shadow-xs active:scale-95 transition-transform"
           >
-            <IonIcon icon={addOutline} className="text-xl" />
+            <IonIcon icon={addOutline} className="text-[20px]" />
           </button>
         </div>
 
         {categories.length > 1 && (
-          <IonSegment
-            scrollable
-            value={selectedCategory}
-            onIonChange={(e) => {
-              if (e.detail.value) setSelectedCategory(String(e.detail.value));
-            }}
-          >
-            {categories.map((cat) => (
-              <IonSegmentButton key={cat} value={cat}>
-                <IonLabel className="text-xs font-bold capitalize">{cat}</IonLabel>
-              </IonSegmentButton>
-            ))}
-          </IonSegment>
+          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+            {categories.map((cat) => {
+              const isActive = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`min-h-[32px] px-3 rounded-full text-xs font-bold capitalize whitespace-nowrap shrink-0 inline-flex items-center transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
+                      : 'bg-white text-slate-600 border border-slate-200'
+                  }`}
+                >
+                  <span>{cat}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
 
         {toastMsg && (
@@ -507,7 +513,7 @@ export const IonicCatalogView: React.FC = () => {
           </IonButton>
         </div>
       ) : viewMode === 'list' ? (
-        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
+        <div className="sp-page-container gap-2 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
           {filtered.map((item) => {
             const stock = Number(item.stock_available || 0);
             const isLow = stock <= 10;
@@ -523,7 +529,7 @@ export const IonicCatalogView: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') setSelectedProduct(item);
                 }}
-                className="w-full salampos-card-elevated p-3 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform cursor-pointer"
+                className="w-full salampos-card-elevated px-3 py-2 flex items-center justify-between gap-2.5 text-left active:scale-[0.98] transition-transform cursor-pointer"
               >
                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   {/* Thumbnail + Quick Upload */}
@@ -535,7 +541,7 @@ export const IonicCatalogView: React.FC = () => {
                     }}
                     disabled={isUploading}
                     aria-label={`Unggah foto ${item.product_name}`}
-                    className="relative w-12 h-12 rounded-xl bg-teal-50/80 border border-teal-100 overflow-hidden flex items-center justify-center shrink-0"
+                    className="relative w-10 h-10 rounded-[var(--radius-control)] bg-teal-50/80 border border-teal-100 overflow-hidden flex items-center justify-center shrink-0"
                   >
                     {isUploading ? (
                       <IonSpinner name="crescent" className="w-4 h-4 text-[#0D9488]" />
@@ -547,38 +553,38 @@ export const IonicCatalogView: React.FC = () => {
                         loading="lazy"
                       />
                     ) : (
-                      <span className="text-xs font-extrabold text-[#0F766E]">
+                      <span className="text-[11px] font-bold text-[#0F766E]">
                         {getInitials(item.product_name)}
                       </span>
                     )}
-                    <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-white/90 text-[#0F766E] flex items-center justify-center shadow-2xs">
-                      <IonIcon icon={cameraOutline} className="text-[10px]" />
+                    <span className="absolute bottom-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-white/90 text-[#0F766E] flex items-center justify-center shadow-2xs">
+                      <IonIcon icon={cameraOutline} className="text-[9px]" />
                     </span>
                   </button>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <h3 className="text-[13px] font-bold text-slate-900 truncate">
+                      <h3 className="sp-body font-semibold text-slate-900 truncate">
                         {item.product_name}
                       </h3>
                       {isInactive && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-bold shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-600 text-[10px] font-semibold shrink-0">
                           Nonaktif
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                    <p className="sp-secondary truncate mt-0.5">
                       {item.category || 'Umum'} • <span className="font-mono">{item.sku}</span>
                     </p>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
-                  <p className="text-xs font-extrabold text-[#0D9488] tabular-nums">
+                  <p className="sp-body font-bold text-[#0D9488] tabular-nums">
                     Rp {Number(item.price).toLocaleString('id-ID')}
                   </p>
                   <span
-                    className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${
+                    className={`inline-block mt-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
                       isLow ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-800'
                     }`}
                   >
@@ -591,7 +597,7 @@ export const IonicCatalogView: React.FC = () => {
         </div>
       ) : (
         /* Mode Kartu Produk (2 Kolom HP / 3 Kolom Tablet) */
-        <div className="p-3.5 grid grid-cols-2 md:grid-cols-3 gap-2.5 pb-24 md:pb-6">
+        <div className="p-3 grid grid-cols-2 md:grid-cols-3 gap-2 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
           {filtered.map((item) => {
             const stock = Number(item.stock_available || 0);
             const isLow = stock <= 10;
@@ -607,11 +613,11 @@ export const IonicCatalogView: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') setSelectedProduct(item);
                 }}
-                className="salampos-card-elevated p-2.5 flex flex-col justify-between text-left active:scale-[0.98] transition-transform cursor-pointer"
+                className="salampos-card-elevated p-2 flex flex-col justify-between text-left active:scale-[0.98] transition-transform cursor-pointer"
               >
                 <div>
                   {/* Foto Produk + Tombol Tambah/Ganti Foto di Kartu */}
-                  <div className="relative h-28 w-full rounded-xl bg-teal-50/75 overflow-hidden mb-2 flex items-center justify-center">
+                  <div className="relative h-20 w-full rounded-[var(--radius-control)] bg-teal-50/75 overflow-hidden mb-1.5 flex items-center justify-center">
                     {item.image_url ? (
                       <img
                         src={item.image_url}
@@ -713,22 +719,29 @@ export const IonicCatalogView: React.FC = () => {
           <div className="p-4 space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Status Produk</label>
-              <IonSegment
-                value={statusFilter}
-                onIonChange={(e) => {
-                  if (e.detail.value) setStatusFilter(e.detail.value as any);
-                }}
-              >
-                <IonSegmentButton value="all">
-                  <IonLabel className="text-xs">Semua</IonLabel>
-                </IonSegmentButton>
-                <IonSegmentButton value="active">
-                  <IonLabel className="text-xs">Aktif</IonLabel>
-                </IonSegmentButton>
-                <IonSegmentButton value="low_stock">
-                  <IonLabel className="text-xs">Stok Menipis</IonLabel>
-                </IonSegmentButton>
-              </IonSegment>
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+                {[
+                  { id: 'all' as const, label: 'Semua' },
+                  { id: 'active' as const, label: 'Aktif' },
+                  { id: 'low_stock' as const, label: 'Stok Menipis' },
+                ].map((opt) => {
+                  const isActive = statusFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setStatusFilter(opt.id)}
+                      className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
+                          : 'bg-white text-slate-600 border border-slate-200'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {branches.length > 0 && (

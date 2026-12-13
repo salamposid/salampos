@@ -11,7 +11,7 @@ Route::get('/ping', function () {
 
 // Tautan Pendaftaran Mandiri Calon Reseller (Publik per Slug Toko)
 Route::get('/public/reseller-register/{slug}', [PublicResellerRegistrationController::class, 'showStoreInfo']);
-Route::post('/public/reseller-register/{slug}', [PublicResellerRegistrationController::class, 'submit']);
+Route::post('/public/reseller-register/{slug}', [PublicResellerRegistrationController::class, 'submit'])->middleware('throttle:5,1');
 
 Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('/settings', [CustomerController::class, 'getSettings'])->middleware('feature:crm.customers');

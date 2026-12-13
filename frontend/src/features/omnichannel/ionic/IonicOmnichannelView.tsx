@@ -93,6 +93,15 @@ const PAYMENT_STATUS_META: Record<
   refunded: { label: 'Refund', badgeClass: 'bg-purple-50 text-purple-700' },
 };
 
+const CHANNEL_LABELS: Record<string, string> = {
+  MARKETPLACE_DER: 'Marketplace Der',
+  BANK_TRANSFER: 'Transfer Bank',
+  QRIS_INSTANT: 'QRIS',
+  COD_KURIR: 'Bayar di Tempat',
+};
+const formatChannel = (raw?: string) =>
+  (raw && CHANNEL_LABELS[raw]) || raw?.replace(/_/g, ' ') || '-';
+
 const formatRupiah = (val: number) =>
   'Rp ' + Number(val || 0).toLocaleString('id-ID');
 
@@ -1003,131 +1012,82 @@ export const IonicOmnichannelView: React.FC = () => {
   const storefrontUrl = getStorefrontUrl(storeSlug || storeProfile?.slug || '');
 
   return (
-    <IonContent className="bg-[#f1f5f9]">
+    <IonContent className="bg-[#f1f5f9] density-standard">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk menyegarkan..." />
       </IonRefresher>
 
-      <div className="p-3.5 pb-28 space-y-3">
-        {/* Feedback Banners */}
-        {notification && (
-          <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-800 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <IonIcon
-                icon={checkmarkCircleOutline}
-                className="text-base text-emerald-600 shrink-0"
-              />
-              <span className="leading-snug">{notification}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setNotification(null)}
-              className="text-emerald-700 font-extrabold px-1"
-            >
-              ×
-            </button>
+      {/* TOP STICKY SURFACE: Gabungkan Underline Sub-Tabs + Pencarian + Filter Status secara ringkas */}
+      <div className="sticky top-0 z-20 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+        {/* Baris 1: Underline Sub-Tabs + Aksi Cepat Ringkas */}
+        <div className="px-3.5 flex items-center justify-between gap-2 border-b border-slate-100">
+          <div className="flex items-center gap-4 overflow-x-auto scrollbar-none">
+            {tabItems.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative h-11 text-[13px] whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'font-bold text-[#0F766E]'
+                      : 'font-medium text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span
+                      className={`text-[11px] font-mono tabular-nums ${
+                        isActive ? 'text-[#0F766E]' : 'text-slate-400'
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  )}
+                  {isActive && (
+                    <span className="absolute bottom-0 inset-x-0 h-[2.5px] rounded-t-full bg-[#0D9488]" />
+                  )}
+                </button>
+              );
+            })}
           </div>
-        )}
 
-        {errorBanner && (
-          <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-800 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <IonIcon
-                icon={closeCircleOutline}
-                className="text-base text-rose-600 shrink-0"
-              />
-              <span className="leading-snug">{errorBanner}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="text-rose-700 font-extrabold px-1"
-            >
-              ×
-            </button>
-          </div>
-        )}
-
-        {/* Quick Top Action Bar (Compact, Native Style) */}
-        <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
-          {canOnlineStore && (
-            <a
-              href={storefrontUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="min-h-[38px] px-3.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 shrink-0 shadow-2xs active:scale-95 transition-transform"
-            >
-              <IonIcon icon={storefrontOutline} className="text-[#0D9488]" />
-              <span>Buka Storefront</span>
-              <IonIcon icon={openOutline} className="text-slate-400 text-xs" />
-            </a>
-          )}
-
-          {canMarketplace && (
-            <button
-              type="button"
-              onClick={handleSyncNow}
-              disabled={isSyncing}
-              className="min-h-[38px] px-3.5 rounded-xl bg-[#0D9488] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 shadow-xs active:scale-95 transition-transform disabled:opacity-60"
-            >
-              <IonIcon
-                icon={syncOutline}
-                className={isSyncing ? 'animate-spin' : ''}
-              />
-              <span>{isSyncing ? 'Menyinkronkan...' : 'Sinkronisasi Stok'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={isLoading}
-            className="min-h-[38px] px-3 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition-transform"
-          >
-            <IonIcon
-              icon={refreshOutline}
-              className={isLoading ? 'animate-spin text-[#0D9488]' : ''}
-            />
-            <span>Segarkan</span>
-          </button>
-        </div>
-
-        {/* Horizontal 1-Row Sub-Tab Navigation */}
-        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
-          {tabItems.map((tab) => {
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[36px] px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all active:scale-95 ${
-                  isActive
-                    ? 'bg-[#0D9488] text-white shadow-xs'
-                    : 'bg-white text-slate-600 border border-slate-200'
-                }`}
+          <div className="flex items-center gap-1 shrink-0">
+            {canOnlineStore && (
+              <a
+                href={storefrontUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Buka Storefront"
+                title="Buka Storefront"
+                className="w-9 h-9 rounded-xl text-slate-600 hover:bg-slate-100 inline-flex items-center justify-center active:scale-95 transition"
               >
-                <span>{tab.label}</span>
-                {typeof tab.count === 'number' && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none tabular-nums ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-slate-100 text-slate-600'
-                    }`}
-                  >
-                    {tab.count}
-                  </span>
-                )}
+                <IonIcon icon={storefrontOutline} className="text-[18px]" />
+              </a>
+            )}
+            {canMarketplace && (
+              <button
+                type="button"
+                onClick={handleSyncNow}
+                disabled={isSyncing}
+                aria-label="Sinkronisasi Stok"
+                title="Sinkronisasi Stok"
+                className="h-8 px-2.5 rounded-lg bg-teal-50 text-[#0F766E] hover:bg-teal-100 text-[12px] font-semibold inline-flex items-center gap-1 active:scale-95 transition disabled:opacity-60 cursor-pointer"
+              >
+                <IonIcon
+                  icon={syncOutline}
+                  className={`text-[15px] ${isSyncing ? 'animate-spin' : ''}`}
+                />
+                <span>{isSyncing ? 'Sinkron...' : 'Sinkron'}</span>
               </button>
-            );
-          })}
+            )}
+          </div>
         </div>
 
-        {/* ================= TAB 1: PESANAN ONLINE ================= */}
+        {/* Baris 2 & 3: Pencarian + Filter + Status Pill (hanya saat tab Pesanan aktif) */}
         {activeTab === 'orders' && canOrderQueue && (
-          <div className="space-y-3">
-            {/* Search & Period Filter */}
+          <div className="px-3.5 pt-2 pb-2 space-y-2">
             <div className="flex items-center gap-2">
               <div className="flex-1 min-w-0">
                 <IonSearchbar
@@ -1135,23 +1095,23 @@ export const IonicOmnichannelView: React.FC = () => {
                   onIonInput={(e) => setSearchQuery(e.detail.value || '')}
                   placeholder="Cari no. order atau pembeli..."
                   debounce={250}
+                  className="!p-0 [--background:#f1f5f9] [--border-radius:10px] [--box-shadow:none] h-10"
                 />
               </div>
               <button
                 type="button"
                 onClick={() => setIsFilterSheetOpen(true)}
-                className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 ${
+                className={`h-10 px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer ${
                   periodFilter !== 'all'
-                    ? 'bg-teal-50 border-teal-300 text-[#0F766E]'
-                    : 'bg-white border-slate-200 text-slate-700'
+                    ? 'bg-teal-50 border-[#0D9488] text-[#0F766E]'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <IonIcon icon={funnelOutline} />
+                <IonIcon icon={funnelOutline} className="text-sm" />
                 <span>Filter</span>
               </button>
             </div>
 
-            {/* Status Pills 1-Row Scrollable */}
             <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
               {[
                 { id: 'all', label: 'Semua' },
@@ -1169,7 +1129,7 @@ export const IonicOmnichannelView: React.FC = () => {
                     key={st.id}
                     type="button"
                     onClick={() => setStatusFilter(st.id)}
-                    className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ${
+                    className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
                       isActive
                         ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
                         : 'bg-white text-slate-600 border border-slate-200'
@@ -1191,32 +1151,53 @@ export const IonicOmnichannelView: React.FC = () => {
                 );
               })}
             </div>
+          </div>
+        )}
+      </div>
 
-            {/* Bulk Label Print Bar (Only if selected) */}
-            {selectedOrderIds.length > 0 && (
-              <div className="salampos-card-elevated p-3 flex items-center justify-between gap-2 bg-teal-50/70 border-teal-200">
-                <div className="text-xs font-bold text-[#115E59] tabular-nums">
-                  {selectedOrderIds.length} resi dipilih
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedOrderIds([])}
-                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-[11px] font-bold text-slate-600"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintBulkLabels}
-                    className="px-3 py-1.5 rounded-lg bg-[#0D9488] text-white text-[11px] font-bold inline-flex items-center gap-1"
-                  >
-                    <IonIcon icon={printOutline} />
-                    <span>Cetak Resi</span>
-                  </button>
-                </div>
-              </div>
-            )}
+      <div className="sp-page-container px-3.5 pt-3 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] md:pb-8">
+        {/* Feedback Banners */}
+        {notification && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200/80 text-xs font-medium text-emerald-900 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <IonIcon
+                icon={checkmarkCircleOutline}
+                className="text-base text-emerald-600 shrink-0"
+              />
+              <span className="leading-snug">{notification}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotification(null)}
+              className="text-emerald-700 font-bold px-1.5 py-0.5"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {errorBanner && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200/80 text-xs font-medium text-rose-900 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <IonIcon
+                icon={closeCircleOutline}
+                className="text-base text-rose-600 shrink-0"
+              />
+              <span className="leading-snug">{errorBanner}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="text-rose-700 font-bold px-1.5 py-0.5"
+            >
+              ×
+            </button>
+          </div>
+        )}
+
+        {/* ================= TAB 1: PESANAN ONLINE ================= */}
+        {activeTab === 'orders' && canOrderQueue && (
+          <div className="space-y-3">
 
             {/* Order List Cards */}
             {isLoading && orders.length === 0 ? (
@@ -1322,8 +1303,8 @@ export const IonicOmnichannelView: React.FC = () => {
                             <p className="text-sm font-black text-[#0D9488] tabular-nums">
                               {formatRupiah(order.grand_total)}
                             </p>
-                            <p className="text-[10px] font-semibold text-slate-400 uppercase">
-                              {order.payment_method || '-'}
+                            <p className="text-[10px] font-semibold text-slate-400">
+                              {formatChannel(order.payment_method)}
                             </p>
                           </div>
                         </div>
@@ -3048,6 +3029,31 @@ export const IonicOmnichannelView: React.FC = () => {
           }}
           onError={showError}
         />
+      )}
+      {/* FLOATING BULK PRINT BAR: Melayang rapi tepat di atas navigasi bawah saat ada resi dipilih */}
+      {selectedOrderIds.length > 0 && (
+        <div className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] inset-x-3.5 z-30 bg-slate-900 text-white rounded-2xl px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2">
+          <span className="text-xs font-medium tabular-nums">
+            {selectedOrderIds.length} resi dipilih
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedOrderIds([])}
+              className="h-8 px-2.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handlePrintBulkLabels}
+              className="h-8 px-3 rounded-lg bg-[#0D9488] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <IonIcon icon={printOutline} />
+              <span>Cetak Resi</span>
+            </button>
+          </div>
+        </div>
       )}
     </IonContent>
   );

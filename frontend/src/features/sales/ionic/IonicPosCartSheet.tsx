@@ -103,13 +103,13 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
       onDidDismiss={onDismiss}
       className="salampos-cart-sheet-modal"
     >
-      <div className="flex flex-col h-full bg-white overflow-hidden">
+      <div className="flex flex-col h-full bg-white overflow-hidden density-compact">
         <IonHeader className="shrink-0 salampos-sheet-header">
-          <div className="pt-2 pb-1 flex justify-center bg-white">
-            <div className="w-10 h-1.5 rounded-full bg-slate-300" />
+          <div className="pt-1.5 pb-0.5 flex justify-center bg-white">
+            <div className="w-9 h-1 rounded-full bg-slate-300" />
           </div>
           <IonToolbar className="salampos-sheet-toolbar">
-            <IonTitle className="text-sm font-extrabold text-slate-900">
+            <IonTitle className="text-[14px] font-bold text-slate-900">
               Keranjang ({totalItemCount} Item)
             </IonTitle>
             <IonButtons slot="end">
@@ -227,7 +227,7 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
                 return (
                   <IonItem key={item.product_variant_id}>
                     <IonLabel className="py-1.5">
-                      <h4 className="text-xs font-bold text-slate-900 truncate">
+                      <h4 className="text-[12px] font-medium text-slate-900 truncate">
                         {item.product_name}
                       </h4>
                       <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[11px] text-slate-500 tabular-nums">
@@ -261,7 +261,7 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
                           </span>
                         ) : null}
                         <span>•</span>
-                        <span className="font-bold text-slate-800">
+                        <span className="font-semibold text-slate-800">
                           Rp {item.subtotal.toLocaleString('id-ID')}
                         </span>
                       </div>
@@ -273,18 +273,18 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
                           type="button"
                           onClick={() => updateQuantity(item.product_variant_id, -1)}
                           aria-label={`Kurangi jumlah ${item.product_name}`}
-                          className="w-9 h-9 flex items-center justify-center text-slate-600 active:scale-90 transition-transform"
+                          className="w-11 h-11 flex items-center justify-center text-slate-600 active:scale-90 transition-transform"
                         >
                           <IonIcon icon={removeOutline} className="text-base" />
                         </button>
-                        <span className="w-7 text-center text-xs font-extrabold text-slate-900 tabular-nums">
+                        <span className="w-7 text-center text-[12px] font-semibold text-slate-900 tabular-nums">
                           {item.quantity}
                         </span>
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.product_variant_id, 1)}
                           aria-label={`Tambah jumlah ${item.product_name}`}
-                          className="w-9 h-9 flex items-center justify-center text-[#0D9488] active:scale-90 transition-transform"
+                          className="w-11 h-11 flex items-center justify-center text-[#0D9488] active:scale-90 transition-transform"
                         >
                           <IonIcon icon={addOutline} className="text-base" />
                         </button>
@@ -294,7 +294,7 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
                         type="button"
                         onClick={() => removeItem(item.product_variant_id)}
                         aria-label={`Hapus ${item.product_name}`}
-                        className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-rose-600 rounded-xl"
+                        className="w-10 h-10 flex items-center justify-center text-slate-400 hover:text-rose-600 rounded-xl"
                       >
                         <IonIcon icon={trashOutline} className="text-base" />
                       </button>
@@ -306,17 +306,17 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
           )}
         </div>
 
-        <div className="shrink-0 p-4 border-t border-slate-200 bg-white space-y-3 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+        <div className="shrink-0 p-3 border-t border-slate-200 bg-white space-y-2 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]">
           {/* Catatan Transaksi */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50/70 focus-within:border-[#0D9488] focus-within:bg-white transition-colors">
-            <IonIcon icon={documentTextOutline} className="text-slate-400 shrink-0 text-base" />
+          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-control)] border border-slate-200 bg-slate-50/70 focus-within:border-[#0D9488] focus-within:bg-white transition-colors">
+            <IonIcon icon={documentTextOutline} className="text-slate-400 shrink-0 text-sm" />
             <input
               type="text"
               value={orderNote}
               onChange={(e) => setOrderNote(e.target.value)}
               placeholder="Catatan transaksi (opsional)..."
               aria-label="Catatan transaksi"
-              className="w-full bg-transparent text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none"
+              className="w-full bg-transparent text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none"
             />
           </div>
 
@@ -371,9 +371,9 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
                 </span>
               </div>
             )}
-            <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
-              <span className="text-sm font-bold text-slate-900">Total Pembayaran</span>
-              <span className="text-xl font-black text-[#0D9488] tabular-nums">
+            <div className="pt-1.5 border-t border-slate-200 flex justify-between items-baseline">
+              <span className="text-[13px] font-bold text-slate-900">Total Pembayaran</span>
+              <span className="text-[18px] font-extrabold text-[#0D9488] tabular-nums">
                 Rp {grandTotal.toLocaleString('id-ID')}
               </span>
             </div>
@@ -384,7 +384,7 @@ export const IonicPosCartSheet: React.FC<IonicPosCartSheetProps> = ({
             color="primary"
             disabled={cart.length === 0}
             onClick={onProceedPayment}
-            className="min-h-[48px] font-bold"
+            className="min-h-[44px] h-[44px] text-[13px] font-bold"
           >
             <IonIcon slot="start" icon={cardOutline} />
             {isSimpleMode ? 'Bayar' : 'Lanjut ke Pembayaran'}

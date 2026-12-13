@@ -141,7 +141,7 @@ export const PlatformTicketsScreen: React.FC = () => {
             type="button"
             onClick={loadData}
             disabled={loading}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Muat Ulang</span>
@@ -149,7 +149,7 @@ export const PlatformTicketsScreen: React.FC = () => {
           <button
             type="button"
             onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Buat Tiket Baru</span>
@@ -158,7 +158,59 @@ export const PlatformTicketsScreen: React.FC = () => {
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Compact Ticket List (< 768px) */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {!loading && tickets.length === 0 && (
+            <div className="py-8 px-4 text-center text-xs text-slate-400">
+              Belum ada tiket bantuan tercatat.
+            </div>
+          )}
+          {tickets.map((t) => (
+            <div key={t.id} className="p-3.5 space-y-2 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <span className="font-mono font-bold text-teal-800">{t.ticket_code}</span>
+                  <p className="font-bold text-slate-800 truncate">{t.tenant_name}</p>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                    t.status === 'resolved'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : t.status === 'in_progress'
+                      ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                  }`}
+                >
+                  {t.status === 'resolved' ? 'Selesai' : t.status === 'in_progress' ? 'Diproses' : 'Baru'}
+                </span>
+              </div>
+              <div>
+                <p className="font-bold text-slate-800">{t.subject}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">{t.description}</p>
+                {t.follow_up_note && (
+                  <p className="text-[11px] text-teal-800 bg-teal-50 px-2.5 py-1.5 rounded-lg mt-1.5">
+                    <strong>Catatan:</strong> {t.follow_up_note}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <span className="inline-flex items-center space-x-1 text-[11px] font-semibold text-slate-600 truncate">
+                  <UserCheck className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                  <span className="truncate">{t.assigned_to_name}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openFollowUp(t)}
+                  className="min-h-[44px] px-3.5 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                >
+                  Tindak Lanjuti
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -231,21 +283,26 @@ export const PlatformTicketsScreen: React.FC = () => {
 
       {/* Modal Buat Tiket */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-bold text-sm text-slate-800">Catat Tiket Bantuan Tenant</h3>
-              <button type="button" onClick={() => setIsModalOpen(false)} className="p-1 text-slate-400 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                aria-label="Tutup"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="p-5 space-y-3.5 text-xs">
+            <form onSubmit={handleCreate} className="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Organisasi Tenant</label>
                 <select
                   value={tenantId}
                   onChange={(e) => setTenantId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                 >
                   {tenants.map((ten) => (
                     <option key={ten.id} value={ten.id}>
@@ -254,13 +311,13 @@ export const PlatformTicketsScreen: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Prioritas</label>
                   <select
                     value={priority}
                     onChange={(e) => setPriority(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                   >
                     <option value="low">Rendah</option>
                     <option value="normal">Normal</option>
@@ -272,7 +329,7 @@ export const PlatformTicketsScreen: React.FC = () => {
                   <select
                     value={assignedPicId}
                     onChange={(e) => setAssignedPicId(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                   >
                     <option value="">-- Belum Ditugaskan --</option>
                     {staffOptions.map((s) => (
@@ -291,7 +348,7 @@ export const PlatformTicketsScreen: React.FC = () => {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Contoh: Kendala Printer Thermal 58mm"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl"
                 />
               </div>
               <div>
@@ -308,14 +365,14 @@ export const PlatformTicketsScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Tiket'}
                 </button>
@@ -327,21 +384,26 @@ export const PlatformTicketsScreen: React.FC = () => {
 
       {/* Modal Tindak Lanjut Tiket */}
       {activeTicket && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-slate-800">Tindak Lanjut {activeTicket.ticket_code}</h3>
-              <button type="button" onClick={() => setActiveTicket(null)} className="p-1 text-slate-400 cursor-pointer">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-sm text-slate-800 truncate">Tindak Lanjut {activeTicket.ticket_code}</h3>
+              <button
+                type="button"
+                onClick={() => setActiveTicket(null)}
+                aria-label="Tutup"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveFollowUp} className="p-5 space-y-3.5 text-xs">
+            <form onSubmit={handleSaveFollowUp} className="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Penanggung Jawab (PIC)</label>
                 <select
                   value={editPicId}
                   onChange={(e) => setEditPicId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-semibold"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl font-semibold bg-white"
                 >
                   <option value="">-- Belum Ditugaskan --</option>
                   {staffOptions.map((s) => (
@@ -356,7 +418,7 @@ export const PlatformTicketsScreen: React.FC = () => {
                 <select
                   value={editStatus}
                   onChange={(e) => setEditStatus(e.target.value as any)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-semibold"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl font-semibold bg-white"
                 >
                   <option value="open">Baru</option>
                   <option value="in_progress">Diproses</option>
@@ -376,14 +438,14 @@ export const PlatformTicketsScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTicket(null)}
-                  className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={updating}
-                  className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
                 >
                   {updating ? 'Menyimpan...' : 'Simpan'}
                 </button>

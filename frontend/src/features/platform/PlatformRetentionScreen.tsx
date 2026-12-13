@@ -48,14 +48,14 @@ export const PlatformRetentionScreen: React.FC = () => {
   }, []);
 
   return (
-    <div className="space-y-6 animate-fade-in">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black text-slate-800 tracking-tight flex items-center space-x-2">
-            <TrendingUp className="w-6 h-6 text-[#0D9488]" />
-            <span>Analitik Retensi & Deteksi Churn Tenant</span>
+    <div className="space-y-4 sm:space-y-6 animate-fade-in">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-slate-800 tracking-tight flex items-center space-x-2">
+            <TrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-[#0D9488] shrink-0" />
+            <span>Analitik Retensi &amp; Deteksi Churn Tenant</span>
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 mt-0.5 sm:mt-1">
             Mendeteksi toko yang tidak bertransaksi dalam 14 hari terakhir agar tim CS dapat melakukan tindak lanjut proaktif.
           </p>
         </div>
@@ -64,7 +64,7 @@ export const PlatformRetentionScreen: React.FC = () => {
           type="button"
           onClick={loadRetention}
           disabled={loading}
-          className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer w-fit"
+          className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer w-fit shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Segarkan</span>
@@ -72,36 +72,75 @@ export const PlatformRetentionScreen: React.FC = () => {
       </div>
 
       {/* KPI Summary */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Tingkat Retensi Aktif</p>
-          <h2 className="text-2xl font-black text-teal-700 mt-2 tabular-nums">{summary.retention_rate}%</h2>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">
-            {summary.healthy_tenants} dari {summary.total_tenants} tenant aktif bertransaksi
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Retensi Aktif</p>
+          <h2 className="text-lg sm:text-2xl font-black text-teal-700 mt-1.5 sm:mt-2 tabular-nums">{summary.retention_rate}%</h2>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 tabular-nums">
+            {summary.healthy_tenants} dari {summary.total_tenants} tenant aktif
           </p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Tenant Sehat (14 Hari)</p>
-          <h2 className="text-2xl font-black text-emerald-700 mt-2 tabular-nums">{summary.healthy_tenants} Toko</h2>
-          <p className="text-xs text-slate-500 mt-1">Ada transaksi POS 14 hari terakhir</p>
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Tenant Sehat (14H)</p>
+          <h2 className="text-lg sm:text-2xl font-black text-emerald-700 mt-1.5 sm:mt-2 tabular-nums">{summary.healthy_tenants} Toko</h2>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1">Transaksi POS 14 hari terakhir</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Berisiko Berhenti (At-Risk)</p>
-          <h2 className="text-2xl font-black text-rose-700 mt-2 tabular-nums">{summary.at_risk_tenants} Toko</h2>
-          <p className="text-xs text-slate-500 mt-1">Tidak ada transaksi &gt; 14 hari</p>
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Berisiko (At-Risk)</p>
+          <h2 className="text-lg sm:text-2xl font-black text-rose-700 mt-1.5 sm:mt-2 tabular-nums">{summary.at_risk_tenants} Toko</h2>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1">Tidak ada transaksi &gt; 14 hari</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Status Langganan</p>
-          <h2 className="text-2xl font-black text-slate-800 mt-2 tabular-nums">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Status Langganan</p>
+          <h2 className="text-lg sm:text-2xl font-black text-slate-800 mt-1.5 sm:mt-2 tabular-nums truncate">
             {summary.paid_tenants} Berbayar
           </h2>
-          <p className="text-xs text-slate-500 mt-1 tabular-nums">{summary.trial_tenants} masih uji coba</p>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1 tabular-nums">{summary.trial_tenants} uji coba</p>
         </div>
       </div>
 
-      {/* Retention Table */}
+      {/* Retention List (Mobile) & Table (Tablet/Desktop) */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        <div className="md:hidden divide-y divide-slate-100">
+          {tenants.map((t) => (
+            <div key={t.id} className="px-4 py-3 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-slate-800 truncate">{t.name}</p>
+                  <p className="text-[11px] font-mono text-teal-700">{t.business_code || '-'}</p>
+                </div>
+                {t.risk_status === 'healthy' ? (
+                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>Aktif Sehat</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                    <AlertTriangle className="w-3 h-3" />
+                    <span>Perlu Follow-Up</span>
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                <span className="text-slate-600 font-semibold">
+                  {t.sales_30d.toLocaleString('id-ID')} Tx ·{' '}
+                  <strong className="text-slate-900">Rp {Math.round(t.gmv_30d).toLocaleString('id-ID')}</strong>
+                </span>
+                <span className="text-[10px] text-teal-700 font-semibold truncate">
+                  {t.last_activity_label || 'Belum ada aktivitas'}
+                </span>
+              </div>
+            </div>
+          ))}
+          {!loading && tenants.length === 0 && (
+            <div className="py-8 text-center text-xs text-slate-400">
+              <Activity className="w-5 h-5 mx-auto mb-1 opacity-40" />
+              Belum ada data tenant.
+            </div>
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

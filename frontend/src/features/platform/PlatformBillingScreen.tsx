@@ -379,12 +379,12 @@ export const PlatformBillingScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => loadBilling()}
             disabled={loading}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Muat Ulang</span>
@@ -392,7 +392,7 @@ export const PlatformBillingScreen: React.FC = () => {
           <button
             type="button"
             onClick={openCreateInvoiceModal}
-            className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Terbitkan Invoice</span>
@@ -401,46 +401,46 @@ export const PlatformBillingScreen: React.FC = () => {
       </div>
 
       {/* 4 KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Pendapatan Lunas Bulan Ini</p>
-          <h2 className="text-2xl font-black text-emerald-700 mt-2 tabular-nums">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Pendapatan Lunas</p>
+          <h2 className="text-lg sm:text-2xl font-black text-emerald-700 mt-1.5 sm:mt-2 tabular-nums truncate">
             Rp {Math.round(summary.paid_this_month).toLocaleString('id-ID')}
           </h2>
-          <p className="text-[11px] text-slate-500 mt-1">Akumulasi invoice berstatus Lunas</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-1 truncate">Akumulasi lunas bulan ini</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Antrean Verifikasi Manual</p>
-          <h2 className="text-2xl font-black text-indigo-800 mt-2 tabular-nums">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Perlu Verifikasi</p>
+          <h2 className="text-lg sm:text-2xl font-black text-indigo-800 mt-1.5 sm:mt-2 tabular-nums">
             {summary.pending_verification_count} Invoice
           </h2>
-          <p className="text-[11px] text-slate-500 mt-1">Menunggu pengecekan mutasi bank</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-1 truncate">Menunggu cek mutasi bank</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Belum Dibayar (Unpaid)</p>
-          <h2 className="text-2xl font-black text-amber-700 mt-2 tabular-nums">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Belum Dibayar</p>
+          <h2 className="text-lg sm:text-2xl font-black text-amber-700 mt-1.5 sm:mt-2 tabular-nums">
             {summary.unpaid_count} Invoice
           </h2>
-          <p className="text-[11px] text-slate-500 mt-1">Menunggu pembayaran tenant</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-1 truncate">Menunggu bayar tenant</p>
         </div>
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
-          <p className="text-xs font-bold uppercase text-slate-400">Melewati Jatuh Tempo</p>
-          <h2 className="text-2xl font-black text-rose-700 mt-2 tabular-nums">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
+          <p className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 leading-tight">Jatuh Tempo</p>
+          <h2 className="text-lg sm:text-2xl font-black text-rose-700 mt-1.5 sm:mt-2 tabular-nums">
             {summary.overdue_count} Invoice
           </h2>
-          <p className="text-[11px] text-slate-500 mt-1">Perlu tindak lanjut tim Finance</p>
+          <p className="text-[10px] sm:text-[11px] text-slate-500 mt-1 truncate">Perlu tindak lanjut</p>
         </div>
       </div>
 
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{feedback}</span>
         </div>
       )}
 
       {/* Sub-Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="flex overflow-x-auto sm:flex-wrap gap-1.5 sm:gap-2 border-b border-slate-200 pb-3">
         {[
           { id: 'invoices', label: 'Invoice & Verifikasi', icon: Receipt },
           { id: 'subscriptions', label: 'Status Langganan Tenant', icon: Building2 },
@@ -452,13 +452,13 @@ export const PlatformBillingScreen: React.FC = () => {
               key={t.id}
               type="button"
               onClick={() => setSubTab(t.id as any)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 subTab === t.id
                   ? 'bg-[#0D9488] text-white shadow-xs'
                   : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{t.label}</span>
             </button>
           );
@@ -480,7 +480,7 @@ export const PlatformBillingScreen: React.FC = () => {
                 key={f.id}
                 type="button"
                 onClick={() => setStatusFilter(f.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
                   statusFilter === f.id
                     ? 'bg-slate-800 text-white'
                     : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
@@ -492,7 +492,90 @@ export const PlatformBillingScreen: React.FC = () => {
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
+            {/* Mobile Compact Invoice List (< 768px) */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {!loading && invoices.length === 0 && (
+                <div className="py-8 px-4 text-center text-xs text-slate-400">
+                  Belum ada invoice pada filter ini.
+                </div>
+              )}
+              {invoices.map((inv) => {
+                const badge = invoiceBadge(inv.status);
+                const modeLabel =
+                  inv.payment_mode === 'payment_gateway'
+                    ? 'Otomatis (Gateway)'
+                    : inv.payment_mode === 'qris'
+                    ? 'QRIS Statis'
+                    : 'Transfer Manual';
+                return (
+                  <div key={inv.id} className="p-3.5 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-mono font-bold text-teal-800 truncate">{inv.invoice_number}</p>
+                        <p className="font-bold text-slate-800 truncate">{inv.tenant_name}</p>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${badge.cls}`}>
+                        {badge.text}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-100">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-slate-700 truncate">
+                          {inv.plan_name} ({inv.duration_months} Bln)
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {modeLabel}{inv.proof_path ? ' · Bukti Terlampir' : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0 tabular-nums">
+                        <p className="text-sm font-black text-slate-900">
+                          Rp {Math.round(inv.total_payable).toLocaleString('id-ID')}
+                        </p>
+                        {inv.unique_code > 0 && (
+                          <p className="text-[10px] text-slate-400">+{inv.unique_code} unik</p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-400 font-mono tabular-nums">
+                        {inv.paid_at ? `Bayar: ${new Date(inv.paid_at).toLocaleDateString('id-ID')}` : inv.business_code || '-'}
+                      </span>
+                      {inv.status === 'pending_verification' ? (
+                        <button
+                          type="button"
+                          onClick={() => openVerificationModal(inv)}
+                          className="min-h-[44px] px-3.5 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold cursor-pointer inline-flex items-center space-x-1.5 shrink-0"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Periksa &amp; Verifikasi</span>
+                        </button>
+                      ) : inv.status !== 'paid' ? (
+                        <button
+                          type="button"
+                          onClick={() => openVerificationModal(inv)}
+                          className="min-h-[44px] px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold cursor-pointer shrink-0"
+                        >
+                          Pelunasan Manual
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openVerificationModal(inv)}
+                          className="min-h-[44px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center space-x-1.5 shrink-0"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Detail &amp; Bukti</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -602,7 +685,30 @@ export const PlatformBillingScreen: React.FC = () => {
       {/* TAB 2: STATUS LANGGANAN TENANT */}
       {subTab === 'subscriptions' && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {subscriptions.map((s) => (
+              <div key={s.id} className="p-3.5 space-y-1 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-slate-800 truncate">{s.tenant_name}</p>
+                    <p className="text-[10px] font-mono text-slate-400">{s.business_code || '-'}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200 uppercase shrink-0">
+                    {s.status}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <span className="font-semibold text-slate-700">
+                    {s.plan_name} · {s.billing_cycle === 'yearly' ? 'Tahunan' : 'Bulanan'}
+                  </span>
+                  <span className="font-mono text-slate-500 tabular-nums">
+                    {s.end_date ? new Date(s.end_date).toLocaleDateString('id-ID') : '-'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -1024,21 +1130,21 @@ export const PlatformBillingScreen: React.FC = () => {
           : proofMime.includes('pdf');
 
         return (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
               {/* Header */}
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0">
-                <div className="flex items-center space-x-2.5">
-                  <ShieldCheck className="w-5 h-5 text-[#0D9488]" />
-                  <div>
-                    <h3 className="font-bold text-sm text-slate-900">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/80 shrink-0 gap-2">
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <ShieldCheck className="w-5 h-5 text-[#0D9488] shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="font-bold text-sm text-slate-900 truncate">
                       {isPaid
                         ? `Arsip Audit Pembayaran ${verifyModalInv.invoice_number}`
                         : isPendingVerif
                         ? `Verifikasi Bukti Pembayaran ${verifyModalInv.invoice_number}`
                         : `Pelunasan Manual Admin ${verifyModalInv.invoice_number}`}
                     </h3>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-[11px] text-slate-500 truncate">
                       {verifyModalInv.tenant_name} · {verifyModalInv.plan_name} ({verifyModalInv.duration_months} Bulan)
                     </p>
                   </div>
@@ -1046,14 +1152,15 @@ export const PlatformBillingScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setVerifyModalInv(null)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-lg cursor-pointer"
+                  aria-label="Tutup Modal Verifikasi"
+                  className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 rounded-xl cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               {/* Body: 2 Columns */}
-              <div className="p-5 overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
                 {/* Left Column: Invoice Breakdown & Audit Form */}
                 <div className="lg:col-span-7 space-y-4">
                   {/* Invoice Summary Card */}
@@ -1365,21 +1472,26 @@ export const PlatformBillingScreen: React.FC = () => {
 
       {/* Modal Terbitkan Invoice */}
       {isCreateInvOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-bold text-sm text-slate-800">Terbitkan Invoice Tagihan Baru</h3>
-              <button type="button" onClick={() => setIsCreateInvOpen(false)} className="p-1 text-slate-400 cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setIsCreateInvOpen(false)}
+                aria-label="Tutup Modal Invoice"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateInvoice} className="p-5 space-y-3.5 text-xs">
+            <form onSubmit={handleCreateInvoice} className="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Tenant</label>
                 <select
                   value={newInvTenantId}
                   onChange={(e) => setNewInvTenantId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                 >
                   {tenantsOpt.map((t) => (
                     <option key={t.id} value={t.id}>
@@ -1393,7 +1505,7 @@ export const PlatformBillingScreen: React.FC = () => {
                 <select
                   value={newInvPlanId}
                   onChange={(e) => setNewInvPlanId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                 >
                   {plansOpt.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -1402,13 +1514,13 @@ export const PlatformBillingScreen: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Durasi</label>
                   <select
                     value={newInvMonths}
                     onChange={(e) => setNewInvMonths(Number(e.target.value))}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                   >
                     <option value={1}>Bulanan (1 Bulan)</option>
                     <option value={12}>Tahunan (12 Bulan)</option>
@@ -1419,7 +1531,7 @@ export const PlatformBillingScreen: React.FC = () => {
                   <select
                     value={newInvMode}
                     onChange={(e) => setNewInvMode(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white"
                   >
                     <option value="manual_transfer">Transfer Manual</option>
                     <option value="qris">QRIS Statis</option>
@@ -1433,21 +1545,21 @@ export const PlatformBillingScreen: React.FC = () => {
                   type="text"
                   value={newInvNotes}
                   onChange={(e) => setNewInvNotes(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl"
                 />
               </div>
               <div className="flex justify-end space-x-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsCreateInvOpen(false)}
-                  className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={creatingInv}
-                  className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
                 >
                   {creatingInv ? 'Menerbitkan...' : 'Terbitkan Invoice'}
                 </button>

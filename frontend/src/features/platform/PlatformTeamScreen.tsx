@@ -144,12 +144,12 @@ export const PlatformTeamScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={loadTeam}
             disabled={loading}
-            className="h-9 px-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] px-3.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer flex-1 sm:flex-none"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Muat Ulang</span>
@@ -157,7 +157,7 @@ export const PlatformTeamScreen: React.FC = () => {
           <button
             type="button"
             onClick={openCreateModal}
-            className="h-9 px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer flex-1 sm:flex-none"
           >
             <Plus className="w-4 h-4" />
             <span>Tambah Operator</span>
@@ -183,7 +183,50 @@ export const PlatformTeamScreen: React.FC = () => {
       )}
 
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Mobile Compact Operator Cards */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {staff.length === 0 && !loading ? (
+            <div className="py-10 px-4 text-center text-xs text-slate-400">
+              Belum ada operator internal platform terdaftar.
+            </div>
+          ) : (
+            staff.map((s) => (
+              <div key={s.id} className="p-3.5 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-800 truncate">{s.name}</div>
+                    <div className="text-[11px] text-slate-600 font-mono break-all mt-0.5">{s.email}</div>
+                  </div>
+                  {s.status === 'active' ? (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                      Aktif
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+                      Nonaktif
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
+                    {roleLabel(s.role)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openEditModal(s)}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:border-teal-400 hover:text-[#0F766E] text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>Edit</span>
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -243,21 +286,22 @@ export const PlatformTeamScreen: React.FC = () => {
 
       {/* Modal Tambah / Edit Operator */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-bold text-sm text-slate-800">
                 {editingStaff ? 'Edit Operator & Peran RBAC' : 'Tambah Operator Internal Platform'}
               </h3>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Tutup modal"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSubmit} className="p-5 space-y-3.5 text-xs">
+            <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3.5 text-xs overflow-y-auto flex-1">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Nama Lengkap</label>
                 <input
@@ -265,7 +309,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
               <div>
@@ -275,7 +319,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
               <div>
@@ -285,7 +329,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="08xxxxxxxxxx"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
               <div>
@@ -299,7 +343,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   placeholder={editingStaff ? 'Kosongkan jika tidak ingin mengganti sandi' : ''}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 />
               </div>
               <div className={editingStaff ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
@@ -308,7 +352,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as any)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                   >
                     <option value="platform_support">Tim Support (Helpdesk &amp; Bantuan)</option>
                     <option value="platform_finance">Tim Finance (Billing &amp; MRR)</option>
@@ -321,7 +365,7 @@ export const PlatformTeamScreen: React.FC = () => {
                     <select
                       value={status}
                       onChange={(e) => setStatus(e.target.value as 'active' | 'inactive')}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                      className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                     >
                       <option value="active">Aktif</option>
                       <option value="inactive">Nonaktif</option>
@@ -329,7 +373,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   </div>
                 )}
               </div>
-              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
                 {editingStaff ? (
                   <button
                     type="button"
@@ -338,7 +382,7 @@ export const PlatformTeamScreen: React.FC = () => {
                       setIsModalOpen(false);
                       setDeletingStaff(target);
                     }}
-                    className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    className="min-h-[44px] px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Hapus</span>
@@ -350,14 +394,14 @@ export const PlatformTeamScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                    className="min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
                   >
                     {saving ? 'Menyimpan...' : editingStaff ? 'Simpan Perubahan' : 'Simpan Operator'}
                   </button>
@@ -370,8 +414,8 @@ export const PlatformTeamScreen: React.FC = () => {
 
       {/* Modal Konfirmasi Hapus Operator */}
       {deletingStaff && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden border border-slate-200">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm max-h-[90dvh] overflow-y-auto border border-slate-200">
             <div className="p-5 space-y-3">
               <div className="flex items-center gap-2.5 text-rose-700">
                 <div className="p-2 bg-rose-50 rounded-xl border border-rose-200">
@@ -381,7 +425,7 @@ export const PlatformTeamScreen: React.FC = () => {
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
                 Akun <strong className="text-slate-900">{deletingStaff.name}</strong> (
-                <span className="font-mono">{deletingStaff.email}</span>) akan dihapus permanen dan tidak bisa
+                <span className="font-mono break-all">{deletingStaff.email}</span>) akan dihapus permanen dan tidak bisa
                 mengakses Platform Console lagi.
               </p>
               <div className="flex justify-end gap-2 pt-2">
@@ -389,7 +433,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   type="button"
                   disabled={saving}
                   onClick={() => setDeletingStaff(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
                 >
                   Batal
                 </button>
@@ -397,7 +441,7 @@ export const PlatformTeamScreen: React.FC = () => {
                   type="button"
                   disabled={saving}
                   onClick={handleConfirmDelete}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
                   {saving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>

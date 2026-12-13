@@ -386,14 +386,14 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center space-x-1.5 text-xs font-bold text-teal-700 hover:text-teal-900 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center space-x-1.5 text-xs font-bold text-teal-700 hover:text-teal-900 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Kembali ke Direktori Tenant</span>
           </button>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">{t.name}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg sm:text-2xl font-black text-slate-800 tracking-tight">{t.name}</h1>
             <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 text-teal-800 font-mono text-xs font-bold">
               {t.business_code || `ID-${t.id}`}
             </span>
@@ -412,7 +412,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
           <button
             type="button"
             onClick={loadDetail}
-            className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Segarkan</span>
@@ -420,7 +420,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
           <button
             type="button"
             onClick={() => onImpersonate(tenantActionItem)}
-            className="px-3.5 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer"
           >
             <LogIn className="w-3.5 h-3.5" />
             <span>Masuk Mode Bantuan</span>
@@ -428,7 +428,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
           <button
             type="button"
             onClick={() => onOpenResetPassword(tenantActionItem)}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer"
           >
             <KeyRound className="w-3.5 h-3.5" />
             <span>Reset Sandi</span>
@@ -439,7 +439,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
               await onToggleSuspend(t.id);
               await loadDetail();
             }}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer ${
+            className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center space-x-1.5 cursor-pointer ${
               t.status === 'suspended'
                 ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200'
                 : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'
@@ -453,14 +453,14 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
 
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{feedback}</span>
         </div>
       )}
 
       {/* 4 KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs min-w-0">
           <div className="flex justify-between items-start">
             <span className="text-[11px] font-bold uppercase text-slate-400">Performa Penjualan</span>
             <TrendingUp className="w-4 h-4 text-teal-600" />
@@ -531,7 +531,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
       </div>
 
       {/* 6 Navigation Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <div className="flex overflow-x-auto sm:flex-wrap gap-1.5 sm:gap-2 border-b border-slate-200 pb-3">
         {[
           { id: 'identity', label: 'Identitas & Paket', icon: Building2 },
           { id: 'history', label: 'Histori Aktivitas & Transaksi', icon: History },
@@ -546,13 +546,13 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id as DetailTab)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer ${
+              className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === tab.id
                   ? 'bg-[#0D9488] text-white shadow-xs'
                   : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{tab.label}</span>
             </button>
           );
@@ -833,7 +833,29 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
               <h3 className="font-bold text-sm text-slate-800">Timeline Log Aktivitas Tenant</h3>
               <p className="text-[11px] text-slate-500">30 catatan aktivitas sistem terbaru milik toko ini</p>
             </div>
-            <div className="overflow-x-auto">
+            <div className="md:hidden divide-y divide-slate-100">
+              {data.activity_logs.length === 0 ? (
+                <p className="py-6 text-center text-slate-400">
+                  Belum ada log aktivitas tercatat untuk tenant ini.
+                </p>
+              ) : (
+                data.activity_logs.map((log) => (
+                  <div key={log.id} className="p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800 truncate">{log.actor_name || 'System'}</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-[10px] font-bold text-slate-700 shrink-0">
+                        {log.action.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="text-slate-600">{log.description}</p>
+                    <p className="font-mono text-[10px] text-slate-400 tabular-nums">
+                      {new Date(log.created_at).toLocaleString('id-ID')}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -878,7 +900,29 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
             <div className="p-4 border-b border-slate-100 bg-slate-50/70">
               <h3 className="font-bold text-sm text-slate-800">Transaksi POS Terbaru (20 Terakhir)</h3>
             </div>
-            <div className="overflow-x-auto">
+            <div className="md:hidden divide-y divide-slate-100">
+              {data.recent_sales.length === 0 ? (
+                <p className="py-6 text-center text-slate-400">Belum ada transaksi POS tercatat.</p>
+              ) : (
+                data.recent_sales.map((s) => (
+                  <div key={s.id} className="p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-teal-800 truncate">{s.invoice_number}</span>
+                      <span className="font-black text-slate-900 tabular-nums shrink-0">
+                        Rp {Math.round(Number(s.grand_total)).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="truncate">{s.branch_name || '-'} · {s.cashier_name || '-'}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase shrink-0">
+                        {s.status}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -987,7 +1031,31 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
           <div className="p-4 border-b border-slate-100 bg-slate-50/70">
             <h3 className="font-bold text-sm text-slate-800">Riwayat Invoice Langganan Tenant</h3>
           </div>
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {data.invoices.length === 0 ? (
+              <p className="py-8 text-center text-slate-400">
+                Belum ada riwayat invoice langganan untuk tenant ini.
+              </p>
+            ) : (
+              data.invoices.map((inv) => (
+                <div key={inv.id} className="p-3.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-teal-800 truncate">{inv.invoice_number}</span>
+                    <span className="font-black text-slate-900 tabular-nums shrink-0">
+                      Rp {Math.round(Number(inv.total_payable)).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span className="font-semibold text-slate-700 truncate">
+                      {inv.plan_name || '-'} ({inv.duration_months} Bulan)
+                    </span>
+                    <span className="uppercase text-[10px] font-bold shrink-0">{inv.status}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">
@@ -1110,19 +1178,20 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
 
       {/* Modal Konfirmasi Toggle Modul Tenant */}
       {pendingModuleToggle && (
-        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
               <h3 className="font-bold text-sm text-slate-800">Konfirmasi Perubahan Modul</h3>
               <button
                 type="button"
                 onClick={() => setPendingModuleToggle(null)}
-                className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label="Tutup Konfirmasi"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <p className="text-slate-700 leading-relaxed">
                 Apakah Anda yakin ingin{' '}
                 <strong className={pendingModuleToggle.is_enabled ? 'text-rose-700' : 'text-emerald-700'}>
@@ -1135,7 +1204,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
                   type="button"
                   disabled={togglingModule}
                   onClick={() => setPendingModuleToggle(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
                 >
                   Batal
                 </button>
@@ -1143,7 +1212,7 @@ export const TenantDetailDashboard: React.FC<TenantDetailDashboardProps> = ({
                   type="button"
                   disabled={togglingModule}
                   onClick={handleConfirmToggleModule}
-                  className={`px-4 py-2 text-white rounded-xl font-bold cursor-pointer disabled:opacity-50 ${
+                  className={`min-h-[44px] px-4 py-2 text-white rounded-xl font-bold cursor-pointer disabled:opacity-50 ${
                     pendingModuleToggle.is_enabled
                       ? 'bg-rose-600 hover:bg-rose-700'
                       : 'bg-[#0D9488] hover:bg-[#0F766E]'

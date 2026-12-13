@@ -1,4 +1,4 @@
-const CACHE_NAME = 'salampos-cache-v3';
+const CACHE_NAME = 'salampos-cache-v4';
 const STATIC_ASSETS = [
   './',
   './manifest.json',
@@ -31,6 +31,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
   const url = new URL(event.request.url);
 
   if (url.pathname.includes('/api/')) {

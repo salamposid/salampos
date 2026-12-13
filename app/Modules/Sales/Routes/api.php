@@ -40,6 +40,6 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
 
     // Multi-Level Approval Diskon & WhatsApp Gateway
     Route::post('/approval/check-discount', [DiscountApprovalController::class, 'check'])->middleware('feature:pos.discount_approval');
-    Route::post('/approval/authorize', [DiscountApprovalController::class, 'authorizePin'])->middleware('feature:pos.discount_approval');
+    Route::post('/approval/authorize', [DiscountApprovalController::class, 'authorizePin'])->middleware(['feature:pos.discount_approval', 'throttle:5,1']);
     Route::post('/whatsapp/receipt', [DiscountApprovalController::class, 'sendWhatsAppReceipt'])->middleware('feature:pos.whatsapp_receipt');
 });

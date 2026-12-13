@@ -2,6 +2,7 @@
 
 namespace App\Modules\Omnichannel\Domain\Models;
 
+use App\Core\Casts\SafeEncryptedString;
 use App\Core\Tenancy\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -27,7 +28,14 @@ class SalesChannelAccount extends Model
         'is_active',
     ];
 
+    protected $hidden = [
+        'auth_token',
+        'refresh_token',
+    ];
+
     protected $casts = [
+        'auth_token' => SafeEncryptedString::class,
+        'refresh_token' => SafeEncryptedString::class,
         'sync_inventory' => 'boolean',
         'sync_orders' => 'boolean',
         'sync_catalog' => 'boolean',

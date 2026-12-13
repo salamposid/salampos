@@ -482,6 +482,22 @@ class PlatformBackupService
                     throw new RuntimeException('Gagal membuka arsip storage ZIP saat restore.');
                 }
                 $restoredFilesCount = $zip->numFiles;
+                for ($i = 0; $i < $restoredFilesCount; $i++) {
+                    $entryName = str_replace('\\', '/', (string) $zip->getNameIndex($i));
+                    $stat = $zip->statIndex($i);
+                    $extAttr = (int) ($stat['external_attributes'] ?? 0);
+                    $isSymlink = (($extAttr >> 16) & 0xF000) === 0xA000;
+                    if (
+                        $entryName === '' ||
+                        $isSymlink ||
+                        str_starts_with($entryName, '/') ||
+                        preg_match('/^[A-Za-z]:/', $entryName) === 1 ||
+                        in_array('..', explode('/', $entryName), true)
+                    ) {
+                        $zip->close();
+                        throw new RuntimeException("Entri arsip storage tidak aman atau tidak valid: {$entryName}");
+                    }
+                }
                 $zip->extractTo($targetStorageDir);
                 $zip->close();
             }
@@ -521,11 +537,11 @@ class PlatformBackupService
 
         $fileCount = 0;
         $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::FOLLOW_SYMLINKS)
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS)
         );
 
         foreach ($iterator as $fileInfo) {
-            if (!$fileInfo->isFile() || !$fileInfo->isReadable()) {
+            if ($fileInfo->isLink() || !$fileInfo->isFile() || !$fileInfo->isReadable()) {
                 continue;
             }
             $realPath = $fileInfo->getRealPath();

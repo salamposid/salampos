@@ -153,7 +153,7 @@ export const PlatformDemoAccessModal: React.FC<PlatformDemoAccessModalProps> = (
       aria-modal="true"
       aria-label="Kelola Akses Tim Platform"
     >
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 bg-slate-50/80 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -173,7 +173,7 @@ export const PlatformDemoAccessModal: React.FC<PlatformDemoAccessModalProps> = (
             type="button"
             onClick={onClose}
             aria-label="Tutup modal"
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -196,7 +196,7 @@ export const PlatformDemoAccessModal: React.FC<PlatformDemoAccessModalProps> = (
                 value={selectedUserId}
                 onChange={(e) => setSelectedUserId(e.target.value)}
                 aria-label="Pilih Anggota Tim Platform"
-                className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488] font-semibold text-slate-700"
+                className="min-h-[44px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488] font-semibold text-slate-700"
               >
                 <option value="">-- Pilih Anggota Tim --</option>
                 {team.map((m) => (
@@ -210,7 +210,7 @@ export const PlatformDemoAccessModal: React.FC<PlatformDemoAccessModalProps> = (
                 value={selectedLevel}
                 onChange={(e) => setSelectedLevel(e.target.value as DemoAccessLevel)}
                 aria-label="Pilih Level Akses"
-                className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488] font-semibold text-slate-700"
+                className="min-h-[44px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488] font-semibold text-slate-700"
               >
                 {LEVEL_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -225,7 +225,7 @@ export const PlatformDemoAccessModal: React.FC<PlatformDemoAccessModalProps> = (
                 onChange={(e) => setExpiresAt(e.target.value)}
                 aria-label="Masa Berlaku Opsional"
                 title="Masa berlaku akses (kosongkan jika permanen)"
-                className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488] text-slate-700"
+                className="min-h-[44px] px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-[#0D9488] text-slate-700"
               />
             </div>
 
@@ -236,7 +236,7 @@ export const PlatformDemoAccessModal: React.FC<PlatformDemoAccessModalProps> = (
               <button
                 type="submit"
                 disabled={submitting || !selectedUserId}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white text-xs font-extrabold transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] w-full sm:w-auto px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-50 text-white text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {submitting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />

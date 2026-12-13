@@ -4,6 +4,7 @@ namespace App\Modules\Finance\Application\Services;
 
 use App\Core\Events\EventEnvelope;
 use App\Core\Outbox\OutboxService;
+use App\Core\Support\DocumentSequence;
 use App\Modules\Finance\Domain\Models\AccountingPeriod;
 use App\Modules\Finance\Domain\Models\AccountMapping;
 use App\Modules\Finance\Domain\Models\ChartOfAccount;
@@ -503,24 +504,7 @@ class GeneralLedgerService
 
             $dateStr = Carbon::now()->format('Ymd');
             $ftxPrefix = "FTX-{$dateStr}-";
-            $lastTrx = FinancialTransaction::withoutGlobalScopes()
-                ->where('tenant_id', $tenantId)
-                ->where('transaction_number', 'like', $ftxPrefix . '%')
-                ->lockForUpdate()
-                ->orderByDesc('id')
-                ->value('transaction_number');
-            $nextSeq = $lastTrx ? ((int) substr((string) $lastTrx, strlen($ftxPrefix)) + 1) : 1;
-            $trxNumber = sprintf('%s%04d', $ftxPrefix, $nextSeq);
-            while (
-                FinancialTransaction::withoutGlobalScopes()
-                    ->where('tenant_id', $tenantId)
-                    ->where('transaction_number', $trxNumber)
-                    ->lockForUpdate()
-                    ->exists()
-            ) {
-                $nextSeq++;
-                $trxNumber = sprintf('%s%04d', $ftxPrefix, $nextSeq);
-            }
+            $trxNumber = DocumentSequence::next($tenantId, 'financial_transactions', 'transaction_number', $ftxPrefix, 4);
 
             return FinancialTransaction::withoutGlobalScopes()->create([
                 'tenant_id' => $tenantId,
@@ -978,12 +962,25 @@ class GeneralLedgerService
         }
 
         return DB::transaction(function () use ($tenantId, $periodName, $start, $end, $userId, $postClosingJournal) {
-            $period = AccountingPeriod::withoutGlobalScopes()
+            $overlappingPeriods = AccountingPeriod::withoutGlobalScopes()
                 ->where('tenant_id', $tenantId)
-                ->where('start_date', $start)
-                ->where('end_date', $end)
+                ->where('start_date', '<=', $end)
+                ->where('end_date', '>=', $start)
                 ->lockForUpdate()
-                ->first();
+                ->get();
+
+            $period = null;
+            foreach ($overlappingPeriods as $existing) {
+                $existingStart = Carbon::parse($existing->start_date)->toDateString();
+                $existingEnd = Carbon::parse($existing->end_date)->toDateString();
+                if ($existingStart === $start && $existingEnd === $end) {
+                    $period = $existing;
+                    continue;
+                }
+                throw new RuntimeException(
+                    "Rentang periode {$start} s/d {$end} bertumpang-tindih dengan periode '{$existing->period_name}' ({$existingStart} s/d {$existingEnd})."
+                );
+            }
 
             if ($period && $period->status === 'closed') {
                 throw new RuntimeException("Periode akuntansi '{$period->period_name}' sudah ditutup.");
@@ -1010,25 +1007,27 @@ class GeneralLedgerService
                     ->where('is_active', true)
                     ->get();
 
+                $accountIds = $revExpAccounts->pluck('id')->all();
+                $aggregatedLines = empty($accountIds)
+                    ? collect()
+                    : DB::table('journal_entry_lines')
+                        ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
+                        ->where('journal_entry_lines.tenant_id', $tenantId)
+                        ->whereIn('journal_entry_lines.account_id', $accountIds)
+                        ->where('journal_entries.status', 'posted')
+                        ->whereBetween('journal_entries.entry_date', [$start, $end])
+                        ->groupBy('journal_entry_lines.account_id')
+                        ->selectRaw('journal_entry_lines.account_id, COALESCE(SUM(journal_entry_lines.debit), 0) as total_debit, COALESCE(SUM(journal_entry_lines.credit), 0) as total_credit')
+                        ->get()
+                        ->keyBy('account_id');
+
                 $lines = [];
                 $netIncome = 0.0;
 
                 foreach ($revExpAccounts as $acc) {
-                    $debit = (float) JournalEntryLine::withoutGlobalScopes()
-                        ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                        ->where('journal_entry_lines.tenant_id', $tenantId)
-                        ->where('journal_entry_lines.account_id', $acc->id)
-                        ->where('journal_entries.status', 'posted')
-                        ->whereBetween('journal_entries.entry_date', [$start, $end])
-                        ->sum('journal_entry_lines.debit');
-
-                    $credit = (float) JournalEntryLine::withoutGlobalScopes()
-                        ->join('journal_entries', 'journal_entry_lines.journal_entry_id', '=', 'journal_entries.id')
-                        ->where('journal_entry_lines.tenant_id', $tenantId)
-                        ->where('journal_entry_lines.account_id', $acc->id)
-                        ->where('journal_entries.status', 'posted')
-                        ->whereBetween('journal_entries.entry_date', [$start, $end])
-                        ->sum('journal_entry_lines.credit');
+                    $agg = $aggregatedLines->get($acc->id);
+                    $debit = (float) ($agg->total_debit ?? 0);
+                    $credit = (float) ($agg->total_credit ?? 0);
 
                     $netCredit = round($credit - $debit, 4);
                     if (abs($netCredit) <= 0.0001) {

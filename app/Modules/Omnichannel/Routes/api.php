@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Omnichannel\Http\Controllers\OmnichannelOrderController;
+use App\Modules\Omnichannel\Http\Controllers\OmnichannelStorefrontController;
 use App\Modules\Omnichannel\Http\Controllers\PublicStorefrontController;
 use App\Modules\Omnichannel\Http\Controllers\ShippingController;
 use Illuminate\Support\Facades\Route;
@@ -34,35 +35,35 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     });
 
     Route::middleware('feature:omnichannel.marketplace_sync')->group(function () {
-        Route::post('/simulate-marketplace-order', [OmnichannelOrderController::class, 'simulateMarketplaceOrder']);
+        Route::post('/simulate-marketplace-order', [OmnichannelOrderController::class, 'simulateMarketplaceOrder'])->middleware('role:owner,admin,supervisor');
         Route::get('/channels', [OmnichannelOrderController::class, 'channels']);
-        Route::post('/channels', [OmnichannelOrderController::class, 'createChannel']);
-        Route::post('/channels/{id}/toggle', [OmnichannelOrderController::class, 'toggleChannel']);
-        Route::post('/channels/{id}/rules', [OmnichannelOrderController::class, 'updateChannelRules']);
+        Route::post('/channels', [OmnichannelOrderController::class, 'createChannel'])->middleware('role:owner,admin,supervisor');
+        Route::post('/channels/{id}/toggle', [OmnichannelOrderController::class, 'toggleChannel'])->middleware('role:owner,admin,supervisor');
+        Route::post('/channels/{id}/rules', [OmnichannelOrderController::class, 'updateChannelRules'])->middleware('role:owner,admin,supervisor');
         Route::get('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'getChannelSkuMappings']);
-        Route::post('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'saveChannelSkuMapping']);
-        Route::delete('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'deleteChannelSkuMapping']);
-        Route::delete('/channels/{id}', [OmnichannelOrderController::class, 'deleteChannel']);
-        Route::get('/accounts', [OmnichannelOrderController::class, 'accounts']);
-        Route::post('/accounts', [OmnichannelOrderController::class, 'saveAccount']);
-        Route::post('/accounts/{id}/toggle', [OmnichannelOrderController::class, 'toggleAccount']);
-        Route::delete('/accounts/{id}', [OmnichannelOrderController::class, 'deleteAccount']);
+        Route::post('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'saveChannelSkuMapping'])->middleware('role:owner,admin,supervisor');
+        Route::delete('/channels/{id}/sku-mappings', [OmnichannelOrderController::class, 'deleteChannelSkuMapping'])->middleware('role:owner,admin,supervisor');
+        Route::delete('/channels/{id}', [OmnichannelOrderController::class, 'deleteChannel'])->middleware('role:owner,admin,supervisor');
+        Route::get('/accounts', [OmnichannelOrderController::class, 'accounts'])->middleware('role:owner,admin,supervisor');
+        Route::post('/accounts', [OmnichannelOrderController::class, 'saveAccount'])->middleware('role:owner,admin,supervisor');
+        Route::post('/accounts/{id}/toggle', [OmnichannelOrderController::class, 'toggleAccount'])->middleware('role:owner,admin,supervisor');
+        Route::delete('/accounts/{id}', [OmnichannelOrderController::class, 'deleteAccount'])->middleware('role:owner,admin,supervisor');
         Route::get('/sync-logs', [OmnichannelOrderController::class, 'syncLogs']);
-        Route::post('/sync', [OmnichannelOrderController::class, 'syncChannels']);
+        Route::post('/sync', [OmnichannelOrderController::class, 'syncChannels'])->middleware('role:owner,admin,supervisor');
     });
 
     Route::middleware('feature:omnichannel.online_store')->group(function () {
-        Route::get('/store', [OmnichannelOrderController::class, 'getStore']);
-        Route::post('/store', [OmnichannelOrderController::class, 'updateStore']);
-        Route::get('/store/templates', [OmnichannelOrderController::class, 'getStoreTemplates']);
-        Route::post('/store/templates/select', [OmnichannelOrderController::class, 'selectStoreTemplate']);
-        Route::put('/store/templates/customization', [OmnichannelOrderController::class, 'updateStoreTemplateCustomization']);
-        Route::post('/store/templates/preview', [OmnichannelOrderController::class, 'previewStoreTemplate']);
-        Route::get('/webstore-catalog', [OmnichannelOrderController::class, 'getWebstoreCatalog']);
-        Route::post('/webstore-catalog', [OmnichannelOrderController::class, 'saveWebstoreCatalog']);
+        Route::get('/store', [OmnichannelStorefrontController::class, 'getStore']);
+        Route::post('/store', [OmnichannelStorefrontController::class, 'updateStore'])->middleware('role:owner,admin,supervisor');
+        Route::get('/store/templates', [OmnichannelStorefrontController::class, 'getStoreTemplates']);
+        Route::post('/store/templates/select', [OmnichannelStorefrontController::class, 'selectStoreTemplate'])->middleware('role:owner,admin,supervisor');
+        Route::put('/store/templates/customization', [OmnichannelStorefrontController::class, 'updateStoreTemplateCustomization'])->middleware('role:owner,admin,supervisor');
+        Route::post('/store/templates/preview', [OmnichannelStorefrontController::class, 'previewStoreTemplate'])->middleware('role:owner,admin,supervisor');
+        Route::get('/webstore-catalog', [OmnichannelStorefrontController::class, 'getWebstoreCatalog']);
+        Route::post('/webstore-catalog', [OmnichannelStorefrontController::class, 'saveWebstoreCatalog'])->middleware('role:owner,admin,supervisor');
         Route::get('/settings', [OmnichannelOrderController::class, 'getSettings']);
-        Route::post('/settings', [OmnichannelOrderController::class, 'updateSettings']);
-        Route::post('/settings/qris-image', [OmnichannelOrderController::class, 'uploadQrisImage']);
+        Route::post('/settings', [OmnichannelOrderController::class, 'updateSettings'])->middleware('role:owner,admin,supervisor');
+        Route::post('/settings/qris-image', [OmnichannelOrderController::class, 'uploadQrisImage'])->middleware('role:owner,admin,supervisor');
 
         // Shipping CRUD (Kurir & Tarif Pengiriman)
         Route::get('/shipping/providers', [ShippingController::class, 'indexProviders']);

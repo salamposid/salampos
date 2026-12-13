@@ -164,7 +164,7 @@ export const PlatformDemoEnvironmentScreen: React.FC = () => {
           type="button"
           onClick={loadDemoTenants}
           disabled={loading}
-          className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 w-full sm:w-auto"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#0D9488]' : ''}`} />
           <span>Segarkan</span>
@@ -307,7 +307,7 @@ export const PlatformDemoEnvironmentScreen: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setManageTenant(tenant)}
-                      className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-[#0F766E] border border-teal-200 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-teal-50 hover:bg-teal-100 text-[#0F766E] border border-teal-200 text-xs font-bold transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <Users className="w-3.5 h-3.5" />
                       <span>Kelola Akses Tim</span>

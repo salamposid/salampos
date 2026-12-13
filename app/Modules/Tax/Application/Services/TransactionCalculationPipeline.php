@@ -77,13 +77,13 @@ class TransactionCalculationPipeline
         $totalItemDiscounts = 0.0;
 
         foreach ($items as $idx => $item) {
-            $qty = (float) ($item['quantity'] ?? 1.0);
-            $unitPrice = (float) ($item['unit_price'] ?? 0.0);
+            $qty = max(0.0, (float) ($item['quantity'] ?? 1.0));
+            $unitPrice = max(0.0, (float) ($item['unit_price'] ?? 0.0));
             $lineSubtotal = round($qty * $unitPrice, 4);
 
-            // Diskon baris
-            $discountPercent = (float) ($item['discount_percent'] ?? 0.0);
-            $lineDiscount = (float) ($item['discount_amount'] ?? 0.0);
+            // Diskon baris (clamp defensif mencegah diskon negatif menaikkan subtotal)
+            $discountPercent = min(100.0, max(0.0, (float) ($item['discount_percent'] ?? 0.0)));
+            $lineDiscount = max(0.0, (float) ($item['discount_amount'] ?? 0.0));
             if ($discountPercent > 0) {
                 $lineDiscount += round(($lineSubtotal * $discountPercent) / 100, 4);
             }

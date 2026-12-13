@@ -162,13 +162,23 @@ class AuditNotificationController extends Controller
             'headers' => 'sometimes|nullable|array',
         ]);
 
-        $webhook = $this->webhookService->registerWebhook(
-            tenantId: $tenantId,
-            name: $validated['name'],
-            targetUrl: $validated['target_url'],
-            subscribedEvents: $validated['subscribed_events'],
-            headers: $validated['headers'] ?? null
-        );
+        try {
+            $webhook = $this->webhookService->registerWebhook(
+                tenantId: $tenantId,
+                name: $validated['name'],
+                targetUrl: $validated['target_url'],
+                subscribedEvents: $validated['subscribed_events'],
+                headers: $validated['headers'] ?? null
+            );
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error(
+                title: 'Validasi Webhook Ditolak',
+                detail: $e->getMessage(),
+                status: 422,
+                type: 'https://salampos.id/errors/validation-error',
+                instance: $request->path()
+            );
+        }
 
         return ApiResponse::success($webhook, 'Webhook eksternal berhasil didaftarkan.', 201);
     }

@@ -61,12 +61,12 @@ export const IonicCustomerCrmView: React.FC = () => {
   }, [customers, searchQuery]);
 
   return (
-    <IonContent className="bg-[#f1f5f9]">
+    <IonContent className="bg-[#f1f5f9] density-standard">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 py-2.5">
+      <div className="sticky top-0 z-10 sp-sticky-bar">
         <IonSearchbar
           value={searchQuery}
           debounce={0}
@@ -77,46 +77,48 @@ export const IonicCustomerCrmView: React.FC = () => {
       </div>
 
       {isLoading && customers.length === 0 ? (
-        <div className="h-56 flex flex-col items-center justify-center text-slate-500 gap-2">
+        <div className="h-48 flex flex-col items-center justify-center text-slate-500 gap-2">
           <IonSpinner name="crescent" color="primary" />
-          <p className="text-xs font-semibold">Memuat daftar pelanggan...</p>
+          <p className="sp-body font-medium">Memuat daftar pelanggan...</p>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="py-12 px-4 text-center text-xs font-semibold text-slate-400">
+        <div className="py-12 px-4 text-center sp-body text-slate-400">
           Tidak ada data pelanggan yang sesuai.
         </div>
       ) : (
-        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
-          {filtered.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setSelectedCustomer(c)}
-              className="w-full salampos-card-elevated p-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <h3 className="text-[13px] font-bold text-slate-900 truncate">{c.name}</h3>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold shrink-0">
-                    {c.tier?.name || c.loyalty_tier || 'Reguler'}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums truncate">
-                  {c.phone || '-'} • <span className="font-mono">{c.customer_code}</span>
-                </p>
-              </div>
-              <div className="text-right shrink-0">
-                <p className="text-xs font-extrabold text-[#0D9488] tabular-nums">
-                  {Number(c.loyalty_points ?? c.points ?? 0).toLocaleString('id-ID')} Poin
-                </p>
-                {Number(c.credit_limit || 0) > 0 && (
-                  <p className="text-[10px] text-slate-500 tabular-nums">
-                    Plafon Rp {Number(c.credit_limit).toLocaleString('id-ID')}
+        <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+          <div className="sp-card p-0 overflow-hidden divide-y divide-slate-100 md:grid md:grid-cols-2 md:divide-y-0 md:gap-2 md:bg-transparent md:border-0 md:shadow-none">
+            {filtered.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setSelectedCustomer(c)}
+                className="w-full px-3.5 py-2.5 md:salampos-card-elevated md:p-3 flex items-center justify-between gap-2.5 text-left active:bg-slate-50 transition-colors"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <h3 className="sp-body font-semibold text-slate-900 truncate">{c.name}</h3>
+                    <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-semibold shrink-0">
+                      {c.tier?.name || c.loyalty_tier || 'Reguler'}
+                    </span>
+                  </div>
+                  <p className="sp-secondary mt-0.5 tabular-nums truncate">
+                    {c.phone || '-'} • <span className="font-mono">{c.customer_code}</span>
                   </p>
-                )}
-              </div>
-            </button>
-          ))}
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="sp-body font-bold text-[#0D9488] tabular-nums">
+                    {Number(c.loyalty_points ?? c.points ?? 0).toLocaleString('id-ID')} Poin
+                  </p>
+                  {Number(c.credit_limit || 0) > 0 && (
+                    <p className="sp-secondary tabular-nums">
+                      Plafon Rp {Number(c.credit_limit).toLocaleString('id-ID')}
+                    </p>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

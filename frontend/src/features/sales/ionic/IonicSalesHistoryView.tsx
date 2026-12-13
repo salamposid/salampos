@@ -28,6 +28,7 @@ import {
   printOutline,
   removeOutline,
   returnUpBackOutline,
+  shareSocialOutline,
 } from 'ionicons/icons';
 import { apiClient } from '../../../services/api/apiClient';
 import { posService } from '../../../services/api/posService';
@@ -49,6 +50,7 @@ import {
   type ReceiptImagePayload,
 } from '../../../utils/receiptImageGenerator';
 import { openDownloadableInvoiceA4 } from '../../../utils/invoiceGenerator';
+import { escapeHtml } from '../../../utils/htmlEscape';
 
 const toLocalYmd = (d: Date): string => {
   const year = d.getFullYear();
@@ -121,6 +123,7 @@ export const IonicSalesHistoryView: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedSale, setSelectedSale] = useState<any | null>(null);
   const [isDownloadingPng, setIsDownloadingPng] = useState(false);
+  const [isSharingPng, setIsSharingPng] = useState(false);
 
   // Return Modal State
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
@@ -408,7 +411,7 @@ export const IonicSalesHistoryView: React.FC = () => {
     printWindow.document.write(`
       <html>
         <head>
-          <title>Struk Cetak Ulang - ${payload.invoice_number}</title>
+          <title>Struk Cetak Ulang - ${escapeHtml(payload.invoice_number)}</title>
           <style>
             body { font-family: monospace; font-size: 11px; margin: 0; padding: 12px; width: 280px; color: #1e293b; }
             .center { text-align: center; }
@@ -420,27 +423,27 @@ export const IonicSalesHistoryView: React.FC = () => {
           </style>
         </head>
         <body>
-          <div class="center bold" style="font-size: 14px;">${payload.storeName.toUpperCase()}</div>
-          <div class="center muted">${payload.branchName}</div>
-          ${payload.slogan ? `<div class="center muted" style="font-style: italic;">${payload.slogan}</div>` : ''}
-          ${payload.storeAddress ? `<div class="center muted" style="font-size: 9px;">${payload.storeAddress}</div>` : ''}
-          ${payload.storePhone ? `<div class="center muted" style="font-size: 9px;">Telp/WA: ${payload.storePhone}</div>` : ''}
+          <div class="center bold" style="font-size: 14px;">${escapeHtml(payload.storeName.toUpperCase())}</div>
+          <div class="center muted">${escapeHtml(payload.branchName)}</div>
+          ${payload.slogan ? `<div class="center muted" style="font-style: italic;">${escapeHtml(payload.slogan)}</div>` : ''}
+          ${payload.storeAddress ? `<div class="center muted" style="font-size: 9px;">${escapeHtml(payload.storeAddress)}</div>` : ''}
+          ${payload.storePhone ? `<div class="center muted" style="font-size: 9px;">Telp/WA: ${escapeHtml(payload.storePhone)}</div>` : ''}
           <div class="center muted" style="font-weight: bold; margin-top: 2px;">CETAK ULANG NOTA (REPRINT)</div>
           <div class="divider"></div>
-          <div class="row"><span>No. Faktur:</span><span class="bold">${payload.invoice_number}</span></div>
-          <div class="row"><span>Waktu:</span><span>${new Date(payload.sale_date).toLocaleString('id-ID')}</span></div>
-          <div class="row"><span>Kasir:</span><span>${payload.cashier_name}</span></div>
-          <div class="row"><span>Metode:</span><span class="bold">${payload.payment_method}</span></div>
-          ${payload.customer_name && payload.customer_name !== 'Pelanggan Umum' ? `<div class="row"><span>Pelanggan:</span><span class="bold">${payload.customer_name}</span></div>` : ''}
-          ${recipientDisplay ? `<div class="row" style="color:#115e59;"><span>Penerima:</span><span class="bold" style="text-align:right;">${recipientDisplay}</span></div>` : ''}
-          ${payload.order_note ? `<div class="row muted"><span>Catatan:</span><span style="text-align:right;">${payload.order_note}</span></div>` : ''}
+          <div class="row"><span>No. Faktur:</span><span class="bold">${escapeHtml(payload.invoice_number)}</span></div>
+          <div class="row"><span>Waktu:</span><span>${escapeHtml(new Date(payload.sale_date).toLocaleString('id-ID'))}</span></div>
+          <div class="row"><span>Kasir:</span><span>${escapeHtml(payload.cashier_name)}</span></div>
+          <div class="row"><span>Metode:</span><span class="bold">${escapeHtml(payload.payment_method)}</span></div>
+          ${payload.customer_name && payload.customer_name !== 'Pelanggan Umum' ? `<div class="row"><span>Pelanggan:</span><span class="bold">${escapeHtml(payload.customer_name)}</span></div>` : ''}
+          ${recipientDisplay ? `<div class="row" style="color:#115e59;"><span>Penerima:</span><span class="bold" style="text-align:right;">${escapeHtml(recipientDisplay)}</span></div>` : ''}
+          ${payload.order_note ? `<div class="row muted"><span>Catatan:</span><span style="text-align:right;">${escapeHtml(payload.order_note)}</span></div>` : ''}
           <div class="divider"></div>
           ${payload.items
             .map(
               (item: any) => `
-            <div class="bold">${item.product_name}</div>
+            <div class="bold">${escapeHtml(item.product_name)}</div>
             <div class="row muted">
-              <span>${item.quantity} x Rp ${item.unit_price.toLocaleString('id-ID')}</span>
+              <span>${escapeHtml(item.quantity)} x Rp ${item.unit_price.toLocaleString('id-ID')}</span>
               <span>Rp ${item.subtotal.toLocaleString('id-ID')}</span>
             </div>
           `
@@ -449,14 +452,14 @@ export const IonicSalesHistoryView: React.FC = () => {
           <div class="divider"></div>
           <div class="row"><span>Subtotal:</span><span>Rp ${payload.subtotal.toLocaleString('id-ID')}</span></div>
           ${payload.discount && payload.discount > 0 ? `<div class="row" style="color:#dc2626;"><span>Diskon:</span><span>-Rp ${payload.discount.toLocaleString('id-ID')}</span></div>` : ''}
-          ${payload.tax_enabled || Number(payload.tax || 0) > 0 ? `<div class="row"><span>${payload.tax_label || 'PPN'}:</span><span>Rp ${(payload.tax || 0).toLocaleString('id-ID')}</span></div>` : ''}
-          ${payload.rounding && payload.rounding !== 0 ? `<div class="row"><span>${payload.rounding_label || 'Pembulatan'}:</span><span>Rp ${payload.rounding.toLocaleString('id-ID')}</span></div>` : ''}
+          ${payload.tax_enabled || Number(payload.tax || 0) > 0 ? `<div class="row"><span>${escapeHtml(payload.tax_label || 'PPN')}:</span><span>Rp ${(payload.tax || 0).toLocaleString('id-ID')}</span></div>` : ''}
+          ${payload.rounding && payload.rounding !== 0 ? `<div class="row"><span>${escapeHtml(payload.rounding_label || 'Pembulatan')}:</span><span>Rp ${payload.rounding.toLocaleString('id-ID')}</span></div>` : ''}
           <div class="row bold" style="font-size: 13px; margin-top: 4px;"><span>TOTAL:</span><span>Rp ${payload.grand_total.toLocaleString('id-ID')}</span></div>
           <div class="row muted"><span>Dibayar:</span><span>Rp ${payload.paid_amount.toLocaleString('id-ID')}</span></div>
           ${payload.change_amount > 0 ? `<div class="row muted"><span>Kembalian:</span><span>Rp ${payload.change_amount.toLocaleString('id-ID')}</span></div>` : ''}
           ${isTempo && remainingDebt > 0 ? `<div class="tempo-box"><div class="bold">SISA PIUTANG: Rp ${remainingDebt.toLocaleString('id-ID')}</div></div>` : ''}
           <div class="divider"></div>
-          <div class="center muted">${payload.receiptFooter || 'Terima kasih telah berbelanja!'}</div>
+          <div class="center muted">${escapeHtml(payload.receiptFooter || 'Terima kasih telah berbelanja!')}</div>
           <div class="center" style="font-size: 9px; color: #94a3b8; margin-top: 4px;">Powered by SalamPOS</div>
         </body>
       </html>
@@ -517,6 +520,43 @@ export const IonicSalesHistoryView: React.FC = () => {
       showToast(err?.message || 'Gagal mengunduh gambar struk.');
     } finally {
       setIsDownloadingPng(false);
+    }
+  };
+
+  const handleSharePng = async (sale: any) => {
+    if (isSharingPng) return;
+    setIsSharingPng(true);
+    try {
+      const payload = buildReceiptPayload(sale);
+      const blob = await generateReceiptImageBlob(payload);
+      const file = new File([blob], `struk-${payload.invoice_number}.png`, { type: 'image/png' });
+
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `Struk ${payload.invoice_number}`,
+        });
+        return;
+      }
+
+      if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        showToast(`Gambar struk ${payload.invoice_number} (.PNG) disalin ke clipboard.`);
+        return;
+      }
+
+      await handleDownloadPng(sale);
+    } catch (err: any) {
+      if (err?.name !== 'AbortError') {
+        await handleDownloadPng(sale);
+      }
+    } finally {
+      setIsSharingPng(false);
     }
   };
 
@@ -605,12 +645,12 @@ export const IonicSalesHistoryView: React.FC = () => {
       : 'Semua Tanggal';
 
   return (
-    <IonContent className="bg-[#f1f5f9]">
+    <IonContent className="bg-[#f1f5f9] density-compact">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 pt-2.5 pb-2 space-y-2">
+      <div className="sticky top-0 z-10 sp-sticky-bar">
         <div className="flex items-center gap-1.5">
           <div className="flex-1 min-w-0">
             <IonSearchbar
@@ -627,44 +667,60 @@ export const IonicSalesHistoryView: React.FC = () => {
             onClick={() => setIsFilterModalOpen(true)}
             aria-label="Filter riwayat transaksi"
             title="Filter riwayat transaksi"
-            className={`relative w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition-transform ${
+            className={`relative w-9 h-9 rounded-[var(--radius-control)] border flex items-center justify-center shrink-0 active:scale-95 transition-transform ${
               activeFilterCount > 0
                 ? 'bg-[#0D9488] border-[#0D9488] text-white'
                 : 'bg-white border-slate-200 text-slate-700'
             }`}
           >
-            <IonIcon icon={filterOutline} className="text-lg" />
+            <IonIcon icon={filterOutline} className="text-[18px]" />
             {activeFilterCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {activeFilterCount}
               </span>
             )}
           </button>
         </div>
 
-        <IonSegment
-          value={subTab}
-          onIonChange={(e) => {
-            if (e.detail.value) setSubTab(e.detail.value as 'sales' | 'returns');
-          }}
-        >
-          <IonSegmentButton value="sales">
-            <IonLabel className="text-xs font-bold">Penjualan ({filteredSales.length})</IonLabel>
-          </IonSegmentButton>
-          {!isSimpleMode && (
-            <IonSegmentButton value="returns">
-              <IonLabel className="text-xs font-bold">Retur ({filteredReturns.length})</IonLabel>
-            </IonSegmentButton>
-          )}
-        </IonSegment>
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+          {[
+            { id: 'sales' as const, label: 'Penjualan', count: filteredSales.length },
+            ...(!isSimpleMode
+              ? [{ id: 'returns' as const, label: 'Retur', count: filteredReturns.length }]
+              : []),
+          ].map((tab) => {
+            const isActive = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none tabular-nums ${
+                    isActive ? 'bg-teal-100 text-[#115E59]' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-        <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-semibold text-slate-500">
+        <div className="flex items-center justify-between gap-2 px-0.5 sp-secondary font-medium">
           <span>
-            Periode: <span className="text-[#0F766E] font-bold">{datePresetLabel}</span>
+            Periode: <span className="text-[#0F766E] font-semibold">{datePresetLabel}</span>
           </span>
           {!isSupervisorOrAbove && (
             <span className="truncate">
-              Kasir: <span className="text-[#0F766E] font-bold">{currentUserName}</span>
+              Kasir: <span className="text-[#0F766E] font-semibold">{currentUserName}</span>
             </span>
           )}
         </div>
@@ -684,82 +740,89 @@ export const IonicSalesHistoryView: React.FC = () => {
         </div>
       ) : subTab === 'sales' ? (
         filteredSales.length === 0 ? (
-          <div className="py-12 px-4 text-center text-xs font-semibold text-slate-400">
+          <div className="py-12 px-4 text-center sp-body text-slate-400">
             Belum ada transaksi penjualan pada periode {datePresetLabel.toLowerCase()}.
           </div>
         ) : (
-          <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
-            {filteredSales.map((sale) => {
-              const cashierLabel =
-                sale.user?.name || sale.cashier?.name || sale.cashier_name || '-';
-              const paymentLabel = resolvePaymentLabel(sale);
-              return (
-                <button
-                  key={sale.id || sale.invoice_number}
-                  type="button"
-                  onClick={() => setSelectedSale(sale)}
-                  className="w-full salampos-card-elevated p-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <h3 className="text-xs font-mono font-extrabold text-slate-900">
-                        {sale.invoice_number}
-                      </h3>
-                      {paymentLabel && (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-bold text-slate-600 truncate max-w-[90px]">
-                          {paymentLabel}
-                        </span>
-                      )}
+          <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+            <div className="sp-card p-0 overflow-hidden divide-y divide-slate-100 md:grid md:grid-cols-2 md:divide-y-0 md:gap-2 md:bg-transparent md:border-0 md:shadow-none">
+              {filteredSales.map((sale) => {
+                const cashierLabel =
+                  sale.user?.name || sale.cashier?.name || sale.cashier_name || '-';
+                const paymentLabel = resolvePaymentLabel(sale);
+                return (
+                  <button
+                    key={sale.id || sale.invoice_number}
+                    type="button"
+                    onClick={() => setSelectedSale(sale)}
+                    className="w-full px-3 py-2 md:salampos-card-elevated md:px-3 md:py-2.5 flex items-center justify-between gap-2.5 text-left active:bg-slate-50 transition-colors"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <h3 className="sp-body font-mono font-bold text-slate-900 truncate">
+                          {sale.invoice_number}
+                        </h3>
+                        {paymentLabel && (
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[10px] font-semibold text-slate-600 truncate max-w-[85px] shrink-0">
+                            {paymentLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="sp-secondary truncate mt-0.5">
+                        {sale.customer?.name || sale.customer_name || 'Pelanggan Umum'} •{' '}
+                        {cashierLabel}
+                      </p>
+                      <p className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
+                        {sale.sale_date || sale.created_at
+                          ? new Date(sale.sale_date || sale.created_at).toLocaleString('id-ID')
+                          : '-'}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                      {sale.customer?.name || sale.customer_name || 'Pelanggan Umum'} • Kasir:{' '}
-                      {cashierLabel}
-                    </p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      {sale.sale_date || sale.created_at
-                        ? new Date(sale.sale_date || sale.created_at).toLocaleString('id-ID')
-                        : '-'}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <p className="text-xs font-black text-[#0D9488] tabular-nums">
-                      Rp {Number(sale.grand_total || 0).toLocaleString('id-ID')}
-                    </p>
-                    <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-[#0F766E]">
-                      {String(sale.payment_status || 'paid').toUpperCase()}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
+                    <div className="text-right shrink-0">
+                      <p className="text-[13px] font-extrabold text-[#0D9488] tabular-nums">
+                        Rp {Number(sale.grand_total || 0).toLocaleString('id-ID')}
+                      </p>
+                      <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-[#0F766E]">
+                        {String(sale.payment_status || 'paid').toUpperCase()}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )
       ) : filteredReturns.length === 0 ? (
-        <div className="py-12 px-4 text-center text-xs font-semibold text-slate-400">
+        <div className="py-12 px-4 text-center sp-body text-slate-400">
           Belum ada transaksi retur penjualan.
         </div>
       ) : (
-        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
-          {filteredReturns.map((ret) => (
-            <div key={ret.id} className="salampos-card-elevated p-3.5 flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <h3 className="text-xs font-mono font-extrabold text-rose-700">
-                  {ret.return_number}
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                  Nota: {ret.sale?.invoice_number || '-'} • {ret.reason || 'Retur'}
-                </p>
+        <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+          <div className="sp-card p-0 overflow-hidden divide-y divide-slate-100 md:grid md:grid-cols-2 md:divide-y-0 md:gap-2 md:bg-transparent md:border-0 md:shadow-none">
+            {filteredReturns.map((ret) => (
+              <div
+                key={ret.id}
+                className="px-3 py-2 md:salampos-card-elevated md:px-3 md:py-2.5 flex items-center justify-between gap-2.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <h3 className="sp-body font-mono font-bold text-rose-700">
+                    {ret.return_number}
+                  </h3>
+                  <p className="sp-secondary mt-0.5 truncate">
+                    Nota: {ret.sale?.invoice_number || '-'} • {ret.reason || 'Retur'}
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className="text-[13px] font-extrabold text-rose-600 tabular-nums">
+                    Rp {Number(ret.total_refund_amount || 0).toLocaleString('id-ID')}
+                  </p>
+                  <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                    {String(ret.status || 'completed').toUpperCase()}
+                  </span>
+                </div>
               </div>
-              <div className="text-right shrink-0">
-                <p className="text-xs font-black text-rose-600 tabular-nums">
-                  Rp {Number(ret.total_refund_amount || 0).toLocaleString('id-ID')}
-                </p>
-                <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">
-                  {String(ret.status || 'completed').toUpperCase()}
-                </span>
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
 
@@ -787,33 +850,37 @@ export const IonicSalesHistoryView: React.FC = () => {
           <div className="p-4 space-y-4 pb-8">
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">Periode Tanggal</label>
-              <IonSegment
-                value={datePreset}
-                onIonChange={(e) => {
-                  if (e.detail.value) {
-                    const next = e.detail.value as 'all' | 'today' | 'last7' | 'custom';
-                    setDatePreset(next);
-                    if (next === 'custom' && !startDate && !endDate) {
-                      const today = toLocalYmd(new Date());
-                      setStartDate(today);
-                      setEndDate(today);
-                    }
-                  }
-                }}
-              >
-                <IonSegmentButton value="today">
-                  <IonLabel className="text-xs">Hari Ini</IonLabel>
-                </IonSegmentButton>
-                <IonSegmentButton value="last7">
-                  <IonLabel className="text-xs">7 Hari</IonLabel>
-                </IonSegmentButton>
-                <IonSegmentButton value="all">
-                  <IonLabel className="text-xs">Semua</IonLabel>
-                </IonSegmentButton>
-                <IonSegmentButton value="custom">
-                  <IonLabel className="text-xs">Pilih</IonLabel>
-                </IonSegmentButton>
-              </IonSegment>
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+                {[
+                  { id: 'today' as const, label: 'Hari Ini' },
+                  { id: 'last7' as const, label: '7 Hari' },
+                  { id: 'all' as const, label: 'Semua' },
+                  { id: 'custom' as const, label: 'Pilih' },
+                ].map((opt) => {
+                  const isActive = datePreset === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setDatePreset(opt.id);
+                        if (opt.id === 'custom' && !startDate && !endDate) {
+                          const today = toLocalYmd(new Date());
+                          setStartDate(today);
+                          setEndDate(today);
+                        }
+                      }}
+                      className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
+                          : 'bg-white text-slate-600 border border-slate-200'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
               {datePreset === 'custom' && (
                 <div className="grid grid-cols-2 gap-2 mt-2.5">
@@ -1113,38 +1180,52 @@ export const IonicSalesHistoryView: React.FC = () => {
                   )}
                 </div>
 
-                {/* 4 Aksi: Cetak Ulang Struk, Cetak Faktur, Download Struk PNG, Retur Transaksi */}
-                <div className="grid grid-cols-2 gap-2 pt-1">
+                {/* Aksi Detail Transaksi — Seragam dengan popup transaksi berhasil */}
+                <div className="grid grid-cols-3 gap-1.5 pt-1">
                   <button
                     type="button"
                     onClick={() => handlePrintReceipt(selectedSale)}
-                    className="min-h-[44px] px-3 rounded-xl bg-[#0D9488] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-2xs active:scale-95 transition-transform"
+                    className="min-h-[44px] px-2 rounded-xl bg-[#0D9488] text-white text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs active:scale-95 transition-transform"
                   >
-                    <IonIcon icon={printOutline} className="text-base" />
-                    <span>Cetak Struk</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handlePrintInvoiceA4(selectedSale)}
-                    className="min-h-[44px] px-3 rounded-xl bg-teal-50 border border-teal-200 text-[#0F766E] text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-transform"
-                  >
-                    <IonIcon icon={documentTextOutline} className="text-base" />
-                    <span>Cetak Faktur</span>
+                    <IonIcon icon={printOutline} className="text-[15px] shrink-0" />
+                    <span>Cetak</span>
                   </button>
 
                   <button
                     type="button"
                     disabled={isDownloadingPng}
                     onClick={() => void handleDownloadPng(selectedSale)}
-                    className="min-h-[44px] px-3 rounded-xl bg-white border border-slate-200 text-slate-800 text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-transform disabled:opacity-60"
+                    className="min-h-[44px] px-2 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-transform disabled:opacity-60"
                   >
                     {isDownloadingPng ? (
                       <IonSpinner name="crescent" className="w-4 h-4" />
                     ) : (
-                      <IonIcon icon={downloadOutline} className="text-base text-[#0D9488]" />
+                      <IonIcon icon={downloadOutline} className="text-[15px] text-sky-700 shrink-0" />
                     )}
-                    <span>Struk PNG</span>
+                    <span>Unduh</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSharingPng}
+                    onClick={() => void handleSharePng(selectedSale)}
+                    className="min-h-[44px] px-2 rounded-xl bg-teal-50 border border-teal-200 text-[#0F766E] text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-transform disabled:opacity-60"
+                  >
+                    {isSharingPng ? (
+                      <IonSpinner name="crescent" className="w-4 h-4" />
+                    ) : (
+                      <IonIcon icon={shareSocialOutline} className="text-[15px] text-[#0D9488] shrink-0" />
+                    )}
+                    <span>Bagikan</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handlePrintInvoiceA4(selectedSale)}
+                    className="min-h-[44px] px-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-transform"
+                  >
+                    <IonIcon icon={documentTextOutline} className="text-[15px] text-indigo-600 shrink-0" />
+                    <span>Faktur</span>
                   </button>
 
                   {!isSimpleMode && !isVoided && (
@@ -1152,16 +1233,26 @@ export const IonicSalesHistoryView: React.FC = () => {
                       type="button"
                       disabled={isLoadingReturn}
                       onClick={() => void handleOpenReturnModal(selectedSale)}
-                      className="min-h-[44px] px-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-extrabold flex items-center justify-center gap-1.5 active:scale-95 transition-transform disabled:opacity-60"
+                      className="min-h-[44px] px-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold flex items-center justify-center gap-1 active:scale-95 transition-transform disabled:opacity-60"
                     >
                       {isLoadingReturn ? (
                         <IonSpinner name="crescent" className="w-4 h-4" />
                       ) : (
-                        <IonIcon icon={returnUpBackOutline} className="text-base" />
+                        <IonIcon icon={returnUpBackOutline} className="text-[15px] shrink-0" />
                       )}
                       <span>Retur</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSale(null)}
+                    className={`min-h-[44px] px-2 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-bold flex items-center justify-center active:scale-95 transition-transform ${
+                      isSimpleMode || isVoided ? 'col-span-2' : ''
+                    }`}
+                  >
+                    Tutup
+                  </button>
                 </div>
               </div>
             </div>

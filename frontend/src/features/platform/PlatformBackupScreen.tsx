@@ -262,7 +262,7 @@ export const PlatformBackupScreen: React.FC = () => {
   };
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
+    <div className="p-3.5 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-5 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
@@ -279,19 +279,19 @@ export const PlatformBackupScreen: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full md:w-auto">
           <input
             type="text"
             value={notesInput}
             onChange={(e) => setNotesInput(e.target.value)}
             placeholder="Catatan backup (opsional)..."
-            className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0D9488] outline-none w-52"
+            className="min-h-[44px] px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-[#0D9488] outline-none w-full sm:w-52"
           />
           <button
             type="button"
             onClick={handleCreateBackup}
             disabled={isCreating}
-            className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-2 transition-colors cursor-pointer"
+            className="min-h-[44px] w-full sm:w-auto px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-xs flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <DatabaseBackup className={`w-4 h-4 ${isCreating ? 'animate-spin' : ''}`} />
             <span>{isCreating ? 'Membuat Backup...' : 'Backup Sekarang'}</span>
@@ -323,13 +323,13 @@ export const PlatformBackupScreen: React.FC = () => {
       )}
 
       {/* KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-bold text-slate-500">
             <span>Total Arsip Backup</span>
-            <FileArchive className="w-4 h-4 text-[#0D9488]" />
+            <FileArchive className="w-4 h-4 text-[#0D9488] shrink-0" />
           </div>
-          <p className="text-2xl font-black text-slate-900 mt-2 tabular-nums">
+          <p className="text-lg sm:text-2xl font-black text-slate-900 mt-1.5 sm:mt-2 tabular-nums">
             {stats.completed_backups.toLocaleString('id-ID')}
           </p>
           <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
@@ -339,23 +339,23 @@ export const PlatformBackupScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-bold text-slate-500">
             <span>Total Penyimpanan</span>
-            <HardDrive className="w-4 h-4 text-indigo-600" />
+            <HardDrive className="w-4 h-4 text-indigo-600 shrink-0" />
           </div>
-          <p className="text-2xl font-black text-slate-900 mt-2 tabular-nums">
+          <p className="text-lg sm:text-2xl font-black text-slate-900 mt-1.5 sm:mt-2 tabular-nums">
             {formatBytes(stats.total_size_bytes)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1">Disimpan aman di disk privat</p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-bold text-slate-500">
             <span>Backup Terakhir</span>
-            <Clock className="w-4 h-4 text-amber-600" />
+            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
           </div>
-          <p className="text-sm font-extrabold text-slate-900 mt-2.5 truncate">
+          <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-2 truncate">
             {formatDateTime(stats.last_backup_at)}
           </p>
           <p className="text-[11px] text-slate-500 mt-1 truncate">
@@ -363,12 +363,12 @@ export const PlatformBackupScreen: React.FC = () => {
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+        <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-bold text-slate-500">
             <span>Proteksi &amp; Retensi</span>
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
           </div>
-          <p className="text-sm font-extrabold text-slate-900 mt-2.5">
+          <p className="text-xs sm:text-sm font-extrabold text-slate-900 mt-2">
             {config.encrypt_backups ? 'Enkripsi AES-256 Aktif' : 'Kompresi GZIP + SHA-256'}
           </p>
           <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
@@ -460,7 +460,7 @@ export const PlatformBackupScreen: React.FC = () => {
               <button
                 type="submit"
                 disabled={isSavingConfig}
-                className="py-2 px-5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                className="min-h-[44px] w-full sm:w-auto py-2 px-5 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer"
               >
                 {isSavingConfig ? 'Menyimpan...' : 'Simpan Kebijakan'}
               </button>
@@ -481,14 +481,116 @@ export const PlatformBackupScreen: React.FC = () => {
             <button
               type="button"
               onClick={loadOverview}
-              className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer"
+              className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 cursor-pointer shrink-0"
               title="Muat ulang"
+              aria-label="Muat ulang arsip backup"
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
             </button>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Compact Backup Cards */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {isLoading ? (
+              <div className="py-8 px-4 text-center text-xs text-slate-400 font-semibold">
+                Memuat daftar arsip backup...
+              </div>
+            ) : backups.length === 0 ? (
+              <div className="py-10 px-4 text-center text-xs text-slate-400 font-semibold">
+                Belum ada arsip backup. Klik &ldquo;Backup Sekarang&rdquo; untuk membuat cadangan pertama.
+              </div>
+            ) : (
+              backups.map((b) => (
+                <div key={b.id} className="p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 break-all">{b.filename}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {formatDateTime(b.created_at)} · {b.tables_count.toLocaleString('id-ID')} tabel
+                      </div>
+                      {b.notes && <div className="text-[11px] text-slate-500 mt-0.5 break-words">{b.notes}</div>}
+                    </div>
+                    {b.is_encrypted && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-bold bg-indigo-50 text-indigo-700 rounded shrink-0">
+                        AES-256
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-bold ${
+                          b.type === 'scheduled'
+                            ? 'bg-teal-50 text-[#0F766E]'
+                            : b.type === 'pre_restore'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {b.type === 'scheduled' ? 'Terjadwal' : b.type === 'pre_restore' ? 'Pra-Restore' : 'Manual'}
+                      </span>
+                      <span className="font-bold text-slate-800 tabular-nums">{formatBytes(b.size_bytes)}</span>
+                      {b.status === 'completed' ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Valid</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600">
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>Gagal</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    {b.status === 'completed' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleVerifyBackup(b)}
+                          disabled={verifyingId === b.id}
+                          className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer"
+                        >
+                          {verifyingId === b.id ? '...' : 'Verifikasi'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthError(null);
+                            setConfirmPassword('');
+                            setAuthModal({ action: 'download', backup: b });
+                          }}
+                          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-teal-50 hover:bg-teal-100 text-[#0F766E] border border-teal-200 cursor-pointer"
+                          title="Unduh arsip backup"
+                          aria-label="Unduh arsip backup"
+                        >
+                          <Download className="w-4 h-4" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthError(null);
+                        setConfirmPassword('');
+                        setAuthModal({ action: 'delete', backup: b });
+                      }}
+                      className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 cursor-pointer"
+                      title="Hapus arsip backup"
+                      aria-label="Hapus arsip backup"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -614,11 +716,11 @@ export const PlatformBackupScreen: React.FC = () => {
 
       {/* Modal Verifikasi Kata Sandi Super Admin */}
       {authModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-5 space-y-4">
-            <div className="flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
-                <Lock className="w-4 h-4 text-[#0D9488]" />
+                <Lock className="w-4 h-4 text-[#0D9488] shrink-0" />
                 <span>
                   {authModal.action === 'download' ? 'Konfirmasi Unduh Backup' : 'Konfirmasi Hapus Backup'}
                 </span>
@@ -626,13 +728,14 @@ export const PlatformBackupScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setAuthModal(null)}
-                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+                aria-label="Tutup modal"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100 text-slate-500 cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600">
+            <p className="text-xs text-slate-600 break-words">
               {authModal.action === 'download'
                 ? `Masukkan kata sandi Super Admin untuk mengunduh arsip "${authModal.backup.filename}".`
                 : `Masukkan kata sandi Super Admin untuk menghapus permanen arsip "${authModal.backup.filename}".`}
@@ -645,7 +748,7 @@ export const PlatformBackupScreen: React.FC = () => {
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Kata sandi Super Admin"
-                className="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#0D9488] outline-none"
+                className="w-full min-h-[44px] px-3 py-2.5 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-[#0D9488] outline-none"
               />
 
               {authError && <p className="text-xs font-bold text-rose-600">{authError}</p>}
@@ -654,14 +757,14 @@ export const PlatformBackupScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setAuthModal(null)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={authSubmitting}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer ${
+                  className={`min-h-[44px] px-4 py-2 rounded-xl text-xs font-bold text-white cursor-pointer ${
                     authModal.action === 'delete'
                       ? 'bg-rose-600 hover:bg-rose-700'
                       : 'bg-[#0D9488] hover:bg-[#0F766E]'

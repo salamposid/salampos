@@ -1,3 +1,5 @@
+import { escapeHtml } from './htmlEscape';
+
 export interface InvoiceA4Payload {
   storeName: string;
   branchName: string;
@@ -42,14 +44,6 @@ export interface InvoiceA4Payload {
 }
 
 const fmtRp = (val: number) => `Rp ${Number(val || 0).toLocaleString('id-ID')}`;
-
-const escapeHtml = (str?: string | null): string =>
-  String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
 
 /**
  * Membuka tampilan Faktur / Invoice Penjualan resmi ukuran A4 yang siap
@@ -107,7 +101,7 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
     <html lang="id">
       <head>
         <meta charset="utf-8" />
-        <title>Faktur ${data.invoice_number} - ${data.storeName}</title>
+        <title>Faktur ${escapeHtml(data.invoice_number)} - ${escapeHtml(data.storeName)}</title>
         <style>
           @page { size: A4; margin: 16mm; }
           * { box-sizing: border-box; }

@@ -79,6 +79,22 @@ class DispatchOutboxEventsCommand extends Command
                 // Dispatch generic event ke Laravel Event Bus
                 Event::dispatch($event->event_type, [$payload]);
 
+                // Teruskan event tenant ke OutboundWebhookService agar webhook eksternal benar-benar terkirim
+                $tenantId = (int) ($event->tenant_id ?? 0);
+                if ($tenantId > 0) {
+                    try {
+                        app(\App\Modules\Platform\Application\Services\OutboundWebhookService::class)
+                            ->dispatchWebhook($tenantId, (string) $event->event_type, $payload);
+                    } catch (\Throwable $webhookException) {
+                        Log::warning('Outbox webhook dispatch failed', [
+                            'outbox_id' => $event->id,
+                            'tenant_id' => $tenantId,
+                            'event_type' => $event->event_type,
+                            'error' => $webhookException->getMessage(),
+                        ]);
+                    }
+                }
+
                 // Update outbox status ke published
                 DB::table('integration_outbox')
                     ->where('id', $event->id)

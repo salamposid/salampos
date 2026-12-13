@@ -155,7 +155,13 @@ class OmnichannelOrderService
                 $subtotal = 0.0;
                 $totalItemDiscount = 0.0;
 
-                foreach ($itemsInput as $item) {
+                // Urutkan item berdasarkan product_variant_id secara konsisten untuk mencegah deadlock saat lockForUpdate paralel
+            usort(
+                $itemsInput,
+                static fn (array $a, array $b) => ((int) ($a['product_variant_id'] ?? 0)) <=> ((int) ($b['product_variant_id'] ?? 0))
+            );
+
+            foreach ($itemsInput as $item) {
                     $qty = (float) ($item['quantity'] ?? 1);
                     $price = (float) ($item['unit_price'] ?? 0);
                     $disc = (float) ($item['discount_amount'] ?? 0);
@@ -210,6 +216,12 @@ class OmnichannelOrderService
                     $ttlMinutes = max(5, min(1440, (int) $decoded['reservation_ttl_minutes']));
                 }
             }
+
+            // Urutkan item berdasarkan product_variant_id secara konsisten untuk mencegah deadlock saat lockForUpdate paralel
+            usort(
+                $itemsInput,
+                static fn (array $a, array $b) => ((int) ($a['product_variant_id'] ?? 0)) <=> ((int) ($b['product_variant_id'] ?? 0))
+            );
 
             foreach ($itemsInput as $item) {
                 $variantId = (int) $item['product_variant_id'];

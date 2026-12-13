@@ -14,6 +14,7 @@ use App\Modules\Inventory\Application\Services\MovingAverageCostService;
 use App\Modules\Inventory\Domain\Models\InventoryBalance;
 use App\Modules\SaaS\Application\Services\TenantAuditLogger;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -110,13 +111,33 @@ class ProductCatalogController
      * Daftar katalog produk tenant
      * GET /api/v2/catalog/products
      */
+    private function escapeLikeValue(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    private function parseUpdatedSince(?string $raw): ?Carbon
+    {
+        $trimmed = trim((string) $raw);
+        if ($trimmed === '') {
+            return null;
+        }
+        try {
+            return Carbon::parse($trimmed);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
     public function index(Request $request): JsonResponse
     {
         $tenantId = (int) ($request->user()?->resolveActiveTenantId() ?? 0);
         if ($tenantId <= 0) {
             abort(400, 'Tenant tidak teridentifikasi.');
         }
-        $search = $request->query('q');
+        $rawSearch = trim((string) $request->query('q', ''));
+        $search = $rawSearch !== '' ? $this->escapeLikeValue($rawSearch) : '';
+        $updatedSince = $this->parseUpdatedSince($request->query('updated_since'));
 
         // Mode POS kasir: format ter-denormalisasi dengan stok dan harga real-time per cabang
         if ($request->query('mode') === 'pos' || $request->boolean('pos')) {
@@ -198,10 +219,10 @@ class ProductCatalogController
                         ->where('pli_branch.min_quantity', '<=', 1)
                         ->where('pli_branch.price_list_id', '=', $branchPriceListId);
                 });
-                $priceExpr = 'CAST(COALESCE(pli_branch.unit_price, pli_base.unit_price, 0) AS UNSIGNED) as price';
+                $priceExpr = 'COALESCE(pli_branch.unit_price, pli_base.unit_price, 0) as price';
                 $hasBranchExpr = 'CASE WHEN pli_branch.id IS NOT NULL THEN 1 ELSE 0 END as has_branch_price';
             } else {
-                $priceExpr = 'CAST(COALESCE(pli_base.unit_price, 0) AS UNSIGNED) as price';
+                $priceExpr = 'COALESCE(pli_base.unit_price, 0) as price';
                 $hasBranchExpr = '0 as has_branch_price';
             }
 
@@ -212,7 +233,7 @@ class ProductCatalogController
                     ->where('pv.is_active', true);
             }
 
-            if ($search) {
+            if ($search !== '') {
                 $query->where(function ($q) use ($search) {
                     $q->where('p.product_name', 'like', "%{$search}%")
                         ->orWhere('pv.sku', 'like', "%{$search}%")
@@ -220,7 +241,17 @@ class ProductCatalogController
                 });
             }
 
-            $items = $query->select(
+            if ($updatedSince !== null) {
+                $query->where(function ($q) use ($updatedSince) {
+                    $q->where('p.updated_at', '>=', $updatedSince)
+                        ->orWhere('pv.updated_at', '>=', $updatedSince);
+                });
+            }
+
+            $posLimit = max(1, min(1000, (int) $request->query('per_page', $request->query('limit', 1000))));
+            $posPage = $request->filled('page') ? max(1, (int) $request->query('page', 1)) : null;
+
+            $posQuery = $query->select(
                 'pv.id as product_variant_id',
                 'pv.base_unit_id',
                 'p.id as product_id',
@@ -231,19 +262,26 @@ class ProductCatalogController
                 'pv.sku',
                 DB::raw('COALESCE(pb.barcode, pv.sku) as barcode'),
                 DB::raw($priceExpr),
-                DB::raw('CAST(COALESCE(pli_base.unit_price, 0) AS UNSIGNED) as base_price'),
+                DB::raw('COALESCE(pli_base.unit_price, 0) as base_price'),
                 DB::raw('CASE WHEN icb.last_calculated_at IS NOT NULL OR icb.moving_average_cost > 0 THEN ROUND(icb.moving_average_cost, 2) ELSE NULL END as cost_price'),
                 DB::raw($hasBranchExpr),
-                DB::raw('CAST(COALESCE(ib.available_qty, 0) AS SIGNED) as stock_available'),
+                DB::raw('COALESCE(ib.available_qty, 0) as stock_available'),
                 DB::raw("COALESCE(pc.name, 'Umum') as category"),
                 DB::raw("COALESCE(u.unit_name, 'Pcs') as base_unit_name"),
                 DB::raw("COALESCE(u.unit_symbol, 'PCS') as base_unit_symbol"),
                 DB::raw("COALESCE(u.unit_symbol, 'PCS') as unit_symbol")
             )
-            ->orderBy('p.product_name')
-            ->get()
-            ->unique('product_variant_id')
-            ->values();
+            ->orderBy('p.product_name');
+
+            if ($posPage !== null) {
+                $posQuery->forPage($posPage, $posLimit);
+            } else {
+                $posQuery->limit($posLimit);
+            }
+
+            $items = $posQuery->get()
+                ->unique('product_variant_id')
+                ->values();
 
             $hasMultiUnit = app(\App\Modules\SaaS\Application\Services\TenantEntitlementService::class)
                 ->hasFeature($tenantId, 'catalog.multi_unit');
@@ -303,6 +341,9 @@ class ProductCatalogController
 
             $items = $items->map(function ($item) use ($hasMultiUnit, $conversionsByVariant, $barcodesByVariant, $batchPrices, $customerId) {
                 $item->base_unit_id = $item->base_unit_id !== null ? (int) $item->base_unit_id : null;
+                $item->price = (float) $item->price;
+                $item->base_price = (float) $item->base_price;
+                $item->stock_available = (float) $item->stock_available;
                 if ($customerId) {
                     $custKey = ((int) $item->product_variant_id) . ':' . ($item->base_unit_id ?? 0);
                     $custResolved = $batchPrices[$custKey] ?? null;
@@ -350,14 +391,19 @@ class ProductCatalogController
             ->where('tenant_id', $tenantId)
             ->where('is_active', true);
 
-        if ($search) {
+        if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('product_name', 'like', "%{$search}%")
                     ->orWhere('product_code', 'like', "%{$search}%");
             });
         }
 
-        $products = $query->paginate(20);
+        if ($updatedSince !== null) {
+            $query->where('updated_at', '>=', $updatedSince);
+        }
+
+        $perPage = max(1, min(100, (int) $request->query('per_page', 20)));
+        $products = $query->paginate($perPage);
 
         return ApiResponse::success($products, 'Katalog produk berhasil diambil.');
     }

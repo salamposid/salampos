@@ -15,12 +15,6 @@ self.addEventListener('install', (event) => {
   self.skipWaiting();
 });
 
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
@@ -37,6 +31,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') {
+    return;
+  }
+
   const url = new URL(event.request.url);
 
   if (url.pathname.includes('/api/')) {
@@ -82,7 +80,12 @@ self.addEventListener('fetch', (event) => {
           });
           return networkResponse;
         })
-        .catch(() => caches.match('./'));
+        .catch(() => {
+          if (event.request.mode === 'navigate' || event.request.destination === 'document') {
+            return caches.match('./');
+          }
+          return Response.error();
+        });
     })
   );
 });

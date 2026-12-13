@@ -11,6 +11,114 @@ use InvalidArgumentException;
 
 class OutboundWebhookService
 {
+    private const FORBIDDEN_HEADERS = [
+        'host',
+        'authorization',
+        'cookie',
+        'set-cookie',
+        'content-length',
+        'transfer-encoding',
+        'connection',
+        'proxy-authorization',
+        'x-forwarded-for',
+        'x-real-ip',
+    ];
+
+    /**
+     * Validasi URL webhook terhadap risiko SSRF (skema, hostname internal, dan range IP privat/loopback/link-local).
+     */
+    public function assertSafeWebhookUrl(string $targetUrl): void
+    {
+        if (!filter_var($targetUrl, FILTER_VALIDATE_URL)) {
+            throw new InvalidArgumentException("URL target webhook tidak valid: {$targetUrl}");
+        }
+
+        $parts = parse_url($targetUrl);
+        if (!is_array($parts)) {
+            throw new InvalidArgumentException('URL target webhook tidak dapat diparsing.');
+        }
+
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $allowedSchemes = app()->environment('production') ? ['https'] : ['https', 'http'];
+        if (!in_array($scheme, $allowedSchemes, true)) {
+            throw new InvalidArgumentException('Skema URL webhook harus menggunakan HTTPS.');
+        }
+
+        if (isset($parts['user']) || isset($parts['pass'])) {
+            throw new InvalidArgumentException('URL webhook tidak boleh mengandung kredensial user/password.');
+        }
+
+        $host = strtolower(trim((string) ($parts['host'] ?? ''), '[]'));
+        if ($host === '' || $host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+            throw new InvalidArgumentException('Hostname internal/localhost tidak diizinkan untuk webhook.');
+        }
+
+        $isPublicIp = static fn (string $ip): bool => filter_var(
+            $ip,
+            FILTER_VALIDATE_IP,
+            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+        ) !== false;
+
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            if (!$isPublicIp($host)) {
+                throw new InvalidArgumentException('Alamat IP privat, loopback, atau link-local tidak diizinkan.');
+            }
+            return;
+        }
+
+        $resolvedIps = [];
+        $ipv4 = @gethostbynamel($host);
+        if (is_array($ipv4)) {
+            $resolvedIps = array_merge($resolvedIps, $ipv4);
+        }
+        if (function_exists('dns_get_record')) {
+            $aaaa = @dns_get_record($host, DNS_AAAA);
+            if (is_array($aaaa)) {
+                foreach ($aaaa as $rec) {
+                    if (!empty($rec['ipv6'])) {
+                        $resolvedIps[] = $rec['ipv6'];
+                    }
+                }
+            }
+        }
+
+        if (empty($resolvedIps)) {
+            throw new InvalidArgumentException("Hostname webhook tidak dapat di-resolve: {$host}");
+        }
+
+        foreach ($resolvedIps as $ip) {
+            if (!$isPublicIp((string) $ip)) {
+                throw new InvalidArgumentException('Target webhook mengarah ke alamat IP privat atau terlarang.');
+            }
+        }
+    }
+
+    /**
+     * Sanitasi header kustom agar tidak menyuntikkan header sensitif (Host, Authorization, Cookie).
+     */
+    public function sanitizeHeaders(?array $headers): ?array
+    {
+        if (!is_array($headers) || empty($headers)) {
+            return null;
+        }
+
+        $clean = [];
+        foreach ($headers as $key => $value) {
+            $name = trim((string) $key);
+            if ($name === '' || !preg_match('/^[A-Za-z0-9\-]+$/', $name)) {
+                continue;
+            }
+            if (in_array(strtolower($name), self::FORBIDDEN_HEADERS, true)) {
+                throw new InvalidArgumentException("Header '{$name}' tidak diizinkan pada webhook.");
+            }
+            if (is_scalar($value)) {
+                $clean[$name] = str_replace(["\r", "\n"], '', (string) $value);
+            }
+        }
+
+        return empty($clean) ? null : $clean;
+    }
+
     /**
      * Daftarkan Endpoint Webhook Eksternal Baru
      */
@@ -23,9 +131,8 @@ class OutboundWebhookService
         int $retryLimit = 5,
         int $timeoutSeconds = 10
     ): OutboundWebhook {
-        if (!filter_var($targetUrl, FILTER_VALIDATE_URL)) {
-            throw new InvalidArgumentException("URL target webhook tidak valid: {$targetUrl}");
-        }
+        $this->assertSafeWebhookUrl($targetUrl);
+        $cleanHeaders = $this->sanitizeHeaders($headers);
 
         $secretKey = 'whsec_' . Str::random(32);
 
@@ -38,7 +145,7 @@ class OutboundWebhookService
             'is_active' => true,
             'retry_limit' => $retryLimit,
             'timeout_seconds' => $timeoutSeconds,
-            'headers' => $headers,
+            'headers' => $cleanHeaders,
         ]);
     }
 
@@ -69,8 +176,9 @@ class OutboundWebhookService
             $jsonPayload = json_encode($payload, JSON_THROW_ON_ERROR);
             $signature = hash_hmac('sha256', $jsonPayload, (string) $webhook->secret_key);
 
+            $customHeaders = $this->sanitizeHeaders(is_array($webhook->headers) ? $webhook->headers : null) ?? [];
             $headers = array_merge(
-                is_array($webhook->headers) ? $webhook->headers : [],
+                $customHeaders,
                 [
                     'Content-Type' => 'application/json',
                     'X-SalamPOS-Event' => $eventName,
@@ -88,9 +196,12 @@ class OutboundWebhookService
             $nextRetryAt = null;
             $lastError = null;
 
-            // API-03: Kirim HTTP request sungguhan ke target_url dengan timeout & HMAC signature
+            // API-03 + Anti-SSRF: Re-validasi target_url & nonaktifkan redirect otomatis
             try {
-                $response = Http::timeout($timeout)
+                $this->assertSafeWebhookUrl((string) $webhook->target_url);
+
+                $response = Http::withoutRedirecting()
+                    ->timeout($timeout)
                     ->withHeaders($headers)
                     ->withBody($jsonPayload, 'application/json')
                     ->post($webhook->target_url);

@@ -362,7 +362,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
           type="button"
           onClick={handleSyncRegistry}
           disabled={syncing}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#0D9488] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F766E] disabled:opacity-50"
+          className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D9488] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F766E] disabled:opacity-50 cursor-pointer"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
           <span>{syncing ? 'Menyinkronkan...' : 'Sinkronkan Registry'}</span>
@@ -406,15 +406,15 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
       </div>
 
       {/* Filters & Search Bar */}
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="relative flex-1 sm:max-w-md">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama, key, atau deskripsi template..."
-            className="w-full rounded-lg border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 focus:border-[#0D9488] focus:outline-none"
+            placeholder="Cari nama, key, atau deskripsi..."
+            className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white pl-9 pr-3 py-2 text-xs text-slate-900 focus:border-[#0D9488] focus:outline-none"
           />
         </div>
 
@@ -422,7 +422,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+            className="min-h-[44px] flex-1 sm:flex-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
           >
             <option value="all">Semua Kategori</option>
             {categories.map((c) => (
@@ -435,7 +435,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+            className="min-h-[44px] flex-1 sm:flex-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
           >
             <option value="all">Semua Status</option>
             <option value="available">Tersedia</option>
@@ -447,7 +447,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+            className="min-h-[44px] flex-1 sm:flex-none rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
           >
             <option value="sort_order">Urutan Katalog</option>
             <option value="name">Nama (A–Z)</option>
@@ -564,14 +564,14 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
               </div>
 
               {/* Action Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
-                <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3.5 sm:px-4 py-3">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     title="Naikkan urutan"
                     disabled={idx === 0 || sortBy !== 'sort_order'}
                     onClick={() => handleMoveOrder(idx, -1)}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
                   </button>
@@ -580,7 +580,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
                     title="Turunkan urutan"
                     disabled={idx === items.length - 1 || sortBy !== 'sort_order'}
                     onClick={() => handleMoveOrder(idx, 1)}
-                    className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-30"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
                   >
                     <ArrowDown className="h-3.5 w-3.5" />
                   </button>
@@ -588,7 +588,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
                     type="button"
                     onClick={() => handleToggleFeatured(item)}
                     title={item.is_featured ? 'Hapus unggulan' : 'Jadikan unggulan'}
-                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-bold transition-colors ${
+                    className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
                       item.is_featured
                         ? 'border-amber-300 bg-amber-50 text-amber-800'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
@@ -603,7 +603,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
                     type="button"
                     onClick={() => handleOpenPreview(item)}
                     disabled={!item.in_registry}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#0D9488] bg-[#F0FDFA] px-2.5 py-1.5 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1] disabled:opacity-40"
+                    className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-[#0D9488] bg-[#F0FDFA] px-3 py-1.5 text-[11px] font-bold text-[#0F766E] hover:bg-[#CCFBF1] disabled:opacity-40 cursor-pointer"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     <span>Preview</span>
@@ -612,7 +612,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openEditModal(item)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+                    className="min-h-[44px] inline-flex items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
                     <span>Edit Info</span>
@@ -621,7 +621,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => handleToggleAvailability(item)}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold ${
+                    className={`min-h-[44px] inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-[11px] font-bold cursor-pointer ${
                       item.is_available
                         ? 'bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100'
                         : 'bg-[#0D9488] text-white hover:bg-[#0F766E]'
@@ -639,21 +639,22 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
 
       {/* EDIT CATALOG METADATA MODAL */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 backdrop-blur-xs">
+          <div className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 sm:px-5 py-4">
+              <div className="min-w-0">
+                <h2 className="text-base font-extrabold text-slate-900 truncate">
                   Edit Info Katalog — {editingItem.name}
                 </h2>
-                <p className="font-mono text-[11px] text-slate-500">
+                <p className="font-mono text-[11px] text-slate-500 truncate">
                   key: {editingItem.template_key} · versi registry: v{editingItem.version}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingItem(null)}
-                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Tutup modal"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -802,8 +803,8 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
       {/* TEMPLATE PREVIEW MODAL (uses StoreTemplateRenderer with static demo data) */}
       {previewBundle && (
         <div className="fixed inset-0 z-50 flex flex-col bg-slate-900/80 backdrop-blur-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700 bg-slate-900 px-4 py-3 text-white">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-700 bg-slate-900 px-3.5 sm:px-4 py-3 text-white">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
               <span className="text-sm font-bold">Preview Template: {previewTitle}</span>
               <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                 Data Demo Terisolasi (Read-Only)
@@ -820,7 +821,7 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
                       key={dev.id}
                       type="button"
                       onClick={() => setPreviewDevice(dev.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold ${
+                      className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold cursor-pointer ${
                         previewDevice === dev.id
                           ? 'bg-[#0D9488] text-white'
                           : 'text-slate-300 hover:text-white'
@@ -837,7 +838,8 @@ export const PlatformStoreTemplatesScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => setPreviewBundle(null)}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
+              aria-label="Tutup preview"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white cursor-pointer shrink-0"
             >
               <X className="h-4 w-4" />
             </button>

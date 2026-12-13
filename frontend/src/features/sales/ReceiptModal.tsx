@@ -132,6 +132,22 @@ export const ReceiptModal: React.FC = () => {
     setIsSendingWa(true);
     setWaFeedback(null);
     try {
+      // Web Desktop: bagikan berupa teks yang sama persis dengan isi struk ke WhatsApp
+      if (!isMobile) {
+        const receiptText = formatWhatsAppReceiptText(buildReceiptPayload());
+        if (navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(receiptText).catch(() => {});
+        }
+        window.open(
+          `https://wa.me/?text=${encodeURIComponent(receiptText)}`,
+          '_blank',
+          'noopener,noreferrer'
+        );
+        setWaFeedback('Teks struk dibuka di WhatsApp dan disalin ke clipboard.');
+        return;
+      }
+
+      // Mobile / PWA: bagikan screen capture gambar struk (.PNG) melalui Share Sheet perangkat
       const blob = await buildImageBlob();
       const file = new File([blob], `struk-${lastSale.invoice_number}.png`, { type: 'image/png' });
 
@@ -148,24 +164,20 @@ export const ReceiptModal: React.FC = () => {
         return;
       }
 
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        await navigator.share({
-          title: `Struk ${lastSale.invoice_number}`,
-          text: formatWhatsAppReceiptText(buildReceiptPayload()),
-        });
-        return;
-      }
-
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        setWaFeedback('Gambar struk disalin ke clipboard dan siap dibagikan.');
+        setWaFeedback('Gambar struk (.PNG) disalin ke clipboard dan siap dibagikan.');
         return;
       }
 
       await handleDownloadImage();
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
-        await handleDownloadImage();
+        if (!isMobile) {
+          alert(err?.message || 'Gagal membagikan teks struk.');
+        } else {
+          await handleDownloadImage();
+        }
       }
     } finally {
       setIsSendingWa(false);
@@ -586,20 +598,16 @@ export const ReceiptModal: React.FC = () => {
           </form>
         ) : null}
 
-        {isSimpleMode && waFeedback && (
+        {!isWaPromptOpen && waFeedback && (
           <div className="px-4 py-2 bg-emerald-50 border-t border-emerald-100 flex items-center space-x-1.5 text-[11px] font-semibold text-emerald-800">
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>{waFeedback}</span>
           </div>
         )}
 
-        {/* Action Buttons */}
+        {/* Action Buttons — Seragam untuk semua model tampilan & semua perangkat */}
         {isMobile ? (
-          <div
-            className={`shrink-0 p-3 bg-white border-t border-slate-100 grid gap-1.5 ${
-              !isSimpleMode ? 'grid-cols-4' : 'grid-cols-3'
-            }`}
-          >
+          <div className="shrink-0 p-3 bg-white border-t border-slate-100 grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={handlePrint}
@@ -613,72 +621,106 @@ export const ReceiptModal: React.FC = () => {
               type="button"
               onClick={handleDownloadImage}
               disabled={isSendingWa}
-              title="Unduh Struk (.PNG)"
+              title="Unduh Gambar Struk (.PNG)"
+              aria-label="Unduh Gambar Struk (.PNG)"
               className="min-h-[44px] py-2 px-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 text-sky-700 shrink-0" />
               <span>Unduh</span>
             </button>
 
-            {!isSimpleMode && (
-              <button
-                type="button"
-                onClick={() => {
-                  const { storeName, branchName, storeAddress, storePhone } = getStoreInfo();
-                  openDownloadableInvoiceA4({
-                    storeName,
-                    branchName,
-                    storeAddress,
-                    storePhone,
-                    invoice_number: lastSale.invoice_number,
-                    sale_date: lastSale.sale_date,
-                    cashier_name: lastSale.cashier_name,
-                    customer_name: lastSale.customer_name,
-                    recipient_name: shouldShowRecipient ? lastSale.recipient_name : undefined,
-                    recipient_phone: shouldShowRecipient ? lastSale.recipient_phone : undefined,
-                    recipient_notes: shouldShowRecipient ? lastSale.recipient_notes : undefined,
-                    order_note: lastSale.order_note,
-                    payment_method: lastSale.payment_method,
-                    items: lastSale.items || [],
-                    subtotal: lastSale.subtotal,
-                    discount: lastSale.discount,
-                    tax: lastSale.tax,
-                    tax_enabled: shouldShowTax,
-                    tax_label: lastSale.tax_label || effectiveTaxCfg.taxLabel,
-                    rounding: lastSale.rounding || 0,
-                    rounding_label: lastSale.rounding_label || getEffectiveTaxConfig().roundingLabel,
-                    grand_total: lastSale.grand_total,
-                    paid_amount: lastSale.paid_amount,
-                    change_amount: lastSale.change_amount,
-                    is_tempo: lastSale.is_tempo,
-                    receivable: lastSale.receivable,
-                  });
-                }}
-                className="min-h-[44px] py-2 px-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <span>Faktur</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleGenericShare}
+              disabled={isSendingWa}
+              title="Bagikan Gambar Struk (.PNG)"
+              aria-label="Bagikan Gambar Struk (.PNG)"
+              className="min-h-[44px] py-2 px-1.5 bg-teal-50 hover:bg-teal-100 text-[#0F766E] border border-teal-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#0D9488] shrink-0" />
+              <span>Bagikan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const { storeName, branchName, storeAddress, storePhone } = getStoreInfo();
+                openDownloadableInvoiceA4({
+                  storeName,
+                  branchName,
+                  storeAddress,
+                  storePhone,
+                  invoice_number: lastSale.invoice_number,
+                  sale_date: lastSale.sale_date,
+                  cashier_name: lastSale.cashier_name,
+                  customer_name: lastSale.customer_name,
+                  recipient_name: shouldShowRecipient ? lastSale.recipient_name : undefined,
+                  recipient_phone: shouldShowRecipient ? lastSale.recipient_phone : undefined,
+                  recipient_notes: shouldShowRecipient ? lastSale.recipient_notes : undefined,
+                  order_note: lastSale.order_note,
+                  payment_method: lastSale.payment_method,
+                  items: lastSale.items || [],
+                  subtotal: lastSale.subtotal,
+                  discount: lastSale.discount,
+                  tax: lastSale.tax,
+                  tax_enabled: shouldShowTax,
+                  tax_label: lastSale.tax_label || effectiveTaxCfg.taxLabel,
+                  rounding: lastSale.rounding || 0,
+                  rounding_label: lastSale.rounding_label || getEffectiveTaxConfig().roundingLabel,
+                  grand_total: lastSale.grand_total,
+                  paid_amount: lastSale.paid_amount,
+                  change_amount: lastSale.change_amount,
+                  is_tempo: lastSale.is_tempo,
+                  receivable: lastSale.receivable,
+                });
+              }}
+              className="min-h-[44px] py-2 px-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+              title="Unduh / Cetak Faktur A4 (PDF)"
+            >
+              <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>Faktur</span>
+            </button>
 
             <button
               type="button"
               onClick={() => setIsReceiptModalOpen(false)}
-              className="min-h-[44px] py-2 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer"
+              className="col-span-2 min-h-[44px] py-2 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-bold flex items-center justify-center transition-colors cursor-pointer"
             >
               Baru
             </button>
           </div>
         ) : (
-        <div className="shrink-0 p-3.5 bg-white border-t border-slate-100 flex flex-wrap items-center gap-2">
+        <div className="shrink-0 p-3.5 bg-white border-t border-slate-100 grid grid-cols-5 gap-2">
           <button
+            type="button"
             onClick={handlePrint}
-            className="flex-1 min-w-[100px] min-h-[44px] py-2.5 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-md shadow-teal-600/20 flex items-center justify-center space-x-1.5 transition-all cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-1.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-md shadow-teal-600/20 flex items-center justify-center gap-1 transition-all cursor-pointer"
           >
-            <Printer className="w-4 h-4" />
-            <span>Cetak Struk</span>
+            <Printer className="w-3.5 h-3.5 shrink-0" />
+            <span>Cetak</span>
           </button>
-          {!isSimpleMode && (
+          <button
+            type="button"
+            onClick={handleDownloadImage}
+            disabled={isSendingWa}
+            className="w-full min-h-[44px] py-2.5 px-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+            title="Unduh Gambar Struk (.PNG)"
+            aria-label="Unduh Gambar Struk (.PNG)"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+            <span>Unduh</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleGenericShare}
+            disabled={isSendingWa}
+            className="w-full min-h-[44px] py-2.5 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+            title="Bagikan Teks Struk ke WhatsApp"
+            aria-label="Bagikan Teks Struk ke WhatsApp"
+          >
+            <Share2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>Bagikan</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -712,51 +754,16 @@ export const ReceiptModal: React.FC = () => {
                 receivable: lastSale.receivable,
               });
             }}
-            className="min-h-[44px] py-2.5 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
             title="Unduh / Cetak Faktur A4 (PDF)"
           >
-            <FileText className="w-4 h-4 text-indigo-600" />
-            <span>Faktur A4</span>
+            <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span>Faktur</span>
           </button>
-          )}
-          {isSimpleMode ? (
-            <>
-              <button
-                type="button"
-                onClick={handleGenericShare}
-                disabled={isSendingWa}
-                className="min-h-[44px] py-2.5 px-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
-                title="Bagikan Struk"
-                aria-label="Bagikan Struk"
-              >
-                <Share2 className="w-4 h-4 text-[#0D9488]" />
-                <span>Bagikan</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadImage}
-                disabled={isSendingWa}
-                className="min-h-[44px] py-2.5 px-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
-                title="Unduh Struk (.PNG)"
-                aria-label="Unduh Struk (.PNG)"
-              >
-                <Download className="w-4 h-4 text-sky-700" />
-                <span>PNG</span>
-              </button>
-            </>
-          ) : canWhatsappReceipt ? (
-            <button
-              onClick={() => setIsWaPromptOpen(!isWaPromptOpen)}
-              className="min-h-[44px] py-2.5 px-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center space-x-1 transition-all cursor-pointer"
-              title="Kirim Struk via WhatsApp"
-            >
-              <MessageCircle className="w-4 h-4 text-emerald-600" />
-              <span>WA</span>
-            </button>
-          ) : null}
           <button
+            type="button"
             onClick={() => setIsReceiptModalOpen(false)}
-            className="min-h-[44px] py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
+            className="w-full min-h-[44px] py-2.5 px-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center justify-center transition-colors cursor-pointer"
           >
             Baru
           </button>

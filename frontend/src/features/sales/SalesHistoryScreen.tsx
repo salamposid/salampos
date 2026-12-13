@@ -40,6 +40,7 @@ import {
   type ReceiptImagePayload,
 } from '../../utils/receiptImageGenerator';
 import { openDownloadableInvoiceA4 } from '../../utils/invoiceGenerator';
+import { escapeHtml } from '../../utils/htmlEscape';
 import { ExportReportModal } from '../reporting/ExportReportModal';
 
 interface SaleHistoryItem {
@@ -474,7 +475,7 @@ export const SalesHistoryScreen: React.FC = () => {
       printWindow.document.write(`
         <html>
           <head>
-            <title>Struk Cetak Ulang - ${payload.invoice_number}</title>
+            <title>Struk Cetak Ulang - ${escapeHtml(payload.invoice_number)}</title>
             <style>
               body { font-family: monospace; font-size: 11px; margin: 0; padding: 12px; width: 280px; color: #1e293b; }
               .center { text-align: center; }
@@ -488,28 +489,28 @@ export const SalesHistoryScreen: React.FC = () => {
             </style>
           </head>
           <body>
-            <div class="center bold" style="font-size: 14px;">${payload.storeName.toUpperCase()}</div>
-            <div class="center muted">${payload.branchName}</div>
-            ${payload.slogan ? `<div class="center muted" style="font-style: italic;">${payload.slogan}</div>` : ''}
-            ${payload.storeAddress ? `<div class="center muted" style="font-size: 9px;">${payload.storeAddress}</div>` : ''}
-            ${payload.storePhone ? `<div class="center muted" style="font-size: 9px;">Telp/WA: ${payload.storePhone}</div>` : ''}
+            <div class="center bold" style="font-size: 14px;">${escapeHtml(payload.storeName.toUpperCase())}</div>
+            <div class="center muted">${escapeHtml(payload.branchName)}</div>
+            ${payload.slogan ? `<div class="center muted" style="font-style: italic;">${escapeHtml(payload.slogan)}</div>` : ''}
+            ${payload.storeAddress ? `<div class="center muted" style="font-size: 9px;">${escapeHtml(payload.storeAddress)}</div>` : ''}
+            ${payload.storePhone ? `<div class="center muted" style="font-size: 9px;">Telp/WA: ${escapeHtml(payload.storePhone)}</div>` : ''}
             <div class="center muted" style="font-weight: bold; margin-top: 2px;">CETAK ULANG NOTA (REPRINT)</div>
             <div class="divider"></div>
-            <div class="row"><span>No. Faktur:</span><span class="bold">${payload.invoice_number}</span></div>
-            <div class="row"><span>Waktu:</span><span>${new Date(payload.sale_date).toLocaleString('id-ID')}</span></div>
-            <div class="row"><span>Kasir:</span><span>${payload.cashier_name}</span></div>
-            <div class="row"><span>Metode:</span><span class="bold">${payload.payment_method}</span></div>
-            ${payload.customer_name && payload.customer_name !== 'Pelanggan Umum' ? `<div class="row"><span>Pelanggan:</span><span class="bold">${payload.customer_name}</span></div>` : ''}
-            ${recipientDisplay ? `<div class="row" style="color:#115e59;"><span>Penerima:</span><span class="bold" style="text-align:right;">${recipientDisplay}</span></div>` : ''}
-            ${payload.order_note ? `<div class="row muted"><span>Catatan:</span><span style="text-align:right;">${payload.order_note}</span></div>` : ''}
+            <div class="row"><span>No. Faktur:</span><span class="bold">${escapeHtml(payload.invoice_number)}</span></div>
+            <div class="row"><span>Waktu:</span><span>${escapeHtml(new Date(payload.sale_date).toLocaleString('id-ID'))}</span></div>
+            <div class="row"><span>Kasir:</span><span>${escapeHtml(payload.cashier_name)}</span></div>
+            <div class="row"><span>Metode:</span><span class="bold">${escapeHtml(payload.payment_method)}</span></div>
+            ${payload.customer_name && payload.customer_name !== 'Pelanggan Umum' ? `<div class="row"><span>Pelanggan:</span><span class="bold">${escapeHtml(payload.customer_name)}</span></div>` : ''}
+            ${recipientDisplay ? `<div class="row" style="color:#115e59;"><span>Penerima:</span><span class="bold" style="text-align:right;">${escapeHtml(recipientDisplay)}</span></div>` : ''}
+            ${payload.order_note ? `<div class="row muted"><span>Catatan:</span><span style="text-align:right;">${escapeHtml(payload.order_note)}</span></div>` : ''}
             <div class="divider"></div>
             ${payload.items
               .map(
                 (item: any) => `
-              <div class="bold">${item.product_name}</div>
-              ${item.note || item.notes ? `<div class="muted" style="font-style:italic;font-size:10px;">Catatan: ${item.note || item.notes}</div>` : ''}
+              <div class="bold">${escapeHtml(item.product_name)}</div>
+              ${item.note || item.notes ? `<div class="muted" style="font-style:italic;font-size:10px;">Catatan: ${escapeHtml(item.note || item.notes)}</div>` : ''}
               <div class="row muted">
-                <span>${item.quantity} ${item.unit_name || 'Pcs'} x Rp ${item.unit_price.toLocaleString('id-ID')}</span>
+                <span>${escapeHtml(item.quantity)} ${escapeHtml(item.unit_name || 'Pcs')} x Rp ${item.unit_price.toLocaleString('id-ID')}</span>
                 <span>Rp ${item.subtotal.toLocaleString('id-ID')}</span>
               </div>
             `
@@ -520,12 +521,12 @@ export const SalesHistoryScreen: React.FC = () => {
             ${payload.discount && payload.discount > 0 ? `<div class="row" style="color:#dc2626;"><span>Diskon:</span><span>-Rp ${payload.discount.toLocaleString('id-ID')}</span></div>` : ''}
             ${
               payload.tax_enabled || Number(payload.tax || 0) > 0
-                ? `<div class="row"><span>${payload.tax_label || 'PPN'}:</span><span>Rp ${payload.tax.toLocaleString('id-ID')}</span></div>`
+                ? `<div class="row"><span>${escapeHtml(payload.tax_label || 'PPN')}:</span><span>Rp ${payload.tax.toLocaleString('id-ID')}</span></div>`
                 : ''
             }
             ${
               payload.rounding && payload.rounding !== 0
-                ? `<div class="row"><span>${payload.rounding_label || 'Pembulatan'}:</span><span>${payload.rounding < 0 ? '-' : ''}Rp ${Math.abs(payload.rounding).toLocaleString('id-ID')}</span></div>`
+                ? `<div class="row"><span>${escapeHtml(payload.rounding_label || 'Pembulatan')}:</span><span>${payload.rounding < 0 ? '-' : ''}Rp ${Math.abs(payload.rounding).toLocaleString('id-ID')}</span></div>`
                 : ''
             }
             <div class="row bold" style="font-size: 13px; border-top: 1px solid #cbd5e1; padding-top: 4px; margin-top: 4px;"><span>GRAND TOTAL:</span><span>Rp ${payload.grand_total.toLocaleString('id-ID')}</span></div>
@@ -539,13 +540,13 @@ export const SalesHistoryScreen: React.FC = () => {
               <div class="bold">SURAT PENGAKUAN HUTANG (TEMPO)</div>
               <div class="bold" style="color:#92400e;">STATUS: ${payload.paid_amount > 0 ? 'BAYAR SEBAGIAN (DP)' : 'BELUM LUNAS'}</div>
             </div>
-            <div class="row"><span>No. Surat Hutang:</span><span class="bold">${payload.receivable?.receivable_number || '-'}</span></div>
-            <div class="row"><span>Reseller / Debitur:</span><span class="bold">${payload.customer_name || '-'}</span></div>
-            <div class="row"><span>Jatuh Tempo:</span><span class="bold" style="color:#be123c;">${
+            <div class="row"><span>No. Surat Hutang:</span><span class="bold">${escapeHtml(payload.receivable?.receivable_number || '-')}</span></div>
+            <div class="row"><span>Reseller / Debitur:</span><span class="bold">${escapeHtml(payload.customer_name || '-')}</span></div>
+            <div class="row"><span>Jatuh Tempo:</span><span class="bold" style="color:#be123c;">${escapeHtml(
               payload.receivable?.due_date
                 ? new Date(payload.receivable.due_date).toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' })
                 : '-'
-            }</span></div>
+            )}</span></div>
             ${payload.paid_amount > 0 ? `<div class="row"><span>Uang Muka (DP):</span><span>Rp ${payload.paid_amount.toLocaleString('id-ID')}</span></div>` : ''}
             <div class="row bold" style="border-top:1px dashed #cbd5e1;padding-top:4px;margin-top:4px;"><span>SISA HUTANG:</span><span>Rp ${remainingDebt.toLocaleString('id-ID')}</span></div>
             <p style="font-size:9px;color:#475569;font-style:italic;margin:6px 0;">Barang diterima dalam kondisi baik. Penerima mengakui hutang dagang sebesar sisa tagihan di atas dan wajib melunasi paling lambat pada tanggal jatuh tempo.</p>
@@ -557,7 +558,7 @@ export const SalesHistoryScreen: React.FC = () => {
                 : ''
             }
             <div class="divider"></div>
-            <div class="center muted">${payload.receiptFooter || 'Terima kasih telah berbelanja!'}</div>
+            <div class="center muted">${escapeHtml(payload.receiptFooter || 'Terima kasih telah berbelanja!')}</div>
             <div class="center" style="font-size: 9px; color: #94a3b8; margin-top: 4px;">Powered by SalamPOS</div>
           </body>
         </html>
@@ -571,8 +572,13 @@ export const SalesHistoryScreen: React.FC = () => {
 
   const handleShareWhatsApp = (sale: SaleHistoryItem) => {
     const text = formatWhatsAppReceiptText(buildReceiptPayloadFromHistory(sale, true));
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
     const encoded = encodeURIComponent(text);
-    window.open(`https://wa.me/?text=${encoded}`, '_blank');
+    window.open(`https://wa.me/?text=${encoded}`, '_blank', 'noopener,noreferrer');
+    setNotification(`Teks struk ${sale.invoice_number} dibuka di WhatsApp dan disalin ke clipboard.`);
+    setTimeout(() => setNotification(null), 3500);
   };
 
   const handleShareReceiptGeneric = async (sale: SaleHistoryItem) => {
@@ -594,17 +600,9 @@ export const SalesHistoryScreen: React.FC = () => {
         return;
       }
 
-      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-        await navigator.share({
-          title: `Struk ${sale.invoice_number}`,
-          text: formatWhatsAppReceiptText(payload),
-        });
-        return;
-      }
-
       if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        setNotification(`Gambar struk ${sale.invoice_number} disalin dan siap dibagikan.`);
+        setNotification(`Gambar struk ${sale.invoice_number} (.PNG) disalin dan siap dibagikan.`);
         setTimeout(() => setNotification(null), 3500);
         return;
       }
@@ -1455,64 +1453,64 @@ export const SalesHistoryScreen: React.FC = () => {
               )}
             </div>
 
-            <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2">
-              {!isSimpleMode ? (
-                <button
-                  onClick={() => handleOpenReturnModal(selectedSale)}
-                  className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-colors cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Retur</span>
-                </button>
-              ) : (
-                <div />
-              )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadReceipt(selectedSale)}
-                  title="Unduh Struk (.PNG)"
-                  aria-label="Unduh Struk (.PNG)"
-                  className="p-2.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
-                >
-                  <Download className="w-4 h-4" />
-                </button>
-                {!isSimpleMode && (
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadInvoiceA4(selectedSale)}
-                    title="Unduh / Cetak Faktur A4 (PDF)"
-                    aria-label="Unduh / Cetak Faktur A4 (PDF)"
-                    className="p-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4" />
-                  </button>
-                )}
-                {(isSimpleMode || canWhatsappReceipt) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isSimpleMode
-                        ? handleShareReceiptGeneric(selectedSale)
-                        : handleShareWhatsApp(selectedSale)
-                    }
-                    title={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
-                    aria-label={isSimpleMode ? 'Bagikan Struk' : 'Kirim Struk via WhatsApp'}
-                    className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl flex items-center justify-center transition-colors cursor-pointer"
-                  >
-                    <Share2 className="w-4 h-4" />
-                  </button>
-                )}
+            <div className="p-4 border-t border-slate-100 bg-slate-50 space-y-2">
+              <div className="grid grid-cols-5 gap-2">
                 <button
                   type="button"
                   onClick={() => handlePrintReceipt(selectedSale)}
-                  className="px-4 py-2.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center space-x-1.5 shadow-xs transition-colors cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 px-1.5 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1 shadow-xs transition-colors cursor-pointer"
                 >
-                  <Printer className="w-4 h-4" />
-                  <span>Cetak Struk</span>
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  <span>Cetak</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadReceipt(selectedSale)}
+                  title="Unduh Gambar Struk (.PNG)"
+                  aria-label="Unduh Gambar Struk (.PNG)"
+                  className="w-full min-h-[44px] py-2.5 px-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                  <span>Unduh</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleShareWhatsApp(selectedSale)}
+                  title="Bagikan Teks Struk ke WhatsApp"
+                  aria-label="Bagikan Teks Struk ke WhatsApp"
+                  className="w-full min-h-[44px] py-2.5 px-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span>Bagikan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadInvoiceA4(selectedSale)}
+                  title="Unduh / Cetak Faktur A4 (PDF)"
+                  aria-label="Unduh / Cetak Faktur A4 (PDF)"
+                  className="w-full min-h-[44px] py-2.5 px-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>Faktur</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedSale(null)}
+                  className="w-full min-h-[44px] py-2.5 px-1.5 bg-slate-200/70 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  Tutup
                 </button>
               </div>
+              {!isSimpleMode && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenReturnModal(selectedSale)}
+                  className="w-full min-h-[40px] py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Ajukan Retur Transaksi</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

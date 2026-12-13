@@ -66,7 +66,7 @@ class DiscountApprovalController
         $validated = $request->validate([
             'pin' => ['required', 'string'],
             'discount_type' => ['required', 'in:percent,amount'],
-            'discount_value' => ['required', 'numeric', 'min:0'],
+            'discount_value' => ['required', 'numeric', 'gt:0'],
             'reason' => ['nullable', 'string', 'max:255'],
         ]);
 

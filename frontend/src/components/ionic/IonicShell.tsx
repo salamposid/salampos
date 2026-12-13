@@ -43,6 +43,11 @@ import { useNotifications } from '../../hooks/useNotifications';
 import { usePosStore } from '../../stores/usePosStore';
 import { usePlatformStore } from '../../stores/usePlatformStore';
 import { normalizeUserRole } from '../../utils/navigation';
+import {
+  getCachedStoreSettings,
+  storeSettingsService,
+  type StoreSettingsBundle,
+} from '../../services/api/storeSettingsService';
 import { uploadMyProfileAvatar } from '../../utils/userProfile';
 import {
   buildMobileNavigationSlots,
@@ -91,7 +96,56 @@ export const IonicShell: React.FC<IonicShellProps> = ({
   const [notifCategory, setNotifCategory] = useState<'semua' | 'persediaan' | 'transaksi' | 'sistem'>('semua');
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [avatarFeedback, setAvatarFeedback] = useState<string | null>(null);
+  const [avatarImgFailed, setAvatarImgFailed] = useState(false);
+  const [storeLogoFailed, setStoreLogoFailed] = useState(false);
+  const [storeBundle, setStoreBundle] = useState<StoreSettingsBundle | null>(() =>
+    getCachedStoreSettings()
+  );
   const menuRef = useRef<HTMLIonMenuElement | null>(null);
+
+  useEffect(() => {
+    setAvatarImgFailed(false);
+  }, [currentUser?.avatar_url]);
+
+  useEffect(() => {
+    let active = true;
+    if (currentUser && !getCachedStoreSettings()) {
+      storeSettingsService
+        .getAll()
+        .then((bundle) => {
+          if (active && bundle) {
+            setStoreBundle(bundle);
+            setStoreLogoFailed(false);
+          }
+        })
+        .catch(() => {});
+    }
+
+    const onUpdated = (e: Event) => {
+      const custom = e as CustomEvent<StoreSettingsBundle>;
+      if (custom.detail) {
+        setStoreBundle(custom.detail);
+        setStoreLogoFailed(false);
+      }
+    };
+    window.addEventListener('salampos:store-settings-updated', onUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('salampos:store-settings-updated', onUpdated);
+    };
+  }, [currentUser]);
+
+  const effectiveTenantLogo = !storeLogoFailed ? storeBundle?.profile?.logo || null : null;
+  const tenantInitials = useMemo(() => {
+    const words = String(tenantName || 'SP')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length >= 2) {
+      return `${words[0][0]}${words[1][0]}`.toUpperCase();
+    }
+    return String(tenantName || 'SP').slice(0, 2).toUpperCase();
+  }, [tenantName]);
 
   const {
     notifications,
@@ -185,73 +239,94 @@ export const IonicShell: React.FC<IonicShellProps> = ({
           when={isTablet && activeTab !== 'pos' ? 'md' : false}
         >
           {/* Tablet & Slide-Over Navigation Menu */}
-          <IonMenu ref={menuRef} contentId="salampos-ionic-main" menuId="salampos-ionic-menu" type="overlay">
-            <IonHeader className="salampos-glass-header">
-              <IonToolbar className="salampos-toolbar">
-                <IonTitle className="text-sm font-extrabold text-white">{tenantName}</IonTitle>
+          <IonMenu
+            ref={menuRef}
+            contentId="salampos-ionic-main"
+            menuId="salampos-ionic-menu"
+            type="overlay"
+            className="salampos-sidebar-menu"
+          >
+            <IonHeader className="salampos-sidebar-header">
+              <IonToolbar className="salampos-sidebar-toolbar">
+                <div className="px-3 py-1 flex items-center gap-2.5 min-w-0">
+                  <div className="w-7 h-7 rounded-lg bg-white/15 border border-white/25 overflow-hidden flex items-center justify-center shrink-0">
+                    {effectiveTenantLogo ? (
+                      <img
+                        src={effectiveTenantLogo}
+                        alt={tenantName}
+                        onError={() => setStoreLogoFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <span className="text-[11px] font-semibold text-white tracking-wide">
+                        {tenantInitials}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[13px] font-semibold text-white truncate">
+                    {tenantName}
+                  </span>
+                </div>
               </IonToolbar>
             </IonHeader>
-            <IonContent>
-              <IonList lines="none" className="py-2 bg-white">
+            <IonContent className="salampos-sidebar-content">
+              <div className="py-2.5 pl-2 pr-0 space-y-2.5">
                 {visibleGroups.map((group) => (
-                  <React.Fragment key={group.title}>
-                    <IonListHeader className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                  <div key={group.title}>
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-teal-200/75 px-2.5 pr-3 mb-1">
                       {group.title}
-                    </IonListHeader>
-                    {group.items.map((item) => {
-                      const Icon = item.IconComponent;
-                      const isActive = activeTab === item.id;
-                      return (
-                        <IonMenuToggle key={item.id} autoHide={false}>
-                          <IonItem
-                            button
-                            detail={false}
-                            color={isActive ? 'primary' : undefined}
-                            onClick={() => handleTabSelect(item.id)}
-                            className="mx-2 my-0.5 rounded-2xl"
-                          >
-                            <span slot="start" className="mr-2.5 flex items-center">
+                    </p>
+                    <div className="space-y-0.5">
+                      {group.items.map((item) => {
+                        const Icon = item.IconComponent;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <IonMenuToggle key={item.id} autoHide={false}>
+                            <button
+                              type="button"
+                              onClick={() => handleTabSelect(item.id)}
+                              className={`w-full flex items-center gap-2.5 text-[12.5px] pl-3 pr-3 py-2 min-h-[38px] rounded-l-xl rounded-r-none transition-colors text-left cursor-pointer ${
+                                isActive
+                                  ? 'bg-[#F8FAFC] text-[#0F766E] font-semibold shadow-xs'
+                                  : 'text-teal-50/90 hover:bg-white/10 hover:text-white font-medium'
+                              }`}
+                            >
                               <Icon
-                                className={`w-4 h-4 ${
-                                  isActive ? 'text-white' : 'text-teal-700'
+                                className={`w-4 h-4 shrink-0 ${
+                                  isActive ? 'text-[#0D9488]' : 'text-teal-200/90'
                                 }`}
                               />
-                            </span>
-                            <IonLabel className="text-xs font-bold">{item.label}</IonLabel>
-                          </IonItem>
-                        </IonMenuToggle>
-                      );
-                    })}
-                  </React.Fragment>
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          </IonMenuToggle>
+                        );
+                      })}
+                    </div>
+                  </div>
                 ))}
-              </IonList>
+              </div>
             </IonContent>
-            <IonFooter>
-              <IonToolbar>
-                <div className="px-3 py-2 flex items-center justify-between gap-2">
+            <IonFooter className="salampos-sidebar-footer">
+              <IonToolbar className="salampos-sidebar-footer-toolbar">
+                <div className="px-2.5 py-2 flex items-center justify-between gap-2">
                   {currentUser ? (
-                    <IonButton
-                      fill="outline"
-                      color="danger"
-                      size="small"
-                      expand="block"
-                      className="w-full"
+                    <button
+                      type="button"
                       onClick={() => onLogout?.()}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-rose-500/20 border border-white/15 text-white text-[12px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
-                      <IonIcon slot="start" icon={logOutOutline} />
-                      Keluar
-                    </IonButton>
+                      <IonIcon icon={logOutOutline} className="text-[16px]" />
+                      <span>Keluar</span>
+                    </button>
                   ) : (
-                    <IonButton
-                      color="primary"
-                      size="small"
-                      expand="block"
-                      className="w-full"
+                    <button
+                      type="button"
                       onClick={() => onOpenLoginModal?.()}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-white text-[#0F766E] text-[12px] font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
-                      <IonIcon slot="start" icon={logInOutline} />
-                      Masuk Akun
-                    </IonButton>
+                      <IonIcon icon={logInOutline} className="text-[16px]" />
+                      <span>Masuk Akun</span>
+                    </button>
                   )}
                 </div>
               </IonToolbar>
@@ -265,7 +340,7 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                 <IonButtons slot="start">
                   <IonMenuButton menu="salampos-ionic-menu" autoHide={false} />
                 </IonButtons>
-                <IonTitle className="text-[15px] font-extrabold text-white">
+                <IonTitle className="text-[15px] font-semibold text-white">
                   {activeTab === 'pos' ? tenantName : activeTabTitle}
                 </IonTitle>
                 <IonButtons slot="end">
@@ -304,11 +379,11 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                     }}
                     aria-label="Notifikasi"
                     title="Notifikasi"
-                    className="relative w-8 h-8 rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
+                    className="relative w-10 h-10 rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
                   >
                     <IonIcon icon={notificationsOutline} className="text-xl" />
                     {unreadCount > 0 && (
-                      <span className="absolute top-1 right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center leading-none ring-1 ring-[#115E59] tabular-nums">
+                      <span className="absolute top-1.5 right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black flex items-center justify-center leading-none ring-1 ring-[#115E59] tabular-nums">
                         {unreadCount > 9 ? '9+' : unreadCount}
                       </span>
                     )}
@@ -318,7 +393,7 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                     onClick={() => void handleHardReloadApp()}
                     aria-label="Muat ulang aplikasi"
                     title="Muat ulang aplikasi"
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
+                    className="w-10 h-10 rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
                   >
                     <IonIcon icon={refreshOutline} className="text-xl" />
                   </button>
@@ -328,12 +403,13 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                       currentUser ? setIsAccountModalOpen(true) : onOpenLoginModal?.()
                     }
                     aria-label={currentUser ? 'Menu Akun' : 'Masuk Akun'}
-                    className="w-9 h-9 rounded-full flex items-center justify-center mr-0.5 active:scale-95 transition-transform"
+                    className="w-10 h-10 rounded-full flex items-center justify-center active:scale-95 transition-transform"
                   >
-                    {currentUser?.avatar_url ? (
+                    {currentUser?.avatar_url && !avatarImgFailed ? (
                       <img
                         src={currentUser.avatar_url}
                         alt={currentUser?.name || 'Profil'}
+                        onError={() => setAvatarImgFailed(true)}
                         className="w-8 h-8 rounded-full object-cover border-2 border-white/85 shadow-2xs"
                       />
                     ) : (
@@ -348,7 +424,15 @@ export const IonicShell: React.FC<IonicShellProps> = ({
             </IonHeader>
 
             {/* Konten Modul SalamPOS */}
-            <div className="salampos-ionic-main-slot">{children}</div>
+            <div className="salampos-ionic-main-slot">
+              {['finance', 'store_settings', 'audit_logs', 'support_tickets', 'devices', 'preferences'].includes(
+                activeTab
+              ) ? (
+                <div className="salampos-ionic-fallback-wrap density-comfortable">{children}</div>
+              ) : (
+                children
+              )}
+            </div>
 
             {/* Mobile Floating Glass Capsule: Beranda, Produk, [KASIR FAB], Riwayat, Lainnya */}
             {isMobile && activeTab !== 'pos' && (
@@ -357,20 +441,20 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                 className="fixed bottom-3 left-3 right-3 z-40 pointer-events-none pb-[env(safe-area-inset-bottom,0px)]"
               >
                 <div className="pointer-events-auto salampos-capsule-nav max-w-md mx-auto">
-                  <div className="grid grid-cols-5 h-[62px] items-center px-1.5">
+                  <div className="grid grid-cols-5 h-[58px] items-center px-1.5">
                     {/* Slot 1: Beranda */}
                     {leftSlot1 ? (
                       <button
                         type="button"
                         onClick={() => handleTabSelect(leftSlot1.id)}
-                        className={`flex flex-col items-center justify-center h-[48px] rounded-2xl active:scale-95 transition-all ${
+                        className={`flex flex-col items-center justify-center h-[46px] rounded-2xl active:scale-95 transition-all ${
                           activeTab === leftSlot1.id
                             ? 'bg-teal-50/90 text-[#0D9488]'
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
-                        <leftSlot1.IconComponent className="w-[19px] h-[19px] mb-0.5" />
-                        <span className="text-[10px] font-bold truncate max-w-[58px] leading-none">
+                        <leftSlot1.IconComponent className="w-[18px] h-[18px] mb-0.5" />
+                        <span className="text-[10px] font-medium truncate max-w-[58px] leading-none">
                           {leftSlot1.short_label}
                         </span>
                       </button>
@@ -383,14 +467,14 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                       <button
                         type="button"
                         onClick={() => handleTabSelect(leftSlot2.id)}
-                        className={`flex flex-col items-center justify-center h-[48px] rounded-2xl active:scale-95 transition-all ${
+                        className={`flex flex-col items-center justify-center h-[46px] rounded-2xl active:scale-95 transition-all ${
                           activeTab === leftSlot2.id
                             ? 'bg-teal-50/90 text-[#0D9488]'
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
-                        <leftSlot2.IconComponent className="w-[19px] h-[19px] mb-0.5" />
-                        <span className="text-[10px] font-bold truncate max-w-[58px] leading-none">
+                        <leftSlot2.IconComponent className="w-[18px] h-[18px] mb-0.5" />
+                        <span className="text-[10px] font-medium truncate max-w-[58px] leading-none">
                           {leftSlot2.short_label}
                         </span>
                       </button>
@@ -404,11 +488,11 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                         type="button"
                         onClick={() => handleTabSelect('pos')}
                         aria-label="Buka Kasir POS"
-                        className="w-[54px] h-[54px] rounded-full border-[3.5px] border-white bg-gradient-to-br from-[#0D9488] to-[#115E59] text-white flex items-center justify-center shadow-lg shadow-teal-900/30 ring-2 ring-teal-500/20 active:scale-90 transition-transform"
+                        className="w-[52px] h-[52px] rounded-full border-[3.5px] border-white bg-gradient-to-br from-[#0D9488] to-[#115E59] text-white flex items-center justify-center shadow-lg shadow-teal-900/30 ring-2 ring-teal-500/20 active:scale-90 transition-transform"
                       >
-                        <IonIcon icon={cartOutline} className="text-2xl" />
+                        <IonIcon icon={cartOutline} className="text-xl" />
                       </button>
-                      <span className="text-[10px] font-extrabold tracking-tight text-[#0F766E] mt-0.5 leading-none">
+                      <span className="text-[10px] font-semibold tracking-tight text-[#0F766E] mt-0.5 leading-none">
                         Kasir
                       </span>
                     </div>
@@ -418,14 +502,14 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                       <button
                         type="button"
                         onClick={() => handleTabSelect(rightSlot1.id)}
-                        className={`flex flex-col items-center justify-center h-[48px] rounded-2xl active:scale-95 transition-all ${
+                        className={`flex flex-col items-center justify-center h-[46px] rounded-2xl active:scale-95 transition-all ${
                           activeTab === rightSlot1.id
                             ? 'bg-teal-50/90 text-[#0D9488]'
                             : 'text-slate-500 hover:text-slate-800'
                         }`}
                       >
-                        <rightSlot1.IconComponent className="w-[19px] h-[19px] mb-0.5" />
-                        <span className="text-[10px] font-bold truncate max-w-[58px] leading-none">
+                        <rightSlot1.IconComponent className="w-[18px] h-[18px] mb-0.5" />
+                        <span className="text-[10px] font-medium truncate max-w-[58px] leading-none">
                           {rightSlot1.short_label}
                         </span>
                       </button>
@@ -437,14 +521,14 @@ export const IonicShell: React.FC<IonicShellProps> = ({
                     <button
                       type="button"
                       onClick={() => setIsMoreModalOpen(true)}
-                      className={`flex flex-col items-center justify-center h-[48px] rounded-2xl active:scale-95 transition-all ${
+                      className={`flex flex-col items-center justify-center h-[46px] rounded-2xl active:scale-95 transition-all ${
                         isMoreActive || isMoreModalOpen
                           ? 'bg-teal-50/90 text-[#0D9488]'
                           : 'text-slate-500 hover:text-slate-800'
                       }`}
                     >
-                      <IonIcon icon={appsOutline} className="text-[20px] mb-0.5" />
-                      <span className="text-[10px] font-bold leading-none">Lainnya</span>
+                      <IonIcon icon={appsOutline} className="text-[18px] mb-0.5" />
+                      <span className="text-[10px] font-medium leading-none">Lainnya</span>
                     </button>
                   </div>
                 </div>

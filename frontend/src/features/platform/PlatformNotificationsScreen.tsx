@@ -118,7 +118,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
             <button
               type="button"
               onClick={handleMarkAllRead}
-              className="px-3.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
             >
               <CheckCheck className="w-3.5 h-3.5" />
               <span>Tandai Semua Dibaca ({unreadCount})</span>
@@ -128,7 +128,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
             type="button"
             onClick={loadInbox}
             disabled={loading}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Segarkan</span>
@@ -138,7 +138,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
 
       {feedback && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-bold flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{feedback}</span>
         </div>
       )}
@@ -156,7 +156,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
             key={f.id}
             type="button"
             onClick={() => setFilter(f.id as any)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+            className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
               filter === f.id
                 ? 'bg-[#0D9488] text-white'
                 : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
@@ -230,7 +230,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
               <button
                 type="button"
                 onClick={() => openFollowUpModal(item)}
-                className="px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold cursor-pointer"
+                className="w-full sm:w-auto min-h-[44px] px-4 py-2 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold cursor-pointer"
               >
                 Tindak Lanjuti
               </button>
@@ -241,15 +241,20 @@ export const PlatformNotificationsScreen: React.FC = () => {
 
       {/* Modal Tindak Lanjut & PIC */}
       {activeItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-sm text-slate-800">Tindak Lanjut &amp; Penanggung Jawab</h3>
-              <button type="button" onClick={() => setActiveItem(null)} className="p-1 text-slate-400 cursor-pointer">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-sm text-slate-800 truncate">Tindak Lanjut &amp; Penanggung Jawab</h3>
+              <button
+                type="button"
+                onClick={() => setActiveItem(null)}
+                aria-label="Tutup"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveFollowUp} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleSaveFollowUp} className="p-4 sm:p-5 space-y-4 text-xs overflow-y-auto flex-1 min-h-0">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <p className="font-bold text-slate-800">{activeItem.title}</p>
                 <p className="text-slate-500 mt-0.5">{activeItem.tenant_name}</p>
@@ -260,7 +265,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
                 <select
                   value={picId}
                   onChange={(e) => setPicId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-semibold"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl font-semibold bg-white"
                 >
                   <option value="">-- Belum Ditugaskan --</option>
                   {staffOptions.map((s) => (
@@ -276,7 +281,7 @@ export const PlatformNotificationsScreen: React.FC = () => {
                 <select
                   value={statusInput}
                   onChange={(e) => setStatusInput(e.target.value as any)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl font-semibold"
+                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl font-semibold bg-white"
                 >
                   <option value="open">Baru (Belum Ditindaklanjuti)</option>
                   <option value="in_progress">Sedang Diproses</option>
@@ -299,14 +304,14 @@ export const PlatformNotificationsScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveItem(null)}
-                  className="px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="min-h-[44px] px-4 py-2 bg-slate-100 text-slate-700 rounded-xl font-bold cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
+                  className="min-h-[44px] px-4 py-2 bg-[#0D9488] text-white rounded-xl font-bold cursor-pointer disabled:opacity-50"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Tindak Lanjut'}
                 </button>

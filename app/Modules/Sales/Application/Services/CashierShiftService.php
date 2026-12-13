@@ -204,13 +204,11 @@ class CashierShiftService
                 ->where('type', 'cash_out')
                 ->sum('amount');
 
-            // Hitung total penjualan valid di shift ini
-            $sales = Sale::where('tenant_id', $tenantId)
+            // Hitung total penjualan valid di shift ini dengan agregasi SQL
+            $totalSalesAmount = (float) Sale::where('tenant_id', $tenantId)
                 ->where('cashier_shift_id', $shiftId)
                 ->whereIn('status', ['completed', 'partially_returned', 'returned'])
-                ->get();
-
-            $totalSalesAmount = (float) $sales->sum('grand_total');
+                ->sum('grand_total');
 
             // Ambil pembayaran tunai dari transaksi valid (bukan void) — BF-SHIFT-001
             $cashPayments = (float) DB::table('payment_allocations as pa')
@@ -250,6 +248,23 @@ class CashierShiftService
 
             $expectedCash = (float) $shift->opening_cash + $cashPayments + $cashInTotal - $cashOutTotal - $cashRefundsTotal;
             $cashDifference = $actualCash - $expectedCash;
+
+            // Enforce kebijakan catatan selisih kas bila dikonfigurasi pada pengaturan shift tenant
+            $shiftSettingsRow = DB::table('tenant_settings')
+                ->where('tenant_id', $tenantId)
+                ->where('setting_key', 'store_shift_settings')
+                ->value('setting_value');
+            if ($shiftSettingsRow) {
+                $shiftCfg = json_decode((string) $shiftSettingsRow, true);
+                if (is_array($shiftCfg) && !empty($shiftCfg['require_variance_note'])) {
+                    $tolerance = (float) ($shiftCfg['variance_tolerance'] ?? 0);
+                    if (abs($cashDifference) > $tolerance && trim((string) $notes) === '') {
+                        throw new \InvalidArgumentException(
+                            'Catatan selisih kas wajib diisi karena selisih kas melebihi batas toleransi.'
+                        );
+                    }
+                }
+            }
 
             $shift->closed_at = Carbon::now();
             $shift->expected_cash = $expectedCash;

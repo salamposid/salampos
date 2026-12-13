@@ -421,7 +421,7 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
               <button
                 type="button"
                 onClick={() => setShowPlanHistory((v) => !v)}
-                className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg border cursor-pointer ${
+                className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg border cursor-pointer ${
                   showPlanHistory
                     ? 'bg-teal-600 text-white border-teal-600'
                     : 'border-slate-200 text-slate-700 hover:bg-slate-50'
@@ -434,7 +434,7 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                 <button
                   type="button"
                   onClick={openCreatePlanModal}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   Tambah Paket
@@ -445,7 +445,7 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
           <button
             type="button"
             onClick={loadData}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
             Muat Ulang
@@ -540,7 +540,7 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                         reason: '',
                       });
                     }}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
+                    className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-3 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer"
                   >
                     <Edit3 className="w-4 h-4" />
                     Ubah Paket
@@ -551,7 +551,7 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                       disabled={saving}
                       onClick={() => handleDeletePlan(p)}
                       title={`Hapus paket ${p.code}`}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                       Hapus
@@ -571,7 +571,32 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
             <h2 className="text-sm font-bold text-slate-900">Riwayat Perubahan Paket Langganan</h2>
             <span className="text-xs text-slate-500">{planHistory.length} catatan</span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="md:hidden divide-y divide-slate-100">
+            {planHistory.length === 0 ? (
+              <div className="px-4 py-10 text-center text-xs text-slate-500">
+                Belum ada riwayat perubahan paket.
+              </div>
+            ) : (
+              planHistory.map((item) => (
+                <div key={item.id} className="p-3.5 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px]">
+                      {item.action}
+                    </span>
+                    <span className="text-[11px] text-slate-500 tabular-nums">{item.created_at}</span>
+                  </div>
+                  <div className="font-semibold text-slate-900">
+                    {item.plan_code ? `${item.plan_code} — ` : ''}{item.plan_name || item.description}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Admin: <strong className="text-slate-700">{item.admin_name}</strong>
+                  </div>
+                  {item.reason && <div className="text-[11px] text-slate-600">Alasan: {item.reason}</div>}
+                </div>
+              ))
+            )}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                 <tr>
@@ -642,13 +667,13 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
       {/* SECTION: FEATURES */}
       {!loading && section === 'features' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex flex-wrap gap-2">
+          <div className="p-3 sm:p-4 border-b border-slate-200 flex flex-wrap gap-1.5 sm:gap-2">
             {['all', 'core', 'plan', 'addon', 'future'].map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setFeatureFilter(t)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold uppercase ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold uppercase cursor-pointer ${
                   featureFilter === t ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
@@ -656,7 +681,47 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
               </button>
             ))}
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Compact Feature List (< 768px) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {filteredFeatures.map((f) => (
+              <div key={f.id} className="p-3.5 space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-slate-900">{f.name}</div>
+                    <div className="font-mono text-[11px] text-slate-500 truncate">{f.feature_key}</div>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                    f.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'
+                  }`}>
+                    {f.is_active ? 'Aktif' : 'Nonaktif'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500">{f.description || '—'}</p>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                      f.feature_type === 'core' ? 'bg-teal-100 text-teal-800'
+                        : f.feature_type === 'future' ? 'bg-amber-100 text-amber-800'
+                        : f.feature_type === 'addon' ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-sky-100 text-sky-800'
+                    }`}>{f.feature_type}</span>
+                    <span className="text-[11px] text-slate-500">{f.module_name || f.module_code}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingFeature(f);
+                      setFeatureForm({ name: f.name, description: f.description || '', is_active: f.is_active });
+                    }}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" /> Edit
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                 <tr>
@@ -717,14 +782,14 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
       {/* SECTION: PLAN MAPPING */}
       {!loading && section === 'plan_mapping' && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-2">
+          <div className="p-3 sm:p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex overflow-x-auto sm:flex-wrap gap-1.5 sm:gap-2 pb-1 sm:pb-0">
               {plans.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => setSelectedPlanId(p.id)}
-                  className={`px-3.5 py-2 rounded-lg text-sm font-semibold ${
+                  className={`min-h-[44px] px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                     selectedPlanId === p.id ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                   }`}
                 >
@@ -737,14 +802,63 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                 type="button"
                 disabled={saving}
                 onClick={() => handleSavePlanMapping(selectedPlanId)}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 disabled:opacity-50"
+                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 disabled:opacity-50 shrink-0 cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 Simpan Mapping Paket
               </button>
             )}
           </div>
-          <div className="overflow-x-auto">
+
+          {/* Mobile: Package Selector + Compact Feature Mapping List (< 768px) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {features.map((f) => {
+              const locked = f.feature_type === 'future' || !f.is_active;
+              const checked = selectedPlanId
+                ? (mappingMatrix[selectedPlanId] ?? []).includes(f.id) || f.is_core
+                : false;
+              return (
+                <div
+                  key={f.id}
+                  className={`px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                    locked ? 'bg-slate-50 opacity-60' : ''
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-slate-900 truncate">{f.name}</div>
+                    <div className="flex items-center gap-1.5 mt-0.5">
+                      <span className="font-mono text-[10px] text-slate-500 truncate">{f.feature_key}</span>
+                      <span className="text-[10px] uppercase font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                        {f.feature_type}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="shrink-0">
+                    {f.is_core ? (
+                      <span
+                        title="Core selalu aktif"
+                        className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-teal-100 text-teal-700"
+                      >
+                        <Lock className="w-4 h-4" />
+                      </span>
+                    ) : (
+                      <label className="w-11 h-11 min-w-[44px] min-h-[44px] inline-flex items-center justify-center cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={locked || !selectedPlanId}
+                          checked={checked}
+                          onChange={() => selectedPlanId && toggleFeatureInPlan(selectedPlanId, f.id)}
+                          className="w-5 h-5 accent-teal-600 rounded cursor-pointer disabled:cursor-not-allowed"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                 <tr>
@@ -797,7 +911,75 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
       {/* SECTION: FUNCTIONAL & CAPACITY ADDONS */}
       {!loading && (section === 'functional_addons' || section === 'capacity_addons') && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
+          {/* Mobile Compact Add-on Cards (< 768px) */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {filteredAddons.map((a) => (
+              <div key={a.id} className="p-3.5 space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono text-[11px] font-bold text-teal-700">{a.addon_code}</div>
+                    <div className="text-[13px] font-bold text-slate-900">{a.name}</div>
+                  </div>
+                  <div className="flex flex-wrap gap-1 justify-end shrink-0">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${a.is_active ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-600'}`}>
+                      {a.is_active ? 'Aktif' : 'Nonaktif'}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${a.is_sellable ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'}`}>
+                      {a.is_sellable ? 'Dijual' : 'Tertutup'}
+                    </span>
+                  </div>
+                </div>
+
+                {a.description && <p className="text-[11px] text-slate-500">{a.description}</p>}
+
+                <div className="grid grid-cols-2 gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-100 tabular-nums">
+                  <div>
+                    <div className="text-[10px] text-slate-400 font-bold uppercase">Bulanan</div>
+                    <div className="font-bold text-slate-900">{fmtIdr(a.price_monthly)}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] text-slate-400 font-bold uppercase">Tahunan</div>
+                    <div className="font-bold text-teal-700">{fmtIdr(a.price_yearly)}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <div className="min-w-0 flex-1">
+                    {section === 'functional_addons' ? (
+                      <div className="flex flex-wrap gap-1">
+                        {a.features.map((f) => (
+                          <span key={f.id} className="px-1.5 py-0.5 bg-slate-100 rounded font-mono text-[10px]">{f.feature_key}</span>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="font-mono text-[11px] text-slate-700">
+                        {a.entitlement_key} <strong>(+{a.entitlement_value} {a.unit})</strong>
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingAddon(a);
+                      setAddonForm({
+                        name: a.name,
+                        description: a.description || '',
+                        price_monthly: a.price_monthly,
+                        price_yearly: a.price_yearly,
+                        is_active: a.is_active,
+                        is_sellable: a.is_sellable,
+                      });
+                    }}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" /> Kelola
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
                 <tr>
@@ -1119,23 +1301,30 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
 
       {/* MODAL: EDIT FEATURE */}
       {editingFeature && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveFeature} className="bg-white rounded-xl max-w-md w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">Edit Feature</h3>
-              <button type="button" onClick={() => setEditingFeature(null)}><X className="w-5 h-5 text-slate-400" /></button>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <form onSubmit={handleSaveFeature} className="bg-white rounded-2xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900">Edit Feature</h3>
+              <button
+                type="button"
+                onClick={() => setEditingFeature(null)}
+                aria-label="Tutup"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <div className="text-xs font-mono bg-slate-100 px-3 py-2 rounded text-slate-700">{editingFeature.feature_key}</div>
-            <div className="space-y-3">
+            <div className="p-5 space-y-3 overflow-y-auto flex-1 min-h-0">
+              <div className="text-xs font-mono bg-slate-100 px-3 py-2 rounded text-slate-700 break-all">{editingFeature.feature_key}</div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Feature</label>
-                <input type="text" required value={featureForm.name} onChange={(e) => setFeatureForm({ ...featureForm, name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <input type="text" required value={featureForm.name} onChange={(e) => setFeatureForm({ ...featureForm, name: e.target.value })} className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Keterangan</label>
                 <textarea rows={2} value={featureForm.description} onChange={(e) => setFeatureForm({ ...featureForm, description: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
-              <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
+              <label className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-slate-700 cursor-pointer">
                 <input
                   type="checkbox"
                   disabled={editingFeature.is_core || editingFeature.feature_type === 'future'}
@@ -1146,9 +1335,9 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
                 Status Aktif {editingFeature.is_core ? '(Core terkunci)' : editingFeature.feature_type === 'future' ? '(Future terkunci)' : ''}
               </label>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingFeature(null)} className="px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 text-slate-700">Batal</button>
-              <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700">Simpan</button>
+            <div className="px-5 py-3.5 border-t border-slate-100 flex justify-end gap-2 shrink-0 bg-slate-50/70">
+              <button type="button" onClick={() => setEditingFeature(null)} className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 cursor-pointer">Batal</button>
+              <button type="submit" disabled={saving} className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer">Simpan</button>
             </div>
           </form>
         </div>
@@ -1156,50 +1345,57 @@ export const PlatformCatalogScreen: React.FC<{ section: CatalogSectionType }> = 
 
       {/* MODAL: EDIT ADDON */}
       {editingAddon && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <form onSubmit={handleSaveAddon} className="bg-white rounded-xl max-w-lg w-full p-6 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900">Kelola Add-on {editingAddon.addon_code}</h3>
-              <button type="button" onClick={() => setEditingAddon(null)}><X className="w-5 h-5 text-slate-400" /></button>
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <form onSubmit={handleSaveAddon} className="bg-white rounded-2xl max-w-lg w-full max-h-[90dvh] flex flex-col overflow-hidden shadow-xl">
+            <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900 truncate">Kelola Add-on {editingAddon.addon_code}</h3>
+              <button
+                type="button"
+                onClick={() => setEditingAddon(null)}
+                aria-label="Tutup"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            {!editingAddon.implementation_ready && (
-              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                Add-on ini belum memiliki implementasi/metering yang siap sehingga tidak dapat diaktifkan untuk penjualan.
-              </div>
-            )}
-            <div className="space-y-3">
+            <div className="p-5 space-y-3 overflow-y-auto flex-1 min-h-0">
+              {!editingAddon.implementation_ready && (
+                <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                  Add-on ini belum memiliki implementasi/metering yang siap sehingga tidak dapat diaktifkan untuk penjualan.
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Produk</label>
-                <input type="text" required value={addonForm.name} onChange={(e) => setAddonForm({ ...addonForm, name: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
+                <input type="text" required value={addonForm.name} onChange={(e) => setAddonForm({ ...addonForm, name: e.target.value })} className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Deskripsi</label>
                 <textarea rows={2} value={addonForm.description} onChange={(e) => setAddonForm({ ...addonForm, description: e.target.value })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm" />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Bulanan (Rp)</label>
-                  <FormattedNumberInput value={addonForm.price_monthly} onChange={(v: number) => setAddonForm({ ...addonForm, price_monthly: v })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
+                  <FormattedNumberInput value={addonForm.price_monthly} onChange={(v: number) => setAddonForm({ ...addonForm, price_monthly: v })} className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Harga Tahunan (Rp)</label>
-                  <FormattedNumberInput value={addonForm.price_yearly} onChange={(v: number) => setAddonForm({ ...addonForm, price_yearly: v })} className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
+                  <FormattedNumberInput value={addonForm.price_yearly} onChange={(v: number) => setAddonForm({ ...addonForm, price_yearly: v })} className="w-full min-h-[44px] px-3 py-2 border border-slate-300 rounded-lg text-sm tabular-nums" />
                 </div>
               </div>
-              <div className="flex gap-6 pt-1">
-                <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
+              <div className="flex flex-wrap gap-4 sm:gap-6 pt-1">
+                <label className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-slate-700 cursor-pointer">
                   <input type="checkbox" disabled={!editingAddon.implementation_ready} checked={addonForm.is_active} onChange={(e) => setAddonForm({ ...addonForm, is_active: e.target.checked })} className="w-4 h-4 accent-teal-600" />
                   Katalog Aktif
                 </label>
-                <label className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
+                <label className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-slate-700 cursor-pointer">
                   <input type="checkbox" disabled={!editingAddon.implementation_ready} checked={addonForm.is_sellable} onChange={(e) => setAddonForm({ ...addonForm, is_sellable: e.target.checked })} className="w-4 h-4 accent-teal-600" />
                   Dapat Dijual
                 </label>
               </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEditingAddon(null)} className="px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 text-slate-700">Batal</button>
-              <button type="submit" disabled={saving} className="px-4 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700">Simpan</button>
+            <div className="px-5 py-3.5 border-t border-slate-100 flex justify-end gap-2 shrink-0 bg-slate-50/70">
+              <button type="button" onClick={() => setEditingAddon(null)} className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 cursor-pointer">Batal</button>
+              <button type="submit" disabled={saving} className="min-h-[44px] px-4 py-2 text-sm font-semibold rounded-lg bg-teal-600 text-white hover:bg-teal-700 cursor-pointer">Simpan</button>
             </div>
           </form>
         </div>

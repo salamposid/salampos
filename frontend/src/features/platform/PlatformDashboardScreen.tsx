@@ -101,118 +101,118 @@ export const PlatformDashboardScreen: React.FC = () => {
   const funnelMax = Math.max(funnel.registered, 1);
 
   return (
-    <div className="space-y-6 animate-fade-in">
+    <div className="space-y-4 sm:space-y-6 animate-fade-in">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black text-slate-800 tracking-tight">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl lg:text-2xl font-black text-slate-800 tracking-tight">
             Dashboard Eksekutif SaaS SalamPOS
           </h1>
-          <p className="text-xs text-slate-500 mt-1">
+          <p className="text-xs text-slate-500 mt-0.5 sm:mt-1">
             Data real-time organisasi tenant, pendapatan berulang (MRR), volume transaksi POS, dan aktivasi toko.
           </p>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={loadOverview}
             disabled={loading}
-            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer"
+            className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-bold flex items-center space-x-1.5 transition-all cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Segarkan</span>
           </button>
-          <span className="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-xs font-bold flex items-center space-x-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+          <span className="px-3 py-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full text-[11px] sm:text-xs font-bold inline-flex items-center space-x-1.5 whitespace-nowrap shrink-0">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping shrink-0" />
             <span>Sistem Operasional Normal</span>
           </span>
         </div>
       </div>
 
       {/* 4 Core SaaS Metric Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold uppercase text-slate-400 tracking-wider">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all min-w-0">
+          <div className="flex justify-between items-start gap-1.5">
+            <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 tracking-wider leading-tight">
               Tenant Organisasi
             </span>
-            <div className="p-2 bg-teal-50 text-teal-700 rounded-xl">
-              <Building2 className="w-5 h-5" />
+            <div className="p-1.5 sm:p-2 bg-teal-50 text-teal-700 rounded-xl shrink-0">
+              <Building2 className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <h2 className="text-2xl font-black text-slate-800 mt-2 tabular-nums">
+          <h2 className="text-lg sm:text-2xl font-black text-slate-800 mt-1.5 sm:mt-2 tabular-nums truncate">
             {(overview?.total_tenants ?? 0).toLocaleString('id-ID')} Toko
           </h2>
-          <div className="flex items-center space-x-1 mt-2 text-xs font-semibold text-emerald-600">
-            <ArrowUpRight className="w-3.5 h-3.5" />
+          <div className="flex items-center flex-wrap gap-x-1 mt-1.5 sm:mt-2 text-[11px] sm:text-xs font-semibold text-emerald-600">
+            <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
             <span>{overview?.active_tenants ?? 0} aktif</span>
-            <span className="text-slate-400 font-normal ml-1">
+            <span className="text-slate-400 font-normal">
               · {overview?.trial_tenants ?? 0} uji coba
             </span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold uppercase text-slate-400 tracking-wider">
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all min-w-0">
+          <div className="flex justify-between items-start gap-1.5">
+            <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 tracking-wider leading-tight">
               Estimasi MRR
             </span>
-            <div className="p-2 bg-indigo-50 text-indigo-700 rounded-xl">
-              <CreditCard className="w-5 h-5" />
+            <div className="p-1.5 sm:p-2 bg-indigo-50 text-indigo-700 rounded-xl shrink-0">
+              <CreditCard className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <h2 className="text-2xl font-black text-indigo-900 mt-2 tabular-nums">
+          <h2 className="text-lg sm:text-2xl font-black text-indigo-900 mt-1.5 sm:mt-2 tabular-nums truncate">
             {formatRp(overview?.estimated_mrr ?? 0)}
           </h2>
-          <div className="flex items-center space-x-1 mt-2 text-xs font-semibold text-slate-500">
-            <TrendingUp className="w-3.5 h-3.5 text-teal-600" />
-            <span>Dari langganan berstatus aktif</span>
+          <div className="flex items-center space-x-1 mt-1.5 sm:mt-2 text-[11px] sm:text-xs font-semibold text-slate-500">
+            <TrendingUp className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+            <span className="truncate">Dari langganan aktif</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold uppercase text-slate-400 tracking-wider">
-              Volume Transaksi POS
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all min-w-0">
+          <div className="flex justify-between items-start gap-1.5">
+            <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 tracking-wider leading-tight">
+              Volume Transaksi
             </span>
-            <div className="p-2 bg-emerald-50 text-emerald-700 rounded-xl">
-              <Zap className="w-5 h-5" />
+            <div className="p-1.5 sm:p-2 bg-emerald-50 text-emerald-700 rounded-xl shrink-0">
+              <Zap className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <h2 className="text-2xl font-black text-slate-800 mt-2 tabular-nums">
+          <h2 className="text-lg sm:text-2xl font-black text-slate-800 mt-1.5 sm:mt-2 tabular-nums truncate">
             {(overview?.total_transactions ?? 0).toLocaleString('id-ID')} Tx
           </h2>
-          <p className="text-xs text-slate-400 mt-2 tabular-nums">
-            GMV Merchant: <strong className="text-slate-700">{formatRp(overview?.total_gmv ?? 0)}</strong>
+          <p className="text-[11px] sm:text-xs text-slate-400 mt-1.5 sm:mt-2 tabular-nums truncate">
+            GMV: <strong className="text-slate-700">{formatRp(overview?.total_gmv ?? 0)}</strong>
           </p>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all">
-          <div className="flex justify-between items-start">
-            <span className="text-xs font-bold uppercase text-slate-400 tracking-wider">
-              Tingkat Retensi & Pengguna
+        <div className="bg-white p-3.5 sm:p-5 rounded-2xl border border-slate-200 shadow-xs hover:border-teal-500 transition-all min-w-0">
+          <div className="flex justify-between items-start gap-1.5">
+            <span className="text-[11px] sm:text-xs font-bold uppercase text-slate-400 tracking-wider leading-tight">
+              Retensi &amp; Pengguna
             </span>
-            <div className="p-2 bg-amber-50 text-amber-700 rounded-xl">
-              <ShieldCheck className="w-5 h-5" />
+            <div className="p-1.5 sm:p-2 bg-amber-50 text-amber-700 rounded-xl shrink-0">
+              <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <h2 className="text-2xl font-black text-slate-800 mt-2 tabular-nums">
+          <h2 className="text-lg sm:text-2xl font-black text-slate-800 mt-1.5 sm:mt-2 tabular-nums truncate">
             {(overview?.retention_rate ?? 100).toLocaleString('id-ID')}%
           </h2>
-          <p className="text-xs text-slate-500 mt-2 flex items-center space-x-1 tabular-nums">
-            <Users2 className="w-3.5 h-3.5 text-slate-400" />
-            <span>{(overview?.total_users ?? 0).toLocaleString('id-ID')} akun pengguna terdaftar</span>
+          <p className="text-[11px] sm:text-xs text-slate-500 mt-1.5 sm:mt-2 flex items-center space-x-1 tabular-nums">
+            <Users2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <span className="truncate">{(overview?.total_users ?? 0).toLocaleString('id-ID')} pengguna</span>
           </p>
         </div>
       </div>
 
       {/* Middle Section: Onboarding Funnel & Plan Distribution */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
-            <div>
-              <h3 className="text-base font-bold text-slate-800">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6">
+          <div className="flex items-start sm:items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-slate-800">
                 Corong Aktivasi Pelanggan Baru (Onboarding Funnel)
               </h3>
               <p className="text-xs text-slate-500">
@@ -222,7 +222,7 @@ export const PlatformDashboardScreen: React.FC = () => {
             <button
               type="button"
               onClick={() => goToTab('tenants')}
-              className="text-xs font-bold text-teal-700 hover:text-teal-800 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center px-1 text-xs font-bold text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap shrink-0"
             >
               Lihat Direktori →
             </button>
@@ -254,13 +254,13 @@ export const PlatformDashboardScreen: React.FC = () => {
         </div>
 
         {/* Plan Distribution */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
-            <h3 className="text-base font-bold text-slate-800">Distribusi Paket Langganan</h3>
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-6">
+          <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 mb-4">
+            <h3 className="text-sm sm:text-base font-bold text-slate-800">Distribusi Paket Langganan</h3>
             <button
               type="button"
               onClick={() => goToTab('plans')}
-              className="text-xs font-bold text-teal-700 hover:text-teal-800 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center px-1 text-xs font-bold text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap shrink-0"
             >
               Kelola →
             </button>
@@ -291,20 +291,57 @@ export const PlatformDashboardScreen: React.FC = () => {
 
       {/* Recent Tenants */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-          <div>
-            <h3 className="text-base font-bold text-slate-800">Organisasi Tenant Terbaru</h3>
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-slate-800">Organisasi Tenant Terbaru</h3>
             <p className="text-xs text-slate-500">Daftar toko terbaru yang terdaftar pada database SalamPOS</p>
           </div>
           <button
             type="button"
             onClick={() => goToTab('tenants')}
-            className="text-xs font-bold text-teal-700 hover:text-teal-800 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center px-1 text-xs font-bold text-teal-700 hover:text-teal-800 cursor-pointer whitespace-nowrap shrink-0"
           >
             Semua Tenant →
           </button>
         </div>
-        <div className="overflow-x-auto">
+
+        {/* Mobile Compact List (< 768px) */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {(overview?.recent_tenants ?? []).length === 0 ? (
+            <p className="p-4 text-center text-xs text-slate-400">Belum ada data tenant.</p>
+          ) : (
+            (overview?.recent_tenants ?? []).map((t) => (
+              <div key={t.id} className="px-4 py-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-slate-800 truncate">{t.name}</p>
+                    <p className="text-[11px] font-mono text-teal-700 font-semibold truncate">
+                      {t.business_code || '-'}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                      t.status === 'active'
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-rose-50 text-rose-700 border border-rose-200'
+                    }`}
+                  >
+                    {t.status === 'active' ? 'Aktif' : 'Ditangguhkan'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                  <span className="truncate">{t.owner_name || t.email || '-'}</span>
+                  <span className="tabular-nums shrink-0">
+                    {t.created_at ? new Date(t.created_at).toLocaleDateString('id-ID') : '-'}
+                  </span>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Tablet & Desktop Table (>= 768px) */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase">

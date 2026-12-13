@@ -81,112 +81,110 @@ export const IonicReportView: React.FC = () => {
   const rows: any[] = Array.isArray(payload?.rows) ? payload.rows : [];
 
   return (
-    <IonContent className="bg-[#f1f5f9]">
+    <IonContent className="bg-[#f1f5f9] density-standard">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="p-3.5 sm:p-4 space-y-3.5 pb-24 md:pb-6">
-        <IonSegment
-          value={group}
-          onIonChange={(e) => {
-            if (e.detail.value) setGroup(e.detail.value as QuickReportGroup);
-          }}
-        >
-          <IonSegmentButton value="sales">
-            <IonLabel className="text-xs font-bold">Penjualan</IonLabel>
-          </IonSegmentButton>
-          <IonSegmentButton value="inventory">
-            <IonLabel className="text-xs font-bold">Stok</IonLabel>
-          </IonSegmentButton>
-          {canFinanceReport && (
-            <IonSegmentButton value="finance">
-              <IonLabel className="text-xs font-bold">Keuangan</IonLabel>
-            </IonSegmentButton>
-          )}
-        </IonSegment>
+      <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+          {[
+            { id: 'sales' as const, label: 'Penjualan' },
+            { id: 'inventory' as const, label: 'Stok' },
+            ...(canFinanceReport ? [{ id: 'finance' as const, label: 'Keuangan' }] : []),
+          ].map((tab) => {
+            const isActive = group === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setGroup(tab.id)}
+                className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
         {isLoading && !payload ? (
-          <div className="h-48 flex flex-col items-center justify-center text-slate-500 gap-2">
+          <div className="h-44 flex flex-col items-center justify-center text-slate-500 gap-2">
             <IonSpinner name="crescent" color="primary" />
-            <p className="text-xs font-semibold">Menyiapkan laporan...</p>
+            <p className="sp-body font-medium">Menyiapkan laporan...</p>
           </div>
         ) : error ? (
-          <IonCard className="m-0 rounded-2xl border border-rose-200">
-            <IonCardContent className="text-center space-y-2 py-5">
-              <p className="text-xs font-bold text-rose-700">{error}</p>
-              <IonButton size="small" color="primary" onClick={() => void loadReport()}>
-                Muat Ulang
-              </IonButton>
-            </IonCardContent>
-          </IonCard>
+          <div className="sp-card border-rose-200 text-center space-y-2 py-4">
+            <p className="sp-body font-semibold text-rose-700">{error}</p>
+            <IonButton size="small" color="primary" onClick={() => void loadReport()}>
+              Muat Ulang
+            </IonButton>
+          </div>
         ) : (
           <>
             {payload?.title && (
-              <div className="px-1">
-                <h3 className="text-sm font-extrabold text-slate-900">{payload.title}</h3>
+              <div className="px-0.5">
+                <h3 className="sp-section-title">{payload.title}</h3>
                 {payload.subtitle && (
-                  <p className="text-[11px] text-slate-500">{payload.subtitle}</p>
+                  <p className="sp-secondary mt-0.5">{payload.subtitle}</p>
                 )}
               </div>
             )}
 
             {kpis.length > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                 {kpis.map((kpi, idx) => (
-                  <IonCard key={idx} className="m-0 salampos-card-elevated">
-                    <IonCardContent className="p-3.5">
-                      <p className="text-[10.5px] font-bold text-slate-500 uppercase truncate">
-                        {kpi.label}
-                      </p>
-                      <p className="text-sm sm:text-base font-black text-[#0D9488] tabular-nums mt-1">
-                        {formatKpi(kpi.value, kpi.format)}
-                      </p>
-                    </IonCardContent>
-                  </IonCard>
+                  <div key={idx} className="sp-card">
+                    <p className="sp-secondary font-semibold uppercase truncate">
+                      {kpi.label}
+                    </p>
+                    <p className="sp-metric text-[#0D9488] mt-1 truncate">
+                      {formatKpi(kpi.value, kpi.format)}
+                    </p>
+                  </div>
                 ))}
               </div>
             )}
 
-            <IonCard className="m-0 salampos-card-elevated overflow-hidden">
+            <div className="sp-card p-0 overflow-hidden">
               {rows.length === 0 ? (
-                <IonCardContent className="text-center py-8 text-xs text-slate-400">
+                <div className="text-center py-8 sp-body text-slate-400">
                   Belum ada data baris laporan pada periode ini.
-                </IonCardContent>
+                </div>
               ) : (
-                <IonList lines="full">
+                <div className="divide-y divide-slate-100">
                   {rows.slice(0, 30).map((row, rIdx) => {
                     const primaryCol = columns[0];
                     const valueCol = columns[columns.length - 1];
                     const secondaryCol = columns.length > 2 ? columns[1] : null;
                     return (
-                      <IonItem key={rIdx}>
-                        <IonLabel className="py-1">
-                          <h4 className="text-xs font-bold text-slate-900 truncate">
+                      <div key={rIdx} className="px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                        <div className="min-w-0 flex-1">
+                          <h4 className="sp-body font-semibold text-slate-900 truncate">
                             {primaryCol ? String(row[primaryCol.key] ?? '-') : '-'}
                           </h4>
                           {secondaryCol && (
-                            <p className="text-[11px] text-slate-500 truncate">
+                            <p className="sp-secondary truncate mt-0.5">
                               {secondaryCol.label}: {String(row[secondaryCol.key] ?? '-')}
                             </p>
                           )}
-                        </IonLabel>
+                        </div>
                         {valueCol && valueCol !== primaryCol && (
-                          <span
-                            slot="end"
-                            className="text-xs font-extrabold text-[#0F766E] tabular-nums"
-                          >
+                          <span className="sp-body font-bold text-[#0F766E] tabular-nums shrink-0">
                             {valueCol.format
                               ? formatKpi(Number(row[valueCol.key] || 0), valueCol.format)
                               : String(row[valueCol.key] ?? '-')}
                           </span>
                         )}
-                      </IonItem>
+                      </div>
                     );
                   })}
-                </IonList>
+                </div>
               )}
-            </IonCard>
+            </div>
           </>
         )}
       </div>

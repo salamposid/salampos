@@ -106,12 +106,12 @@ export const IonicProcurementView: React.FC = () => {
   );
 
   return (
-    <IonContent className="bg-[#f1f5f9]">
+    <IonContent className="bg-[#f1f5f9] density-standard">
       <IonRefresher slot="fixed" onIonRefresh={handleRefresh}>
         <IonRefresherContent pullingText="Tarik untuk memperbarui" refreshingSpinner="crescent" />
       </IonRefresher>
 
-      <div className="sticky top-0 z-10 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-3 pt-2.5 pb-2 space-y-2">
+      <div className="sticky top-0 z-10 sp-sticky-bar">
         <IonSearchbar
           value={searchQuery}
           debounce={0}
@@ -120,102 +120,128 @@ export const IonicProcurementView: React.FC = () => {
           className="p-0"
         />
 
-        <IonSegment
-          value={subTab}
-          onIonChange={(e) => {
-            if (e.detail.value) setSubTab(e.detail.value as 'orders' | 'receipts' | 'suppliers');
-          }}
-        >
-          <IonSegmentButton value="orders">
-            <IonLabel className="text-xs font-bold">PO ({orders.length})</IonLabel>
-          </IonSegmentButton>
-          <IonSegmentButton value="receipts">
-            <IonLabel className="text-xs font-bold">GRN ({receipts.length})</IonLabel>
-          </IonSegmentButton>
-          <IonSegmentButton value="suppliers">
-            <IonLabel className="text-xs font-bold">Supplier ({suppliers.length})</IonLabel>
-          </IonSegmentButton>
-        </IonSegment>
+        <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+          {[
+            { id: 'orders' as const, label: 'PO', count: orders.length },
+            { id: 'receipts' as const, label: 'GRN', count: receipts.length },
+            { id: 'suppliers' as const, label: 'Supplier', count: suppliers.length },
+          ].map((tab) => {
+            const isActive = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`min-h-[32px] px-3 rounded-full text-xs font-bold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-teal-50 text-[#0F766E] border border-teal-300'
+                    : 'bg-white text-slate-600 border border-slate-200'
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-black leading-none tabular-nums ${
+                    isActive ? 'bg-teal-100 text-[#115E59]' : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {isLoading && orders.length === 0 ? (
-        <div className="h-56 flex flex-col items-center justify-center text-slate-500 gap-2">
+        <div className="h-48 flex flex-col items-center justify-center text-slate-500 gap-2">
           <IonSpinner name="crescent" color="primary" />
-          <p className="text-xs font-semibold">Memuat data pengadaan...</p>
+          <p className="sp-body font-medium">Memuat data pengadaan...</p>
         </div>
       ) : subTab === 'orders' ? (
-        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
+        <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
           {filteredOrders.length === 0 ? (
-            <div className="py-12 px-4 text-center text-xs text-slate-400">
+            <div className="py-12 px-4 text-center sp-body text-slate-400">
               Belum ada Purchase Order.
             </div>
           ) : (
-            filteredOrders.map((po) => (
-              <button
-                key={po.id}
-                type="button"
-                onClick={() => setSelectedPo(po)}
-                className="w-full salampos-card-elevated p-3.5 flex items-center justify-between gap-3 text-left active:scale-[0.98] transition-transform"
-              >
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-xs font-mono font-extrabold text-slate-900">
-                    {po.po_number}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                    {po.supplier?.name || `Supplier #${po.supplier_id}`} • {po.items?.length || 0} item
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="text-xs font-black text-[#0D9488] tabular-nums">
-                    Rp {Number(po.total_amount || 0).toLocaleString('id-ID')}
-                  </p>
-                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 uppercase">
-                    {String(po.status || 'draft').replace('_', ' ')}
-                  </span>
-                </div>
-              </button>
-            ))
+            <div className="sp-card p-0 overflow-hidden divide-y divide-slate-100 md:grid md:grid-cols-2 md:divide-y-0 md:gap-2 md:bg-transparent md:border-0 md:shadow-none">
+              {filteredOrders.map((po) => (
+                <button
+                  key={po.id}
+                  type="button"
+                  onClick={() => setSelectedPo(po)}
+                  className="w-full px-3.5 py-2.5 md:salampos-card-elevated md:p-3 flex items-center justify-between gap-2.5 text-left active:bg-slate-50 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <h3 className="sp-body font-mono font-bold text-slate-900 truncate">
+                      {po.po_number}
+                    </h3>
+                    <p className="sp-secondary truncate mt-0.5">
+                      {po.supplier?.name || `Supplier #${po.supplier_id}`} • {po.items?.length || 0} item
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="sp-body font-bold text-[#0D9488] tabular-nums">
+                      Rp {Number(po.total_amount || 0).toLocaleString('id-ID')}
+                    </p>
+                    <span className="inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 uppercase">
+                      {String(po.status || 'draft').replace('_', ' ')}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
           )}
         </div>
       ) : subTab === 'receipts' ? (
-        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
+        <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
           {filteredReceipts.length === 0 ? (
-            <div className="py-12 px-4 text-center text-xs text-slate-400">
+            <div className="py-12 px-4 text-center sp-body text-slate-400">
               Belum ada penerimaan barang (GRN).
             </div>
           ) : (
-            filteredReceipts.map((r) => (
-              <div key={r.id} className="salampos-card-elevated p-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-xs font-mono font-extrabold text-slate-900">
-                    {r.receipt_number}
-                  </h3>
-                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                    {r.supplier?.name || '-'} • PO: {r.purchase_order?.po_number || '-'}
-                  </p>
+            <div className="sp-card p-0 overflow-hidden divide-y divide-slate-100 md:grid md:grid-cols-2 md:divide-y-0 md:gap-2 md:bg-transparent md:border-0 md:shadow-none">
+              {filteredReceipts.map((r) => (
+                <div
+                  key={r.id}
+                  className="px-3.5 py-2.5 md:salampos-card-elevated md:p-3 flex items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0 flex-1">
+                    <h3 className="sp-body font-mono font-bold text-slate-900 truncate">
+                      {r.receipt_number}
+                    </h3>
+                    <p className="sp-secondary truncate mt-0.5">
+                      {r.supplier?.name || '-'} • PO: {r.purchase_order?.po_number || '-'}
+                    </p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 shrink-0">
+                    Diterima
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 shrink-0">
-                  Diterima
-                </span>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       ) : (
-        <div className="p-3.5 space-y-2.5 pb-24 md:pb-6">
+        <div className="sp-page-container pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] md:pb-6">
           {filteredSuppliers.length === 0 ? (
-            <div className="py-12 px-4 text-center text-xs text-slate-400">
+            <div className="py-12 px-4 text-center sp-body text-slate-400">
               Belum ada data supplier.
             </div>
           ) : (
-            filteredSuppliers.map((s) => (
-              <div key={s.id} className="salampos-card-elevated p-3.5">
-                <h3 className="text-[13px] font-bold text-slate-900 truncate">{s.name}</h3>
-                <p className="text-[11px] text-slate-500 truncate mt-0.5">
-                  {s.phone || '-'} {s.company_name ? `• ${s.company_name}` : ''}
-                </p>
-              </div>
-            ))
+            <div className="sp-card p-0 overflow-hidden divide-y divide-slate-100 md:grid md:grid-cols-2 md:divide-y-0 md:gap-2 md:bg-transparent md:border-0 md:shadow-none">
+              {filteredSuppliers.map((s) => (
+                <div
+                  key={s.id}
+                  className="px-3.5 py-2.5 md:salampos-card-elevated md:p-3"
+                >
+                  <h3 className="sp-body font-semibold text-slate-900 truncate">{s.name}</h3>
+                  <p className="sp-secondary truncate mt-0.5">
+                    {s.phone || '-'} {s.company_name ? `• ${s.company_name}` : ''}
+                  </p>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

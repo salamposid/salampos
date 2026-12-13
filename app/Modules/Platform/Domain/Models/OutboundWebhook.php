@@ -2,6 +2,7 @@
 
 namespace App\Modules\Platform\Domain\Models;
 
+use App\Core\Casts\SafeEncryptedString;
 use App\Core\Tenancy\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -24,7 +25,12 @@ class OutboundWebhook extends Model
         'headers',
     ];
 
+    protected $hidden = [
+        'secret_key',
+    ];
+
     protected $casts = [
+        'secret_key' => SafeEncryptedString::class,
         'subscribed_events' => 'array',
         'headers' => 'array',
         'is_active' => 'boolean',

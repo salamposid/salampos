@@ -121,6 +121,8 @@ class PosCashierController extends Controller
             );
         } catch (\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException $e) {
             return ApiResponse::error('Akses Shift Ditolak', $e->getMessage(), 403, 'ERR_FORBIDDEN_SHIFT_ACCESS');
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('Catatan Selisih Kas Wajib', $e->getMessage(), 422, 'ERR_VARIANCE_NOTE_REQUIRED');
         }
 
         return ApiResponse::success($movement, 'Mutasi kas berhasil dicatat.', 201);
@@ -154,6 +156,8 @@ class PosCashierController extends Controller
             );
         } catch (\Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException $e) {
             return ApiResponse::error('Akses Shift Ditolak', $e->getMessage(), 403, 'ERR_FORBIDDEN_SHIFT_ACCESS');
+        } catch (\InvalidArgumentException $e) {
+            return ApiResponse::error('Catatan Selisih Kas Wajib', $e->getMessage(), 422, 'ERR_VARIANCE_NOTE_REQUIRED');
         }
 
         return ApiResponse::success($shift, 'Shift kasir berhasil ditutup.');
@@ -173,6 +177,20 @@ class PosCashierController extends Controller
             branchId: $branchId,
             userId: $user->id
         );
+
+        if ($shift) {
+            $shiftSettingsRow = DB::table('tenant_settings')
+                ->where('tenant_id', $tenantId)
+                ->where('setting_key', 'store_shift_settings')
+                ->value('setting_value');
+            if ($shiftSettingsRow) {
+                $shiftCfg = json_decode((string) $shiftSettingsRow, true);
+                if (is_array($shiftCfg) && !empty($shiftCfg['blind_close'])) {
+                    $shift->setAttribute('expected_cash', null);
+                    $shift->setAttribute('blind_close', true);
+                }
+            }
+        }
 
         return ApiResponse::success($shift, 'Status shift kasir saat ini.');
     }

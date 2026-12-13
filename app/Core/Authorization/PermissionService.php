@@ -3,6 +3,7 @@
 namespace App\Core\Authorization;
 
 use App\Core\Tenancy\TenantContext;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class PermissionService
@@ -93,5 +94,99 @@ class PermissionService
         }
 
         return true;
+    }
+
+    /**
+     * Resolve daftar peran efektif pengguna untuk tenant & cabang aktif pada request.
+     * Menyatukan logika owner tenant, user_role_assignments per-tenant/cabang, serta akses demo.
+     */
+    public static function resolveEffectiveRolesForRequest(Request $request, ?int $tenantId = null): array
+    {
+        $user = $request->user();
+        if (!$user) {
+            return [];
+        }
+
+        $baseRole = strtolower((string) ($user->role ?? ''));
+        if ($baseRole === 'super_admin') {
+            return ['super_admin'];
+        }
+
+        $tenantContext = app(TenantContext::class);
+        $resolvedTenantId = $tenantId
+            ?? ($tenantContext->hasTenant() ? $tenantContext->id() : (int) ($user->resolveActiveTenantId() ?? 0));
+
+        if ($resolvedTenantId <= 0) {
+            return $baseRole !== '' ? [$baseRole] : [];
+        }
+
+        $branchId = $request->header('X-Branch-ID')
+            ? (int) $request->header('X-Branch-ID')
+            : ($tenantContext->branchId() ?? (method_exists($user, 'resolveActiveBranchId') ? $user->resolveActiveBranchId() : null));
+
+        $effectiveRoles = [];
+
+        $isTenantOwner = DB::table('tenants')
+            ->where('id', $resolvedTenantId)
+            ->where('owner_user_id', $user->id)
+            ->exists();
+        if ($isTenantOwner) {
+            $effectiveRoles[] = 'owner';
+        }
+
+        $hasAnyTenantAssignment = DB::table('user_role_assignments')
+            ->where('tenant_id', $resolvedTenantId)
+            ->where('user_id', $user->id)
+            ->exists();
+
+        if ($hasAnyTenantAssignment) {
+            $assignedRoles = DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $resolvedTenantId)
+                ->where('ura.user_id', $user->id)
+                ->when($branchId && $branchId > 0, function ($q) use ($branchId) {
+                    $q->where(function ($sub) use ($branchId) {
+                        $sub->whereNull('ura.branch_id')
+                            ->orWhere('ura.branch_id', $branchId);
+                    });
+                })
+                ->pluck('r.name')
+                ->map(static fn ($name) => strtolower((string) $name))
+                ->all();
+
+            $effectiveRoles = array_merge($effectiveRoles, $assignedRoles);
+        } elseif ($baseRole !== '') {
+            $effectiveRoles[] = $baseRole;
+        }
+
+        if ($user instanceof \App\Models\User) {
+            $demoLevel = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+                ->resolveDemoAccessLevel($user, $resolvedTenantId);
+
+            if ($demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_FULL) {
+                $effectiveRoles = array_merge($effectiveRoles, ['owner', 'admin', 'supervisor', 'cashier']);
+            } elseif (in_array($demoLevel, [
+                \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_OPERATIONAL,
+                \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_VIEW,
+            ], true)) {
+                $effectiveRoles = array_merge($effectiveRoles, ['supervisor', 'cashier']);
+            }
+        }
+
+        return array_values(array_unique(array_filter($effectiveRoles)));
+    }
+
+    /**
+     * Periksa apakah pengguna memiliki salah satu peran efektif pada tenant & cabang aktif.
+     */
+    public static function hasAnyRoleForRequest(Request $request, array $allowedRoles, ?int $tenantId = null): bool
+    {
+        $effectiveRoles = self::resolveEffectiveRolesForRequest($request, $tenantId);
+        if (in_array('super_admin', $effectiveRoles, true)) {
+            return true;
+        }
+
+        $allowed = array_map(static fn ($r) => strtolower((string) $r), $allowedRoles);
+        return count(array_intersect($allowed, $effectiveRoles)) > 0;
     }
 }

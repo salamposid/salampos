@@ -280,109 +280,127 @@ export const FinanceAccountingScreen: React.FC = () => {
   const currentDiff = recStatementBalance - currentBookBalance;
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-slate-50 p-4 sm:p-6 lg:p-8 overflow-y-auto font-sans">
-      <div className="max-w-7xl mx-auto w-full space-y-6">
+    <div className="flex-1 flex flex-col h-full bg-[#F8FAFC] p-3 pb-24 sm:p-4 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto font-sans">
+      <div className="max-w-7xl mx-auto w-full space-y-3.5 sm:space-y-4 lg:space-y-6">
         {notification && (
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center space-x-2 animate-fade-in">
+          <div className="px-3 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center space-x-2 animate-fade-in">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{notification}</span>
+            <span className="leading-snug">{notification}</span>
           </div>
         )}
 
         {/* Header */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-4 border-b border-slate-200 gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-3 lg:pb-4 border-b border-slate-200 gap-3 lg:gap-4">
           <div className="min-w-0">
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2">
-              <Landmark className="w-6 h-6 shrink-0 text-[#0D9488]" />
+            <h1 className="text-base sm:text-xl lg:text-2xl font-black text-slate-900 tracking-tight flex items-center gap-2 leading-snug">
+              <Landmark className="w-5 h-5 lg:w-6 lg:h-6 shrink-0 text-[#0D9488]" />
               <span>Keuangan, Kas &amp; Akuntansi Standar SAK EMKM</span>
             </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+            <p className="text-[11px] sm:text-xs lg:text-sm text-slate-500 mt-0.5 lg:mt-1 leading-snug">
               Buku kas harian, voucher beban multi-akun, rekonsiliasi bank, pembukuan double-entry, laba rugi, dan neraca seimbang.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              onClick={loadData}
-              className="h-9 w-9 inline-flex items-center justify-center bg-white border border-slate-200 hover:border-teal-400 rounded-xl text-slate-600 transition-colors shadow-xs cursor-pointer"
-              title="Perbarui Data"
-            >
-              <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
-            </button>
-
-            {canExpenses && (
+          {/* Action Buttons */}
+          <div className="flex flex-col md:flex-row md:flex-wrap lg:flex-nowrap items-stretch md:items-center gap-2 shrink-0">
+            <div className="flex items-center gap-2 md:order-2 lg:contents">
               <button
-                onClick={() => setIsExpenseModalOpen(true)}
-                className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
+                onClick={() => setIsCashModalOpen(true)}
+                className="flex-1 md:flex-none order-1 lg:order-4 min-h-[44px] lg:min-h-0 lg:h-9 px-3.5 lg:px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-sm lg:shadow-md shadow-teal-900/20 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
               >
-                <Receipt className="w-4 h-4 text-teal-700 shrink-0" />
-                <span>Voucher Beban</span>
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Catat Kas Masuk/Keluar</span>
               </button>
-            )}
 
-            {canReconciliations && (
               <button
-                onClick={() => setIsRecModalOpen(true)}
-                className="h-9 px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
+                onClick={loadData}
+                className="order-2 lg:order-1 min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:h-9 lg:w-9 inline-flex items-center justify-center bg-white border border-slate-200 hover:border-teal-400 rounded-xl text-slate-600 transition-colors shadow-sm cursor-pointer shrink-0"
+                title="Perbarui Data"
               >
-                <Scale className="w-4 h-4 text-teal-700 shrink-0" />
-                <span>Rekonsiliasi Bank</span>
+                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-[#0D9488]' : ''}`} />
               </button>
-            )}
+            </div>
 
-            <button
-              onClick={() => setIsCashModalOpen(true)}
-              className="h-9 px-4 bg-[#0D9488] hover:bg-[#0F766E] text-white rounded-xl text-xs font-bold shadow-md shadow-teal-900/20 inline-flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Catat Kas Masuk/Keluar</span>
-            </button>
+            {(canExpenses || canReconciliations) && (
+              <div className="flex items-center gap-2 md:order-1 lg:contents">
+                {canExpenses && (
+                  <button
+                    onClick={() => setIsExpenseModalOpen(true)}
+                    className="flex-1 md:flex-none lg:order-2 min-h-[44px] lg:min-h-0 lg:h-9 px-2.5 sm:px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
+                  >
+                    <Receipt className="w-4 h-4 text-[#0F766E] shrink-0" />
+                    <span className="truncate">Voucher Beban</span>
+                  </button>
+                )}
+
+                {canReconciliations && (
+                  <button
+                    onClick={() => setIsRecModalOpen(true)}
+                    className="flex-1 md:flex-none lg:order-3 min-h-[44px] lg:min-h-0 lg:h-9 px-2.5 sm:px-3.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 rounded-xl text-xs font-bold shadow-sm inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all cursor-pointer"
+                  >
+                    <Scale className="w-4 h-4 text-[#0F766E] shrink-0" />
+                    <span className="truncate">Rekonsiliasi Bank</span>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
         {/* Navigation Sub-Tabs */}
-        <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
-          {[
-            { id: 'cashbook', label: 'Buku Kas & Bank', icon: BookOpen, enabled: true },
-            { id: 'expenses', label: 'Voucher Beban & Biaya', icon: Receipt, enabled: canExpenses },
-            { id: 'reconciliations', label: 'Rekonsiliasi Bank', icon: CheckCircle2, enabled: canReconciliations },
-            { id: 'journals', label: 'Jurnal Double-Entry', icon: FileSpreadsheet, enabled: canGl },
-            { id: 'pnl', label: 'Laba Rugi SAK', icon: TrendingUp, enabled: canPnl },
-            { id: 'balance_sheet', label: 'Neraca SAK EMKM', icon: Scale, enabled: canBalanceSheet },
-            { id: 'ar_ap', label: 'Piutang & Utang', icon: CreditCard, enabled: canArAp },
-          ]
-            .filter((t) => t.enabled)
-            .map((t) => {
-            const Icon = t.icon;
-            const isActive = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id as any)}
-                className={`flex items-center space-x-1.5 px-4 py-2 text-xs font-bold rounded-xl whitespace-nowrap transition-all cursor-pointer ${
-                  isActive
-                    ? 'bg-[#0D9488] text-white shadow-xs'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+        <div className="-mx-3 px-3 sm:-mx-4 sm:px-4 lg:mx-0 lg:px-0 border-b border-slate-200 overflow-x-auto lg:overflow-visible">
+          <div className="flex flex-nowrap lg:flex-wrap items-center gap-1 lg:gap-2 min-w-max lg:min-w-0 lg:pb-3">
+            {[
+              { id: 'cashbook', label: 'Buku Kas & Bank', icon: BookOpen, enabled: true },
+              { id: 'expenses', label: 'Voucher Beban & Biaya', icon: Receipt, enabled: canExpenses },
+              { id: 'reconciliations', label: 'Rekonsiliasi Bank', icon: CheckCircle2, enabled: canReconciliations },
+              { id: 'journals', label: 'Jurnal Double-Entry', icon: FileSpreadsheet, enabled: canGl },
+              { id: 'pnl', label: 'Laba Rugi SAK', icon: TrendingUp, enabled: canPnl },
+              { id: 'balance_sheet', label: 'Neraca SAK EMKM', icon: Scale, enabled: canBalanceSheet },
+              { id: 'ar_ap', label: 'Piutang & Utang', icon: CreditCard, enabled: canArAp },
+            ]
+              .filter((t) => t.enabled)
+              .map((t) => {
+                const Icon = t.icon;
+                const isActive = tab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => setTab(t.id as any)}
+                    className={`relative min-h-[44px] lg:min-h-0 px-3 lg:px-4 lg:py-2 text-xs whitespace-nowrap shrink-0 inline-flex items-center space-x-1.5 transition-all cursor-pointer lg:rounded-xl ${
+                      isActive
+                        ? 'font-bold text-[#0F766E] border-b-2 border-[#0D9488] lg:border-b-0 lg:bg-[#0D9488] lg:text-white lg:shadow-sm'
+                        : 'font-semibold lg:font-bold text-slate-500 lg:text-slate-600 hover:text-slate-800 border-b-2 border-transparent lg:bg-white lg:hover:bg-slate-100 lg:border lg:border-slate-200'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+          </div>
         </div>
 
         {/* ========================================================================= */}
         {/* TAB 1: CASHBOOK */}
         {/* ========================================================================= */}
         {tab === 'cashbook' && (
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-              <div>
-                <h3 className="text-sm font-black text-slate-900 tracking-tight">Buku Kas & Mutasi Rekening Bank</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Catatan seluruh arus kas masuk dan kas keluar operasional harian</p>
+          <div className="bg-white rounded-2xl lg:rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-3.5 py-3 sm:px-4 sm:py-3.5 lg:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 sm:gap-3 bg-slate-50/50">
+              <div className="min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-[13px] sm:text-sm font-black text-slate-900 tracking-tight truncate">
+                    Buku Kas &amp; Mutasi Rekening Bank
+                  </h3>
+                  <span className="sm:hidden text-[10px] font-bold text-[#0F766E] whitespace-nowrap shrink-0">
+                    Universal Cash Book
+                  </span>
+                </div>
+                <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-snug">
+                  Catatan seluruh arus kas masuk dan kas keluar operasional harian
+                </p>
               </div>
-              <span className="text-xs font-bold px-3 py-1 bg-teal-50 text-teal-800 rounded-full border border-teal-200">
+              <span className="hidden sm:inline-flex text-xs font-bold px-3 py-1 bg-teal-50 text-[#115E59] rounded-full border border-teal-200 whitespace-nowrap shrink-0">
                 Universal Cash Book
               </span>
             </div>
@@ -396,32 +414,32 @@ export const FinanceAccountingScreen: React.FC = () => {
                 cashTx.map((tx) => {
                   const isIn = tx.transaction_type === 'cash_in' || tx.debit_amount > 0;
                   return (
-                    <div key={`m-tx-${tx.id}`} className="p-3.5 space-y-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="font-mono text-xs font-bold text-slate-900 truncate">
+                    <div key={`m-tx-${tx.id}`} className="px-3.5 py-3 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0 text-slate-500">
+                          <span className="font-mono font-medium truncate">
                             {tx.transaction_number}
-                          </p>
-                          <p className="text-[11px] text-slate-500 truncate">
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="truncate text-slate-600">
                             {tx.financial_account_name || tx.financial_account?.account_name || 'Kas Toko'}
-                          </p>
+                          </span>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                            isIn
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                          className={`font-bold shrink-0 ${
+                            isIn ? 'text-emerald-700' : 'text-rose-600'
                           }`}
                         >
                           {isIn ? 'Masuk' : 'Keluar'}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between gap-2 pt-0.5">
-                        <span className="text-[11px] text-slate-600 truncate">
+
+                      <div className="flex items-baseline justify-between gap-3">
+                        <p className="text-[13px] font-semibold text-slate-900 truncate">
                           {tx.description || tx.notes || tx.reference_type || '-'}
-                        </span>
+                        </p>
                         <span
-                          className={`text-xs font-black tabular-nums shrink-0 ${
+                          className={`text-[13px] font-black font-mono tabular-nums shrink-0 ${
                             isIn ? 'text-emerald-700' : 'text-slate-900'
                           }`}
                         >

@@ -1,32 +1,67 @@
 import React, { useState, useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
-import { PosCashierScreen } from './features/sales/PosCashierScreen';
 import { catalogService } from './services/api/catalogService';
+import { clearTenantScopedLocalCache } from './offline/db';
+import { syncEngine } from './offline/syncEngine';
 import { storeSettingsService } from './services/api/storeSettingsService';
-import { SalesHistoryScreen } from './features/sales/SalesHistoryScreen';
 import { PaymentModal } from './features/sales/PaymentModal';
 import { ReceiptModal } from './features/sales/ReceiptModal';
 import { ShiftModal } from './features/sales/ShiftModal';
 import { LoginModal } from './features/auth/LoginModal';
 import { ForgotPasswordModal } from './features/auth/ForgotPasswordModal';
 import { NewTenantOnboardingModal } from './features/auth/NewTenantOnboardingModal';
-import { ExecutiveDashboardScreen } from './features/reporting/ExecutiveDashboardScreen';
-import { CatalogManagementScreen } from './features/catalog/CatalogManagementScreen';
-import { InventoryScreen } from './features/inventory/InventoryScreen';
-import { FinanceAccountingScreen } from './features/finance/FinanceAccountingScreen';
-import { CustomerCrmScreen } from './features/crm/CustomerCrmScreen';
-import { PublicResellerRegisterPage } from './features/crm/PublicResellerRegisterPage';
-import { ProcurementScreen } from './features/procurement/ProcurementScreen';
-import { OmnichannelScreen } from './features/omnichannel/OmnichannelScreen';
-import { PublicStorefrontPage } from './features/omnichannel/PublicStorefrontPage';
-import { DeviceSettingsScreen } from './features/settings/DeviceSettingsScreen';
-import { MyPreferencesScreen } from './features/settings/MyPreferencesScreen';
-import { StoreSettingsScreen } from './features/settings/StoreSettingsScreen';
-import { TenantAuditScreen } from './features/settings/TenantAuditScreen';
-import { TenantSupportTicketsScreen } from './features/saas/TenantSupportTicketsScreen';
-import {
-  ReportCenterScreen,
-  type ReportCenterNavigationTarget,
-} from './features/reporting/ReportCenterScreen';
+import type { ReportCenterNavigationTarget } from './features/reporting/ReportCenterScreen';
+
+const PosCashierScreen = lazy(() =>
+  import('./features/sales/PosCashierScreen').then((m) => ({ default: m.PosCashierScreen }))
+);
+const SalesHistoryScreen = lazy(() =>
+  import('./features/sales/SalesHistoryScreen').then((m) => ({ default: m.SalesHistoryScreen }))
+);
+const ExecutiveDashboardScreen = lazy(() =>
+  import('./features/reporting/ExecutiveDashboardScreen').then((m) => ({ default: m.ExecutiveDashboardScreen }))
+);
+const CatalogManagementScreen = lazy(() =>
+  import('./features/catalog/CatalogManagementScreen').then((m) => ({ default: m.CatalogManagementScreen }))
+);
+const InventoryScreen = lazy(() =>
+  import('./features/inventory/InventoryScreen').then((m) => ({ default: m.InventoryScreen }))
+);
+const FinanceAccountingScreen = lazy(() =>
+  import('./features/finance/FinanceAccountingScreen').then((m) => ({ default: m.FinanceAccountingScreen }))
+);
+const CustomerCrmScreen = lazy(() =>
+  import('./features/crm/CustomerCrmScreen').then((m) => ({ default: m.CustomerCrmScreen }))
+);
+const PublicResellerRegisterPage = lazy(() =>
+  import('./features/crm/PublicResellerRegisterPage').then((m) => ({ default: m.PublicResellerRegisterPage }))
+);
+const ProcurementScreen = lazy(() =>
+  import('./features/procurement/ProcurementScreen').then((m) => ({ default: m.ProcurementScreen }))
+);
+const OmnichannelScreen = lazy(() =>
+  import('./features/omnichannel/OmnichannelScreen').then((m) => ({ default: m.OmnichannelScreen }))
+);
+const PublicStorefrontPage = lazy(() =>
+  import('./features/omnichannel/PublicStorefrontPage').then((m) => ({ default: m.PublicStorefrontPage }))
+);
+const DeviceSettingsScreen = lazy(() =>
+  import('./features/settings/DeviceSettingsScreen').then((m) => ({ default: m.DeviceSettingsScreen }))
+);
+const MyPreferencesScreen = lazy(() =>
+  import('./features/settings/MyPreferencesScreen').then((m) => ({ default: m.MyPreferencesScreen }))
+);
+const StoreSettingsScreen = lazy(() =>
+  import('./features/settings/StoreSettingsScreen').then((m) => ({ default: m.StoreSettingsScreen }))
+);
+const TenantAuditScreen = lazy(() =>
+  import('./features/settings/TenantAuditScreen').then((m) => ({ default: m.TenantAuditScreen }))
+);
+const TenantSupportTicketsScreen = lazy(() =>
+  import('./features/saas/TenantSupportTicketsScreen').then((m) => ({ default: m.TenantSupportTicketsScreen }))
+);
+const ReportCenterScreen = lazy(() =>
+  import('./features/reporting/ReportCenterScreen').then((m) => ({ default: m.ReportCenterScreen }))
+);
 
 // Navigation & Layout Components
 import { BusinessSidebar } from './components/navigation/BusinessSidebar';
@@ -87,29 +122,76 @@ import { SubscriptionBanner } from './components/layout/SubscriptionBanner';
 import { OfflineBanner } from './components/feedback/OfflineBanner';
 import { SwUpdateBanner } from './components/common/SwUpdateBanner';
 
-// Platform Super Admin Console Components
-import { PlatformAdminLayout } from './features/platform/PlatformAdminLayout';
-import { PlatformDashboardScreen } from './features/platform/PlatformDashboardScreen';
-import { TenantDirectoryScreen } from './features/platform/TenantDirectoryScreen';
-import { SubscriptionPlansScreen } from './features/platform/SubscriptionPlansScreen';
-import { PlatformCatalogScreen } from './features/platform/PlatformCatalogScreen';
-import { PlatformSubscriptionsScreen } from './features/platform/PlatformSubscriptionsScreen';
-import { PlatformEntitlementInspectorScreen } from './features/platform/PlatformEntitlementInspectorScreen';
-import { PlatformBillingScreen } from './features/platform/PlatformBillingScreen';
-import { PlatformFinanceScreen } from './features/platform/PlatformFinanceScreen';
-import { PlatformAnnouncementsScreen } from './features/platform/PlatformAnnouncementsScreen';
-import { PlatformNotificationsScreen } from './features/platform/PlatformNotificationsScreen';
-import { PlatformAuditTrailScreen } from './features/platform/PlatformAuditTrailScreen';
-import { PlatformLandingPageScreen } from './features/platform/PlatformLandingPageScreen';
-import { PlatformStoreTemplatesScreen } from './features/platform/PlatformStoreTemplatesScreen';
-import { PlatformRetentionScreen } from './features/platform/PlatformRetentionScreen';
-import { PlatformTicketsScreen } from './features/platform/PlatformTicketsScreen';
-import { PlatformTeamScreen } from './features/platform/PlatformTeamScreen';
-import { PlatformUsersScreen } from './features/platform/PlatformUsersScreen';
-import { PlatformBackupScreen } from './features/platform/PlatformBackupScreen';
-import { PlatformHealthScreen } from './features/platform/PlatformHealthScreen';
-import { PlatformNotesScreen } from './features/platform/PlatformNotesScreen';
-import { PlatformDemoEnvironmentScreen } from './features/platform/PlatformDemoEnvironmentScreen';
+// Platform Super Admin Console Components (Lazy-loaded so Tenant/POS bundles stay lean)
+const PlatformAdminLayout = lazy(() =>
+  import('./features/platform/PlatformAdminLayout').then((m) => ({ default: m.PlatformAdminLayout }))
+);
+const PlatformDashboardScreen = lazy(() =>
+  import('./features/platform/PlatformDashboardScreen').then((m) => ({ default: m.PlatformDashboardScreen }))
+);
+const TenantDirectoryScreen = lazy(() =>
+  import('./features/platform/TenantDirectoryScreen').then((m) => ({ default: m.TenantDirectoryScreen }))
+);
+const PlatformCatalogScreen = lazy(() =>
+  import('./features/platform/PlatformCatalogScreen').then((m) => ({ default: m.PlatformCatalogScreen }))
+);
+const PlatformSubscriptionsScreen = lazy(() =>
+  import('./features/platform/PlatformSubscriptionsScreen').then((m) => ({ default: m.PlatformSubscriptionsScreen }))
+);
+const PlatformEntitlementInspectorScreen = lazy(() =>
+  import('./features/platform/PlatformEntitlementInspectorScreen').then((m) => ({
+    default: m.PlatformEntitlementInspectorScreen,
+  }))
+);
+const PlatformBillingScreen = lazy(() =>
+  import('./features/platform/PlatformBillingScreen').then((m) => ({ default: m.PlatformBillingScreen }))
+);
+const PlatformFinanceScreen = lazy(() =>
+  import('./features/platform/PlatformFinanceScreen').then((m) => ({ default: m.PlatformFinanceScreen }))
+);
+const PlatformAnnouncementsScreen = lazy(() =>
+  import('./features/platform/PlatformAnnouncementsScreen').then((m) => ({ default: m.PlatformAnnouncementsScreen }))
+);
+const PlatformNotificationsScreen = lazy(() =>
+  import('./features/platform/PlatformNotificationsScreen').then((m) => ({ default: m.PlatformNotificationsScreen }))
+);
+const PlatformAuditTrailScreen = lazy(() =>
+  import('./features/platform/PlatformAuditTrailScreen').then((m) => ({ default: m.PlatformAuditTrailScreen }))
+);
+const PlatformLandingPageScreen = lazy(() =>
+  import('./features/platform/PlatformLandingPageScreen').then((m) => ({ default: m.PlatformLandingPageScreen }))
+);
+const PlatformStoreTemplatesScreen = lazy(() =>
+  import('./features/platform/PlatformStoreTemplatesScreen').then((m) => ({
+    default: m.PlatformStoreTemplatesScreen,
+  }))
+);
+const PlatformRetentionScreen = lazy(() =>
+  import('./features/platform/PlatformRetentionScreen').then((m) => ({ default: m.PlatformRetentionScreen }))
+);
+const PlatformTicketsScreen = lazy(() =>
+  import('./features/platform/PlatformTicketsScreen').then((m) => ({ default: m.PlatformTicketsScreen }))
+);
+const PlatformTeamScreen = lazy(() =>
+  import('./features/platform/PlatformTeamScreen').then((m) => ({ default: m.PlatformTeamScreen }))
+);
+const PlatformUsersScreen = lazy(() =>
+  import('./features/platform/PlatformUsersScreen').then((m) => ({ default: m.PlatformUsersScreen }))
+);
+const PlatformBackupScreen = lazy(() =>
+  import('./features/platform/PlatformBackupScreen').then((m) => ({ default: m.PlatformBackupScreen }))
+);
+const PlatformHealthScreen = lazy(() =>
+  import('./features/platform/PlatformHealthScreen').then((m) => ({ default: m.PlatformHealthScreen }))
+);
+const PlatformNotesScreen = lazy(() =>
+  import('./features/platform/PlatformNotesScreen').then((m) => ({ default: m.PlatformNotesScreen }))
+);
+const PlatformDemoEnvironmentScreen = lazy(() =>
+  import('./features/platform/PlatformDemoEnvironmentScreen').then((m) => ({
+    default: m.PlatformDemoEnvironmentScreen,
+  }))
+);
 
 import { usePosStore } from './stores/usePosStore';
 import { resolveTenantIdFromUser } from './stores/posPersistence';
@@ -511,6 +593,8 @@ export const App: React.FC = () => {
     localStorage.removeItem('salampos_store_settings');
     localStorage.removeItem('salampos_crm_settings');
     catalogService.clearCache();
+    syncEngine.stopAutoSync();
+    clearTenantScopedLocalCache().catch(() => {});
     usePosStore.getState().detachSessionState();
     usePosStore.getState().setCachedCustomers([]);
     usePosStore.getState().setActiveBranch(0, 'Cabang Utama');
@@ -523,6 +607,14 @@ export const App: React.FC = () => {
     navigateToBusinessTab('pos');
     setIsLoginModalOpen(true);
   };
+
+  useEffect(() => {
+    const onAuthExpired = () => {
+      handleLogout();
+    };
+    window.addEventListener('salampos:auth-expired', onAuthExpired);
+    return () => window.removeEventListener('salampos:auth-expired', onAuthExpired);
+  }, []);
 
   const handleOnboardingComplete = (userPayload: any) => {
     if (userPayload && userPayload.email) {
@@ -548,7 +640,15 @@ export const App: React.FC = () => {
   if (publicResellerMatch && publicResellerMatch[1]) {
     return (
       <ToastProvider>
-        <PublicResellerRegisterPage slug={decodeURIComponent(publicResellerMatch[1])} />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-50 text-xs font-bold text-slate-500">
+              Memuat formulir reseller...
+            </div>
+          }
+        >
+          <PublicResellerRegisterPage slug={decodeURIComponent(publicResellerMatch[1])} />
+        </Suspense>
       </ToastProvider>
     );
   }
@@ -563,7 +663,15 @@ export const App: React.FC = () => {
   if (publicStorefrontMatch && publicStorefrontMatch[1]) {
     return (
       <ToastProvider>
-        <PublicStorefrontPage storeSlug={decodeURIComponent(publicStorefrontMatch[1])} />
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-50 text-xs font-bold text-slate-500">
+              Memuat toko online...
+            </div>
+          }
+        >
+          <PublicStorefrontPage storeSlug={decodeURIComponent(publicStorefrontMatch[1])} />
+        </Suspense>
       </ToastProvider>
     );
   }
@@ -603,7 +711,14 @@ export const App: React.FC = () => {
   if (appContext === 'platform') {
     return (
       <ToastProvider>
-        <PlatformAdminLayout onLogout={handleLogout}>
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center bg-slate-50 text-xs font-bold text-slate-500">
+              Memuat Platform Console...
+            </div>
+          }
+        >
+          <PlatformAdminLayout onLogout={handleLogout}>
           <OfflineBanner />
           <SwUpdateBanner />
           {activePlatformTab === 'dashboard' && <PlatformDashboardScreen />}
@@ -653,6 +768,7 @@ export const App: React.FC = () => {
             onComplete={handleOnboardingComplete}
           />
         </PlatformAdminLayout>
+        </Suspense>
       </ToastProvider>
     );
   }
@@ -740,7 +856,15 @@ export const App: React.FC = () => {
 
               <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
                 <main className={`flex-1 overflow-hidden flex flex-col ${activeTab === 'pos' ? 'pb-0' : 'pb-24 md:pb-0'}`}>
-                  {businessScreenContent}
+                  <Suspense
+                    fallback={
+                      <div className="flex-1 flex items-center justify-center bg-slate-50 text-xs font-bold text-slate-500">
+                        Memuat halaman...
+                      </div>
+                    }
+                  >
+                    {businessScreenContent}
+                  </Suspense>
                 </main>
               </div>
             </div>

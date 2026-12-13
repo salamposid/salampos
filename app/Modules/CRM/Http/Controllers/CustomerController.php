@@ -515,22 +515,10 @@ class CustomerController
 
     protected function isAdminRole(Request $request): bool
     {
-        $user = $request->user();
-        $role = strtolower((string) ($user?->role ?? 'cashier'));
-        if (in_array($role, ['owner', 'admin', 'super_admin', 'manager', 'supervisor'], true)) {
-            return true;
-        }
-
-        if ($user instanceof \App\Models\User) {
-            $tenantId = (int) ($user->resolveActiveTenantId() ?? 0);
-            if ($tenantId > 0) {
-                $demoLevel = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
-                    ->resolveDemoAccessLevel($user, $tenantId);
-                return $demoLevel === \App\Modules\Platform\Models\PlatformDemoAccess::LEVEL_FULL;
-            }
-        }
-
-        return false;
+        return \App\Core\Authorization\PermissionService::hasAnyRoleForRequest(
+            $request,
+            ['owner', 'admin', 'manager', 'supervisor']
+        );
     }
 
     /**
@@ -730,8 +718,7 @@ class CustomerController
      */
     public function kycPhoto(Request $request, int $id, string $type)
     {
-        $userRole = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($userRole, ['owner', 'admin', 'supervisor', 'super_admin'], true)) {
+        if (!\App\Core\Authorization\PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin', 'supervisor'])) {
             abort(403, 'Akses foto KYC hanya diizinkan untuk Owner, Admin, atau Supervisor.');
         }
 

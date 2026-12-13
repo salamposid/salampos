@@ -2,6 +2,7 @@
 
 namespace App\Modules\Reporting\Application\Services;
 
+use App\Core\Support\CsvSpreadsheetHelper;
 use App\Modules\Inventory\Domain\Models\InventoryTransactionItem;
 use App\Modules\Reporting\Domain\Models\AnalyticsDailySales;
 use App\Modules\Reporting\Domain\Models\ReportExport;
@@ -126,7 +127,7 @@ class ReportStreamingExporterService
         // Chunking agar eager-loading with() berjalan tanpa N+1 dan hemat memori
         $query->chunk(500, function ($sales) use ($handle) {
             foreach ($sales as $sale) {
-                fputcsv($handle, [
+                $this->putSanitizedCsvRow($handle, [
                     $sale->invoice_number,
                     $sale->sale_date ? $sale->sale_date->format('Y-m-d H:i:s') : '-',
                     strtoupper($sale->order_type ?? 'pos'),
@@ -188,31 +189,33 @@ class ReportStreamingExporterService
             }
         });
 
-        foreach ($query->cursor() as $item) {
-            $qty = (float) $item->quantity;
-            $sellPrice = (float) $item->unit_price;
-            $subtotalNet = max(0.0, (float) $item->subtotal - (float) $item->discount_amount);
-            $cogsPerUnit = (float) ($item->unit_cost ?? 0);
-            $totalCogs = $qty * $cogsPerUnit;
-            $grossProfit = $subtotalNet - $totalCogs;
-            $marginPct = $subtotalNet > 0 ? round(($grossProfit / $subtotalNet) * 100, 2) : 0.0;
+        $query->chunk(500, function ($items) use ($handle) {
+            foreach ($items as $item) {
+                $qty = (float) $item->quantity;
+                $sellPrice = (float) $item->unit_price;
+                $subtotalNet = max(0.0, (float) $item->subtotal - (float) $item->discount_amount);
+                $cogsPerUnit = (float) ($item->unit_cost ?? 0);
+                $totalCogs = $qty * $cogsPerUnit;
+                $grossProfit = $subtotalNet - $totalCogs;
+                $marginPct = $subtotalNet > 0 ? round(($grossProfit / $subtotalNet) * 100, 2) : 0.0;
 
-            fputcsv($handle, [
-                $item->sale?->invoice_number ?? '-',
-                $item->sale?->sale_date ? $item->sale->sale_date->format('Y-m-d H:i') : '-',
-                $item->sku ?? '-',
-                $item->product_name ?? 'Item Produk',
-                $item->variant_name ?? '-',
-                number_format($qty, 2, '.', ''),
-                number_format($sellPrice, 2, '.', ''),
-                number_format((float) $item->discount_amount, 2, '.', ''),
-                number_format($subtotalNet, 2, '.', ''),
-                number_format($cogsPerUnit, 2, '.', ''),
-                number_format($totalCogs, 2, '.', ''),
-                number_format($grossProfit, 2, '.', ''),
-                number_format($marginPct, 2, '.', '') . '%',
-            ]);
-        }
+                $this->putSanitizedCsvRow($handle, [
+                    $item->sale?->invoice_number ?? '-',
+                    $item->sale?->sale_date ? $item->sale->sale_date->format('Y-m-d H:i') : '-',
+                    $item->sku ?? '-',
+                    $item->product_name ?? 'Item Produk',
+                    $item->variant_name ?? '-',
+                    number_format($qty, 2, '.', ''),
+                    number_format($sellPrice, 2, '.', ''),
+                    number_format((float) $item->discount_amount, 2, '.', ''),
+                    number_format($subtotalNet, 2, '.', ''),
+                    number_format($cogsPerUnit, 2, '.', ''),
+                    number_format($totalCogs, 2, '.', ''),
+                    number_format($grossProfit, 2, '.', ''),
+                    number_format($marginPct, 2, '.', '') . '%',
+                ]);
+            }
+        });
     }
 
     /**
@@ -265,7 +268,7 @@ class ReportStreamingExporterService
                 $totalCost = (float) $item->total_cost;
                 $tx = $item->transaction;
 
-                fputcsv($handle, [
+                $this->putSanitizedCsvRow($handle, [
                     $item->created_at ? $item->created_at->format('Y-m-d H:i:s') : '-',
                     $tx?->transaction_number ?? '-',
                     strtoupper($tx?->transaction_type ?? 'MUTASI'),
@@ -352,7 +355,7 @@ class ReportStreamingExporterService
         ]);
 
         $query = CashMovement::withoutGlobalScopes()
-            ->with(['user', 'shift'])
+            ->with(['user', 'cashierShift'])
             ->where('tenant_id', $tenantId)
             ->orderByDesc('id');
 
@@ -363,7 +366,7 @@ class ReportStreamingExporterService
             $query->whereDate('created_at', '<=', $filters['end_date']);
         }
         if (!empty($filters['branch_id']) || array_key_exists('allowed_branch_ids', $filters)) {
-            $query->whereHas('shift', function ($q) use ($filters) {
+            $query->whereHas('cashierShift', function ($q) use ($filters) {
                 if (!empty($filters['branch_id'])) {
                     $q->where('branch_id', (int) $filters['branch_id']);
                 } elseif (array_key_exists('allowed_branch_ids', $filters)) {
@@ -372,23 +375,36 @@ class ReportStreamingExporterService
             });
         }
 
-        foreach ($query->cursor() as $mov) {
-            $type = (string) ($mov->type ?? ''); // 'cash_in' | 'cash_out'
-            $amount = (float) $mov->amount;
+        $query->chunk(500, function ($movements) use ($handle) {
+            foreach ($movements as $mov) {
+                $type = (string) ($mov->type ?? ''); // 'cash_in' | 'cash_out'
+                $amount = (float) $mov->amount;
 
-            $cashIn = $type === 'cash_in' ? $amount : 0.0;
-            $cashOut = $type === 'cash_out' ? $amount : 0.0;
+                $cashIn = $type === 'cash_in' ? $amount : 0.0;
+                $cashOut = $type === 'cash_out' ? $amount : 0.0;
 
-            fputcsv($handle, [
-                $mov->created_at ? $mov->created_at->format('Y-m-d H:i:s') : '-',
-                strtoupper($type),
-                $mov->shift?->shift_number ?? "Shift #{$mov->cashier_shift_id}",
-                number_format($cashIn, 2, '.', ''),
-                number_format($cashOut, 2, '.', ''),
-                $mov->user?->name ?? 'Kasir',
-                $mov->reason ?? '',
-            ]);
-        }
+                $this->putSanitizedCsvRow($handle, [
+                    $mov->created_at ? $mov->created_at->format('Y-m-d H:i:s') : '-',
+                    strtoupper($type),
+                    $mov->cashierShift?->shift_number ?? "Shift #{$mov->cashier_shift_id}",
+                    number_format($cashIn, 2, '.', ''),
+                    number_format($cashOut, 2, '.', ''),
+                    $mov->user?->name ?? 'Kasir',
+                    $mov->reason ?? '',
+                ]);
+            }
+        });
+    }
+
+    protected function putSanitizedCsvRow($handle, array $cells): void
+    {
+        $sanitized = array_map(
+            static fn ($cell) => is_string($cell)
+                ? CsvSpreadsheetHelper::sanitizeCell($cell)
+                : $cell,
+            $cells
+        );
+        fputcsv($handle, $sanitized);
     }
 
     /**

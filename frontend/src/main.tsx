@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { RootErrorBoundary } from './components/common/RootErrorBoundary';
 import './index.css';
 
 // Apply saved theme & font scale
@@ -59,6 +60,8 @@ if ('serviceWorker' in navigator && window.location.protocol.startsWith('http'))
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <App />
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
   </React.StrictMode>
 );

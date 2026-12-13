@@ -238,56 +238,59 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
   return (
     <div className="h-screen flex flex-col bg-slate-100/80 font-sans antialiased text-slate-800 overflow-hidden">
       {/* Platform Floating Full-Width Header */}
-      <div className="px-2.5 sm:px-3 pt-2.5 shrink-0 z-40">
+      <div className="px-2 sm:px-3 pt-[max(0.5rem,env(safe-area-inset-top,0px))] shrink-0 z-40">
         <header className="bg-gradient-to-r from-[#115E59] via-[#0F766E] to-[#115E59] text-white rounded-2xl shadow-lg shadow-teal-950/15 border border-teal-400/20 select-none animate-fade-in transition-all duration-300">
-          <div className="w-full px-3 sm:px-5">
-            <div className="flex items-center justify-between h-14 sm:h-16">
+          <div className="w-full px-2 sm:px-5">
+            <div className="flex items-center justify-between gap-1.5 sm:gap-3 h-14 sm:h-16 min-w-0">
               {/* Logo & Brand Identity */}
-              <div className="flex items-center space-x-2.5 sm:space-x-3 group">
+              <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1 group">
                 <button
                   type="button"
                   onClick={() => setIsMobileNavOpen((v) => !v)}
                   aria-label="Menu Navigasi Platform"
-                  className="md:hidden p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 cursor-pointer"
+                  className="lg:hidden w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 cursor-pointer shrink-0 active:scale-95 transition-transform"
                 >
-                  {isMobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+                  {isMobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
                 </button>
-                <div className="w-9 h-9 rounded-xl bg-teal-300 text-[#115E59] flex items-center justify-center font-black text-lg shadow-md transition-transform duration-200 group-hover:scale-105">
+                <div className="hidden sm:flex w-9 h-9 rounded-xl bg-teal-300 text-[#115E59] items-center justify-center font-black text-lg shadow-md transition-transform duration-200 group-hover:scale-105 shrink-0">
                   S
                 </div>
-                <div className="flex items-center space-x-2">
-                  <span className="text-base sm:text-lg font-black tracking-tight text-white">SalamPOS</span>
-                  <span className="hidden sm:inline-flex text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/10 text-teal-100 border border-white/15">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[15px] sm:text-lg font-black tracking-tight text-white truncate">
+                    SalamPOS
+                  </span>
+                  <span className="hidden lg:inline-flex text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-white/10 text-teal-100 border border-white/15 shrink-0">
                     Platform Console
                   </span>
                 </div>
               </div>
 
               {/* Right Status Actions */}
-              <div className="flex items-center space-x-2 sm:space-x-3">
+              <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
                 {/* Notification Bell Dropdown */}
                 <div ref={bellRef} className="relative">
                   <button
                     type="button"
                     onClick={() => setIsBellOpen((v) => !v)}
                     title="Notifikasi Platform"
-                    className="relative p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 transition-all cursor-pointer"
+                    aria-label="Notifikasi Platform"
+                    className="relative w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center bg-white/10 hover:bg-white/20 text-white rounded-xl border border-white/15 transition-all cursor-pointer active:scale-95"
                   >
                     <Bell className="w-4 h-4" />
                     {unreadCount > 0 && (
-                      <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center">
+                      <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center leading-none">
                         {unreadCount > 99 ? '99+' : unreadCount}
                       </span>
                     )}
                   </button>
 
                   {isBellOpen && (
-                    <div className="absolute right-0 mt-2 w-80 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
-                      <div className="p-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-                        <span className="text-xs font-black text-slate-800">Notifikasi Platform</span>
-                        <span className="text-[10px] font-bold text-teal-700">{unreadCount} belum dibaca</span>
+                    <div className="fixed inset-x-2.5 top-[calc(4.25rem+env(safe-area-inset-top,0px))] sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-80 bg-white text-slate-800 rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-50">
+                      <div className="p-3 border-b border-slate-100 flex items-center justify-between bg-slate-50 gap-2">
+                        <span className="text-xs font-black text-slate-800 truncate">Notifikasi Platform</span>
+                        <span className="text-[10px] font-bold text-teal-700 shrink-0">{unreadCount} belum dibaca</span>
                       </div>
-                      <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                      <div className="divide-y divide-slate-100 max-h-[55dvh] sm:max-h-64 overflow-y-auto">
                         {recentNotifs.length === 0 ? (
                           <p className="p-4 text-center text-xs text-slate-400">Tidak ada notifikasi baru.</p>
                         ) : (
@@ -299,12 +302,12 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                                 setIsBellOpen(false);
                                 handleSelectTab('notifications');
                               }}
-                              className={`w-full text-left p-3 hover:bg-slate-50 transition-colors cursor-pointer ${
+                              className={`w-full min-h-[44px] text-left p-3 hover:bg-slate-50 transition-colors cursor-pointer ${
                                 !n.is_read ? 'bg-teal-50/40' : ''
                               }`}
                             >
                               <p className="text-xs font-bold text-slate-800 line-clamp-1">{n.title}</p>
-                              <p className="text-[10px] text-slate-500 mt-0.5">{n.tenant_name}</p>
+                              <p className="text-[10px] text-slate-500 mt-0.5 truncate">{n.tenant_name}</p>
                             </button>
                           ))
                         )}
@@ -315,7 +318,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                           setIsBellOpen(false);
                           handleSelectTab('notifications');
                         }}
-                        className="w-full py-2.5 bg-slate-50 hover:bg-teal-50 text-teal-800 text-xs font-bold border-t border-slate-100 cursor-pointer"
+                        className="w-full min-h-[44px] py-2.5 bg-slate-50 hover:bg-teal-50 text-teal-800 text-xs font-bold border-t border-slate-100 cursor-pointer"
                       >
                         Lihat Semua &amp; Tindak Lanjuti →
                       </button>
@@ -327,15 +330,16 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                 <button
                   type="button"
                   onClick={handleSwitchToTenant}
-                  className="px-3.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 active:scale-95 flex items-center space-x-1.5 border border-white/15 cursor-pointer"
+                  className="min-w-[44px] min-h-[44px] px-2.5 sm:px-3.5 bg-white/10 hover:bg-white/20 text-white rounded-xl text-xs font-bold transition-all duration-200 hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-1.5 border border-white/15 cursor-pointer shrink-0"
                   title="Buka Antarmuka Toko Tenant (Business App)"
+                  aria-label="Buka Aplikasi Toko"
                 >
-                  <Store className="w-3.5 h-3.5 text-teal-200" />
-                  <span className="hidden sm:inline">Buka Aplikasi Toko</span>
+                  <Store className="w-4 h-4 text-teal-200 shrink-0" />
+                  <span className="hidden md:inline">Buka Aplikasi Toko</span>
                 </button>
 
                 {/* Admin Avatar (Profil Saya) & Logout */}
-                <div className="flex items-center space-x-2 pl-2 sm:pl-3 border-l border-teal-500/30">
+                <div className="flex items-center gap-1 sm:gap-2 pl-1 sm:pl-2.5 border-l border-teal-500/30 shrink-0">
                   <button
                     type="button"
                     onClick={async () => {
@@ -363,13 +367,14 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                       }
                     }}
                     title="Lihat & Edit Profil Saya"
-                    className="flex items-center space-x-2 rounded-xl px-1.5 py-1 hover:bg-white/10 transition-colors cursor-pointer text-left"
+                    aria-label="Profil Akun Platform"
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center gap-2 rounded-xl px-1 sm:px-1.5 hover:bg-white/10 transition-colors cursor-pointer text-left"
                   >
-                    <div className="text-right hidden sm:block">
+                    <div className="text-right hidden md:block">
                       <p className="text-xs font-bold text-white leading-none">{currentUserMeta.name}</p>
                       <p className="text-[10px] text-teal-200">{currentUserMeta.roleLabel}</p>
                     </div>
-                    <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs shadow-xs">
+                    <div className="w-8 h-8 rounded-full bg-teal-300 text-[#115E59] flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
                       {currentUserMeta.initials}
                     </div>
                   </button>
@@ -378,7 +383,8 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                       type="button"
                       onClick={onLogout}
                       title="Keluar / Logout"
-                      className="p-1.5 bg-white/10 hover:bg-rose-500/30 text-teal-100 hover:text-white rounded-xl border border-white/15 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer"
+                      aria-label="Keluar"
+                      className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center bg-white/10 hover:bg-rose-500/30 text-teal-100 hover:text-white rounded-xl border border-white/15 transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer shrink-0"
                     >
                       <LogOut className="w-4 h-4" />
                     </button>
@@ -392,8 +398,8 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
 
       {/* Main Body (Floating Sidebar + Content) */}
       <div className="flex-1 flex w-full overflow-hidden min-h-0">
-        {/* Platform Left Floating Sidebar */}
-        <aside className="w-64 bg-gradient-to-b from-[#115E59] via-[#0F766E] to-[#115E59] text-white border border-teal-400/20 md:my-2.5 md:ml-3 md:rounded-2xl shadow-lg shadow-teal-950/15 p-4 shrink-0 hidden md:flex flex-col justify-between overflow-y-auto">
+        {/* Platform Left Floating Sidebar (Desktop >= 1024px) */}
+        <aside className="w-64 bg-gradient-to-b from-[#115E59] via-[#0F766E] to-[#115E59] text-white border border-teal-400/20 lg:my-2.5 lg:ml-3 lg:rounded-2xl shadow-lg shadow-teal-950/15 p-4 shrink-0 hidden lg:flex flex-col justify-between overflow-y-auto">
           <div className="space-y-6">
             {visibleNavGroups.map((group) => (
               <div key={group.title}>
@@ -438,23 +444,24 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
           </div>
         </aside>
 
-        {/* Mobile Navigation Drawer */}
+        {/* Mobile & Tablet Navigation Drawer (< 1024px) */}
         {isMobileNavOpen && (
-          <div className="fixed inset-0 z-50 flex md:hidden">
+          <div className="fixed inset-0 z-50 flex lg:hidden">
             <div
               className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs"
               onClick={() => setIsMobileNavOpen(false)}
             />
-            <aside className="relative z-10 w-72 max-w-[85vw] bg-gradient-to-b from-[#115E59] via-[#0F766E] to-[#115E59] text-white h-full shadow-2xl p-4 flex flex-col justify-between overflow-y-auto">
+            <aside className="relative z-10 w-72 max-w-[85vw] bg-gradient-to-b from-[#115E59] via-[#0F766E] to-[#115E59] text-white h-full shadow-2xl p-4 pt-[max(1rem,env(safe-area-inset-top,0px))] pb-[max(1rem,env(safe-area-inset-bottom,0px))] flex flex-col justify-between overflow-y-auto">
               <div className="space-y-5">
                 <div className="flex items-center justify-between border-b border-white/15 pb-3">
                   <span className="text-sm font-black text-white">Menu Platform Console</span>
                   <button
                     type="button"
                     onClick={() => setIsMobileNavOpen(false)}
-                    className="p-1.5 rounded-lg text-teal-100 hover:bg-white/10 hover:text-white"
+                    aria-label="Tutup Menu"
+                    className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-teal-100 hover:bg-white/10 hover:text-white cursor-pointer"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-5 h-5" />
                   </button>
                 </div>
                 {visibleNavGroups.map((group) => (
@@ -471,7 +478,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                             key={item.id}
                             type="button"
                             onClick={() => handleSelectTab(item.id)}
-                            className={`w-full flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
+                            className={`w-full min-h-[44px] flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all ${
                               isActive
                                 ? 'bg-white text-[#0F766E] font-bold shadow-sm'
                                 : 'text-teal-50/90 hover:bg-white/10 hover:text-white'
@@ -497,16 +504,16 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
         )}
 
         {/* Content Area */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-5 lg:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] lg:pb-6">
           {children}
         </main>
       </div>
 
       {/* Modal Profil Saya (Tim Platform) */}
       {isProfileOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-scale-in">
-            <div className="bg-gradient-to-r from-[#115E59] to-[#0D9488] p-5 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden border border-slate-200 animate-scale-in">
+            <div className="bg-gradient-to-r from-[#115E59] to-[#0D9488] px-5 py-4 text-white flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-base font-black">Profil Akun Platform</h3>
                 <p className="text-xs text-teal-100 mt-0.5">
@@ -516,7 +523,8 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
               <button
                 type="button"
                 onClick={() => setIsProfileOpen(false)}
-                className="p-1.5 rounded-full hover:bg-white/20 text-white cursor-pointer"
+                aria-label="Tutup Profil"
+                className="w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full hover:bg-white/20 text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -568,7 +576,7 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                     setProfileSaving(false);
                   }
                 }}
-                className="p-5 space-y-3.5 text-xs"
+                className="p-5 space-y-3.5 text-xs overflow-y-auto flex-1 min-h-0"
               >
                 {profileFeedback && (
                   <div
@@ -652,14 +660,14 @@ export const PlatformAdminLayout: React.FC<PlatformAdminLayoutProps> = ({ childr
                   <button
                     type="button"
                     onClick={() => setIsProfileOpen(false)}
-                    className="px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 rounded-xl text-slate-600 hover:bg-slate-100 font-bold cursor-pointer"
                   >
                     Tutup
                   </button>
                   <button
                     type="submit"
                     disabled={profileSaving}
-                    className="px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold cursor-pointer disabled:opacity-50"
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0D9488] hover:bg-[#0F766E] text-white font-bold cursor-pointer disabled:opacity-50"
                   >
                     {profileSaving ? 'Menyimpan...' : 'Simpan Profil'}
                   </button>

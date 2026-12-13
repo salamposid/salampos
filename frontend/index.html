@@ -9,9 +9,37 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="SalamPOS" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var isStandalone =
+            (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+            window.navigator.standalone === true ||
+            !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) ||
+            /[?&]mode=pwa(?:&|$)/.test(window.location.search);
+          var root = document.documentElement;
+          if (isStandalone) {
+            root.classList.add('salampos-pwa-root');
+            root.setAttribute('data-app-mode', 'pwa');
+          } else {
+            root.setAttribute('data-app-mode', 'web');
+            var p1 = document.createElement('link');
+            p1.rel = 'preconnect';
+            p1.href = 'https://fonts.googleapis.com';
+            var p2 = document.createElement('link');
+            p2.rel = 'preconnect';
+            p2.href = 'https://fonts.gstatic.com';
+            p2.crossOrigin = 'anonymous';
+            var gf = document.createElement('link');
+            gf.rel = 'stylesheet';
+            gf.href = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
+            document.head.appendChild(p1);
+            document.head.appendChild(p2);
+            document.head.appendChild(gf);
+          }
+        } catch (e) {}
+      })();
+    </script>
     <title>SalamPOS — Modern Multi-Tenant POS</title>
   </head>
   <body>
