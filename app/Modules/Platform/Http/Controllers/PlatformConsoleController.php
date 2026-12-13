@@ -2695,7 +2695,7 @@ class PlatformConsoleController extends Controller
         }
 
         $validated = $request->validate([
-            'password' => ['required', 'string', 'min:6', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
             'reason' => ['nullable', 'string', 'max:500'],
         ]);
 

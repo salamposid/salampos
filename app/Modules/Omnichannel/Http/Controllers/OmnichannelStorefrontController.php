@@ -137,11 +137,15 @@ class OmnichannelStorefrontController extends Controller
                 'pv.variant_name',
                 'pv.sku',
                 DB::raw("COALESCE(pc.name, 'Umum') as category"),
-                DB::raw('CAST(COALESCE(pli.unit_price, 0) AS UNSIGNED) as price')
+                DB::raw('COALESCE(pli.unit_price, 0) as price')
             )
             ->orderBy('p.product_name')
             ->get()
             ->unique('product_variant_id')
+            ->map(function ($item) {
+                $item->price = (float) $item->price;
+                return $item;
+            })
             ->values();
 
         return ApiResponse::success([

@@ -3,6 +3,7 @@
 namespace App\Modules\Platform\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Core\Authorization\PermissionService;
 use App\Http\Controllers\Controller;
 use App\Modules\Platform\Application\Services\AuditTrailService;
 use App\Modules\Platform\Application\Services\OutboundWebhookService;
@@ -35,8 +36,7 @@ class AuditNotificationController extends Controller
             );
         }
 
-        $role = strtolower((string) ($user->role ?? 'cashier'));
-        if ($requireAdminRole && !in_array($role, ['super_admin', 'owner', 'admin', 'supervisor'], true)) {
+        if ($requireAdminRole && !PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin', 'supervisor'])) {
             return ApiResponse::error(
                 title: 'Akses Ditolak',
                 message: 'Hanya Owner, Admin, atau Super Admin yang berwenang mengakses endpoint ini.',

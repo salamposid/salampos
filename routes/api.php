@@ -35,7 +35,9 @@ Route::prefix('v2')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
     Route::post('/auth/register-tenant', [AuthController::class, 'registerTenant'])->middleware('throttle:10,1');
     Route::post('/auth/exchange-impersonate-ticket', [AuthController::class, 'exchangeImpersonateTicket'])->middleware('throttle:10,1');
-    Route::get('/auth/avatar/{id}', [AuthController::class, 'showAvatar'])->whereNumber('id');
+    Route::get('/auth/avatar/{id}', [AuthController::class, 'showAvatar'])
+        ->whereNumber('id')
+        ->name('api.v2.auth.avatar');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/auth/me', [AuthController::class, 'me']);
@@ -52,7 +54,9 @@ Route::prefix('v2')->group(function () {
 // v1 API Endpoints (Backward compatibility)
 Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
-    Route::get('/auth/avatar/{id}', [AuthController::class, 'showAvatar'])->whereNumber('id');
+    Route::get('/auth/avatar/{id}', [AuthController::class, 'showAvatar'])
+        ->whereNumber('id')
+        ->name('api.v1.auth.avatar');
 
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('/auth/me', [AuthController::class, 'me']);

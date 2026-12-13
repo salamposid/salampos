@@ -1,7 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, Suspense, lazy } from 'react';
 import { catalogService } from './services/api/catalogService';
-import { clearTenantScopedLocalCache } from './offline/db';
-import { syncEngine } from './offline/syncEngine';
 import { storeSettingsService } from './services/api/storeSettingsService';
 import { PaymentModal } from './features/sales/PaymentModal';
 import { ReceiptModal } from './features/sales/ReceiptModal';
@@ -560,6 +558,12 @@ export const App: React.FC = () => {
     localStorage.removeItem('salampos_cached_customers');
     localStorage.removeItem('salampos_store_settings');
     localStorage.removeItem('salampos_crm_settings');
+    localStorage.removeItem('salampos_active_branch');
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith('salampos_branch_warehouses_') || key.startsWith('salampos_active_warehouse_')) {
+        localStorage.removeItem(key);
+      }
+    });
     catalogService.clearCache();
     usePosStore.getState().detachSessionState();
     usePosStore.getState().setCachedCustomers([]);
@@ -592,9 +596,13 @@ export const App: React.FC = () => {
     localStorage.removeItem('salampos_cached_customers');
     localStorage.removeItem('salampos_store_settings');
     localStorage.removeItem('salampos_crm_settings');
+    localStorage.removeItem('salampos_active_branch');
+    Object.keys(localStorage).forEach((key) => {
+      if (key.startsWith('salampos_branch_warehouses_') || key.startsWith('salampos_active_warehouse_')) {
+        localStorage.removeItem(key);
+      }
+    });
     catalogService.clearCache();
-    syncEngine.stopAutoSync();
-    clearTenantScopedLocalCache().catch(() => {});
     usePosStore.getState().detachSessionState();
     usePosStore.getState().setCachedCustomers([]);
     usePosStore.getState().setActiveBranch(0, 'Cabang Utama');

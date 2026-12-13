@@ -3,6 +3,7 @@
 namespace App\Modules\Inventory\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Core\Authorization\PermissionService;
 use App\Models\User;
 use App\Modules\Inventory\Application\Services\InventoryService;
 use App\Modules\Inventory\Application\Services\MovingAverageCostService;
@@ -1126,14 +1127,7 @@ class InventoryController
         $tenantId = $this->resolveTenantId($request);
         $user = $request->user();
 
-        $hasOperationalRole = $user instanceof User && (
-            in_array(strtolower((string) $user->role), ['owner', 'super_admin', 'admin', 'supervisor'], true)
-            || in_array(
-                app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)->resolveDemoAccessLevel($user, $tenantId),
-                ['operational', 'full'],
-                true
-            )
-        );
+        $hasOperationalRole = PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin', 'supervisor'], $tenantId);
         if ($user instanceof User && !$hasOperationalRole) {
             abort(403, 'Hanya Admin, Supervisor, atau Pemilik yang berwenang menyetujui transfer stok.');
         }

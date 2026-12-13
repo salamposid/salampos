@@ -210,9 +210,13 @@ class PublicResellerRegistrationController
             ], 'Pengajuan reseller berhasil dikirim dan menunggu verifikasi Admin toko.', Response::HTTP_CREATED);
         } catch (\Throwable $e) {
             DB::rollBack();
+            \Illuminate\Support\Facades\Log::error('Public reseller registration failed', [
+                'slug' => $slug,
+                'error' => $e->getMessage(),
+            ]);
             return ApiResponse::error(
                 title: 'Gagal Mengirim Pengajuan Reseller',
-                message: $e->getMessage(),
+                message: 'Terjadi kesalahan internal saat memproses pengajuan reseller. Silakan coba beberapa saat lagi.',
                 statusCode: Response::HTTP_INTERNAL_SERVER_ERROR
             );
         }

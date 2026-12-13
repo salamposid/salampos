@@ -97,23 +97,12 @@ export const dashboardService = {
     if (endDate) params.end_date = endDate;
     if (branchId) params.branch_id = branchId;
 
-    const token = localStorage.getItem('salampos_token');
-    const baseUrl = (apiClient.defaults.baseURL || '/api/v2').replace(/\/$/, '');
-    const query = new URLSearchParams(params).toString();
-    const downloadUrl = `${baseUrl}/reporting/export/stream?${query}`;
-
-    const response = await fetch(downloadUrl, {
-      method: 'GET',
-      headers: {
-        Authorization: token ? `Bearer ${token}` : '',
-      },
+    const rawBlob: any = await apiClient.get('/reporting/export/stream', {
+      params,
+      responseType: 'blob',
     });
 
-    if (!response.ok) {
-      throw new Error('Gagal mengunduh laporan bisnis.');
-    }
-
-    const blob = await response.blob();
+    const blob = rawBlob instanceof Blob ? rawBlob : new Blob([rawBlob], { type: 'text/csv;charset=utf-8;' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

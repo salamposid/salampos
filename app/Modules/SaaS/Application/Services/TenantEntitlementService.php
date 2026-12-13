@@ -138,20 +138,7 @@ class TenantEntitlementService
 
         $usedBranches = DB::table('branches')->where('tenant_id', $tenantId)->count();
         $usedWarehouses = DB::table('warehouses')->where('tenant_id', $tenantId)->count();
-        $usedCashiers = DB::table('tenant_users as tu')
-            ->join('users as u', 'u.id', '=', 'tu.user_id')
-            ->where('tu.tenant_id', $tenantId)
-            ->where('tu.membership_status', 'active')
-            ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
-            ->whereRaw("LOWER(COALESCE(u.role, '')) = 'cashier'")
-            ->count();
-        $usedStaff = DB::table('tenant_users as tu')
-            ->join('users as u', 'u.id', '=', 'tu.user_id')
-            ->where('tu.tenant_id', $tenantId)
-            ->where('tu.membership_status', 'active')
-            ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
-            ->whereRaw("LOWER(COALESCE(u.role, '')) != 'cashier'")
-            ->count();
+        [$usedCashiers, $usedStaff] = $this->countActiveMembersByRoleGroup($tenantId);
         $usedProducts = DB::table('products')->where('tenant_id', $tenantId)->count();
 
         // Lifecycle & Grace Period calculation
@@ -447,23 +434,13 @@ class TenantEntitlementService
         $monthlyTxUsed = $metering->getMonthlyTransactionCount($tenantId);
         $monthlyApiUsed = $metering->getMonthlyApiRequests($tenantId);
 
+        [$usedCashiersCount, $usedStaffCount] = $this->countActiveMembersByRoleGroup($tenantId);
+
         $usedCounts = [
             'max_branches' => DB::table('branches')->where('tenant_id', $tenantId)->count(),
             'max_warehouses' => DB::table('warehouses')->where('tenant_id', $tenantId)->count(),
-            'max_cashiers' => DB::table('tenant_users as tu')
-                ->join('users as u', 'u.id', '=', 'tu.user_id')
-                ->where('tu.tenant_id', $tenantId)
-                ->where('tu.membership_status', 'active')
-                ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
-                ->whereRaw("LOWER(COALESCE(u.role, '')) = 'cashier'")
-                ->count(),
-            'max_staff' => DB::table('tenant_users as tu')
-                ->join('users as u', 'u.id', '=', 'tu.user_id')
-                ->where('tu.tenant_id', $tenantId)
-                ->where('tu.membership_status', 'active')
-                ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
-                ->whereRaw("LOWER(COALESCE(u.role, '')) != 'cashier'")
-                ->count(),
+            'max_cashiers' => $usedCashiersCount,
+            'max_staff' => $usedStaffCount,
             'max_products' => DB::table('products')->where('tenant_id', $tenantId)->count(),
             'max_storage_gb' => $storageGbUsed,
             'max_transactions' => $monthlyTxUsed,
@@ -969,6 +946,56 @@ class TenantEntitlementService
         }
 
         return $deltas;
+    }
+
+    /**
+     * Hitung jumlah anggota aktif kasir vs staf non-kasir berdasarkan peran per-tenant
+     * (user_role_assignments), dengan fallback ke users.role jika belum ada assignment.
+     *
+     * @return array{0: int, 1: int} [usedCashiers, usedStaff]
+     */
+    private function countActiveMembersByRoleGroup(int $tenantId): array
+    {
+        $members = DB::table('tenant_users as tu')
+            ->join('users as u', 'u.id', '=', 'tu.user_id')
+            ->where('tu.tenant_id', $tenantId)
+            ->where('tu.membership_status', 'active')
+            ->whereRaw("LOWER(COALESCE(u.status, 'active')) = 'active'")
+            ->select('u.id as user_id', 'u.role as global_role')
+            ->get();
+
+        if ($members->isEmpty()) {
+            return [0, 0];
+        }
+
+        $assignedRolesByUser = DB::table('user_role_assignments as ura')
+            ->join('roles as r', 'r.id', '=', 'ura.role_id')
+            ->where('ura.tenant_id', $tenantId)
+            ->whereIn('ura.user_id', $members->pluck('user_id')->all())
+            ->select('ura.user_id', 'r.name as role_name')
+            ->get()
+            ->groupBy('user_id');
+
+        $cashiers = 0;
+        $staff = 0;
+
+        foreach ($members as $member) {
+            $assignments = $assignedRolesByUser->get($member->user_id);
+            if ($assignments && $assignments->isNotEmpty()) {
+                $roles = $assignments->pluck('role_name')->map(fn ($r) => strtolower((string) $r))->all();
+                $isCashierOnly = count($roles) === 1 && $roles[0] === 'cashier';
+            } else {
+                $isCashierOnly = strtolower((string) ($member->global_role ?? '')) === 'cashier';
+            }
+
+            if ($isCashierOnly) {
+                $cashiers++;
+            } else {
+                $staff++;
+            }
+        }
+
+        return [$cashiers, $staff];
     }
 
     private function toNumeric(mixed $value): float

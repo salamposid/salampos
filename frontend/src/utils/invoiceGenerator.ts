@@ -143,13 +143,13 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
 
         <div class="header">
           <div>
-            <div class="brand">${data.storeName}</div>
-            <div class="sub">${data.branchName}${data.storeAddress ? ` • ${data.storeAddress}` : ''}</div>
-            ${data.storePhone ? `<div class="sub">Telp/WA: ${data.storePhone}</div>` : ''}
+            <div class="brand">${escapeHtml(data.storeName)}</div>
+            <div class="sub">${escapeHtml(data.branchName)}${data.storeAddress ? ` • ${escapeHtml(data.storeAddress)}` : ''}</div>
+            ${data.storePhone ? `<div class="sub">Telp/WA: ${escapeHtml(data.storePhone)}</div>` : ''}
           </div>
           <div class="doc-title">
             <h1>${isTempo ? 'FAKTUR PENJUALAN KREDIT' : 'FAKTUR PENJUALAN'}</h1>
-            <div class="sub">No. Faktur: <strong>${data.invoice_number}</strong></div>
+            <div class="sub">No. Faktur: <strong>${escapeHtml(data.invoice_number)}</strong></div>
             <span class="badge ${isTempo ? 'badge-tempo' : 'badge-paid'}">
               ${isTempo ? (data.paid_amount > 0 ? 'BAYAR SEBAGIAN (DP)' : 'BELUM LUNAS / TEMPO') : 'LUNAS'}
             </span>
@@ -190,7 +190,7 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
                   <strong>${escapeHtml(item.product_name)}</strong>
                   ${itemNote ? `<div style="font-size:11px;color:#475569;font-style:italic;margin-top:2px;">Catatan: ${escapeHtml(itemNote)}</div>` : ''}
                 </td>
-                <td class="num">${Number(item.quantity).toLocaleString('id-ID')} ${item.unit_name || 'Pcs'}</td>
+                <td class="num">${Number(item.quantity).toLocaleString('id-ID')} ${escapeHtml(item.unit_name || 'Pcs')}</td>
                 <td class="num">${fmtRp(item.unit_price)}</td>
                 <td class="num"><strong>${fmtRp(item.subtotal)}</strong></td>
               </tr>
@@ -205,8 +205,8 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
             isTempo
               ? `<div class="tempo-box">
                   <h3>Surat Pengakuan Hutang &amp; Jatuh Tempo</h3>
-                  <p style="margin:3px 0;"><strong>No. Surat Hutang:</strong> ${data.receivable?.receivable_number || '-'}</p>
-                  <p style="margin:3px 0;"><strong>Jatuh Tempo:</strong> <span style="color:#be123c;font-weight:800;">${dueDateFormatted}</span></p>
+                  <p style="margin:3px 0;"><strong>No. Surat Hutang:</strong> ${escapeHtml(data.receivable?.receivable_number || '-')}</p>
+                  <p style="margin:3px 0;"><strong>Jatuh Tempo:</strong> <span style="color:#be123c;font-weight:800;">${escapeHtml(dueDateFormatted)}</span></p>
                   <p style="margin:3px 0;"><strong>Sisa Hutang:</strong> <strong>${fmtRp(remainingDebt)}</strong></p>
                   <p style="margin:8px 0 0;font-size:10px;color:#78350f;line-height:1.45;">
                     Barang diterima dalam kondisi baik dan diakui sebagai hutang dagang yang wajib dilunasi paling lambat pada tanggal jatuh tempo di atas.
@@ -218,10 +218,10 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
           <div class="summary">
             <div class="sum-row"><span>Subtotal</span><span>${fmtRp(data.subtotal)}</span></div>
             ${data.discount && data.discount > 0 ? `<div class="sum-row" style="color:#be123c;"><span>Diskon</span><span>-${fmtRp(data.discount)}</span></div>` : ''}
-            ${shouldShowTax ? `<div class="sum-row"><span>${data.tax_label || 'PPN'}</span><span>${fmtRp(data.tax)}</span></div>` : ''}
+            ${shouldShowTax ? `<div class="sum-row"><span>${escapeHtml(data.tax_label || 'PPN')}</span><span>${fmtRp(data.tax)}</span></div>` : ''}
             ${
               data.rounding && data.rounding !== 0
-                ? `<div class="sum-row"><span>${data.rounding_label || 'Pembulatan'}</span><span>${data.rounding < 0 ? '-' : ''}${fmtRp(Math.abs(data.rounding))}</span></div>`
+                ? `<div class="sum-row"><span>${escapeHtml(data.rounding_label || 'Pembulatan')}</span><span>${data.rounding < 0 ? '-' : ''}${fmtRp(Math.abs(data.rounding))}</span></div>`
                 : ''
             }
             <div class="sum-row sum-total"><span>GRAND TOTAL</span><span>${fmtRp(data.grand_total)}</span></div>
@@ -237,7 +237,7 @@ export function openDownloadableInvoiceA4(data: InvoiceA4Payload): void {
           </div>
           <div>
             <div class="sig-line"></div>
-            <div>Hormat Kami (${data.storeName})</div>
+            <div>Hormat Kami (${escapeHtml(data.storeName)})</div>
           </div>
         </div>
 

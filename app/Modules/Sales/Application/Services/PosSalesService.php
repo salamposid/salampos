@@ -1041,11 +1041,11 @@ class PosSalesService
         }
 
         $userRole = strtolower((string) (DB::table('users')->where('id', $userId)->value('role') ?? ''));
-        if (in_array($userRole, ['super_admin', 'owner', 'admin', 'supervisor'], true)) {
+        if ($userRole === 'super_admin') {
             return true;
         }
 
-        return DB::table('user_role_assignments')
+        $hasAssignment = DB::table('user_role_assignments')
             ->join('roles', 'user_role_assignments.role_id', '=', 'roles.id')
             ->where('user_role_assignments.tenant_id', $tenantId)
             ->where('user_role_assignments.user_id', $userId)
@@ -1055,6 +1055,17 @@ class PosSalesService
             })
             ->whereIn('roles.name', ['owner', 'admin', 'supervisor', 'manager'])
             ->exists();
+
+        if ($hasAssignment) {
+            return true;
+        }
+
+        $hasAnyAssignmentInTenant = DB::table('user_role_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $userId)
+            ->exists();
+
+        return !$hasAnyAssignmentInTenant && in_array($userRole, ['owner', 'admin', 'supervisor'], true);
     }
 
     /**
@@ -1144,7 +1155,10 @@ class PosSalesService
                 $baseQtyToRestore = (float) $item->quantity;
                 $soldUnitId = (int) ($item->unit_id ?? 0);
                 if ($soldUnitId > 0) {
-                    $baseUnitId = (int) (DB::table('product_variants')->where('id', $item->product_variant_id)->value('base_unit_id') ?? 0);
+                    $baseUnitId = (int) (DB::table('product_variants')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', $item->product_variant_id)
+                        ->value('base_unit_id') ?? 0);
                     if ($baseUnitId > 0 && $soldUnitId !== $baseUnitId) {
                         $conv = (float) (DB::table('product_unit_conversions')
                             ->where('tenant_id', $tenantId)
@@ -1178,7 +1192,7 @@ class PosSalesService
                 ->where('pa.allocatable_type', 'sale')
                 ->where('pa.allocatable_id', $sale->id)
                 ->where('p.status', 'completed')
-                ->select('p.id as payment_id', 'pa.amount', 'pm.is_cash')
+                ->select('p.id as payment_id', 'p.payment_method_id', 'pa.amount', 'pm.is_cash')
                 ->get();
 
             $glService = app(\App\Modules\Finance\Application\Services\GeneralLedgerService::class);
@@ -1223,12 +1237,58 @@ class PosSalesService
                     ->lockForUpdate()
                     ->first();
                 if ($shift) {
-                    $shift->total_sales_amount = max(0.0, (float) $shift->total_sales_amount - (float) $sale->grand_total);
+                    foreach ($allocations as $alloc) {
+                        $shiftPayment = CashierShiftPayment::withoutGlobalScopes()
+                            ->where('tenant_id', $tenantId)
+                            ->where('cashier_shift_id', $shift->id)
+                            ->where('payment_method_id', (int) $alloc->payment_method_id)
+                            ->lockForUpdate()
+                            ->first();
+                        if ($shiftPayment) {
+                            $shiftPayment->expected_amount = max(0.0, (float) $shiftPayment->expected_amount - (float) $alloc->amount);
+                            $shiftPayment->transaction_count = max(0, (int) $shiftPayment->transaction_count - 1);
+                            $shiftPayment->save();
+                        }
+                    }
+
                     if ($cashToReverse > 0.0001) {
+                        $shift->total_sales_amount = max(0.0, (float) $shift->total_sales_amount - $cashToReverse);
                         $shift->expected_cash = max(0.0, (float) $shift->expected_cash - $cashToReverse);
                     }
                     $shift->save();
                 }
+            }
+
+            // 2b. Kembalikan Store Credit & Poin Loyalitas pelanggan jika transaksi menggunakan saldo tersebut
+            $storeCreditToRestore = round((float) ($sale->store_credit_amount ?? 0.0), 4);
+            if ($storeCreditToRestore > 0.0001 && $sale->customer_id) {
+                $scCustomer = \App\Modules\CRM\Domain\Models\Customer::withoutGlobalScopes()
+                    ->where('tenant_id', $tenantId)
+                    ->where('id', $sale->customer_id)
+                    ->lockForUpdate()
+                    ->first();
+                if ($scCustomer) {
+                    $scBefore = round((float) ($scCustomer->store_credit_balance ?? 0.0), 4);
+                    $scAfter = round($scBefore + $storeCreditToRestore, 4);
+                    $scCustomer->update(['store_credit_balance' => $scAfter]);
+                    \App\Modules\CRM\Domain\Models\CustomerStoreCreditLedger::withoutGlobalScopes()->create([
+                        'tenant_id' => $tenantId,
+                        'customer_id' => $scCustomer->id,
+                        'transaction_type' => 'refund',
+                        'amount' => $storeCreditToRestore,
+                        'balance_before' => $scBefore,
+                        'balance_after' => $scAfter,
+                        'reference_type' => 'sale_void',
+                        'reference_id' => $sale->id,
+                        'idempotency_key' => "sale_void_sc_{$sale->id}",
+                        'created_by' => $userId,
+                        'notes' => "Pengembalian Store Credit Void {$sale->invoice_number}",
+                    ]);
+                }
+            }
+
+            if ($sale->customer_id) {
+                $this->loyaltyService->reversePointsForVoidedSale($tenantId, (int) $sale->customer_id, (int) $sale->id);
             }
 
             // 3. Batalkan piutang terbuka & balikkan alokasi pembayaran piutang (jika penjualan tempo)

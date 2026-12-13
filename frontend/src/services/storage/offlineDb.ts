@@ -11,6 +11,8 @@ export interface PosUnitConversion {
 
 export interface OfflineProduct {
   id?: number;
+  tenant_id?: number;
+  branch_id?: number;
   product_variant_id: number;
   product_id?: number;
   product_name: string;
@@ -68,6 +70,12 @@ export class SalamPosOfflineDatabase extends Dexie {
 
     this.version(2).stores({
       products: '++id, &product_variant_id, sku, barcode, category',
+      offlineSalesQueue: 'offline_sale_id, status, created_at, tenant_id, user_id, [tenant_id+user_id+status]',
+      cachedShift: 'id, shift_number, status',
+    });
+
+    this.version(3).stores({
+      products: '++id, product_variant_id, tenant_id, branch_id, [tenant_id+branch_id], sku, barcode, category',
       offlineSalesQueue: 'offline_sale_id, status, created_at, tenant_id, user_id, [tenant_id+user_id+status]',
       cachedShift: 'id, shift_number, status',
     });

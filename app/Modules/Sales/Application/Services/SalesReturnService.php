@@ -577,7 +577,7 @@ class SalesReturnService
     private function canProcessHistoricalReturn(User $user, int $tenantId, int $branchId): bool
     {
         $role = strtolower((string) $user->role);
-        if (in_array($role, ['super_admin', 'owner', 'admin', 'manager'], true)) {
+        if ($role === 'super_admin') {
             return true;
         }
 
@@ -589,7 +589,7 @@ class SalesReturnService
             return true;
         }
 
-        return DB::table('user_role_assignments as ura')
+        $hasRole = DB::table('user_role_assignments as ura')
             ->join('roles as r', 'r.id', '=', 'ura.role_id')
             ->where('ura.tenant_id', $tenantId)
             ->where('ura.user_id', $user->id)
@@ -597,7 +597,17 @@ class SalesReturnService
                 $q->whereNull('ura.branch_id')
                     ->orWhere('ura.branch_id', $branchId);
             })
-            ->whereIn(DB::raw('LOWER(r.name)'), ['owner', 'admin', 'manager', 'supervisor'])
+            ->whereIn('r.name', ['owner', 'admin', 'manager'])
             ->exists();
+        if ($hasRole) {
+            return true;
+        }
+
+        $hasAnyAssignment = DB::table('user_role_assignments')
+            ->where('tenant_id', $tenantId)
+            ->where('user_id', $user->id)
+            ->exists();
+
+        return !$hasAnyAssignment && in_array($role, ['owner', 'admin', 'manager'], true);
     }
 }

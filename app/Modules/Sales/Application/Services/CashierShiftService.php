@@ -298,7 +298,7 @@ class CashierShiftService
             return;
         }
 
-        $isSupervisor = in_array(strtolower((string) $user->role), ['super_admin', 'owner', 'admin', 'supervisor'], true)
+        $isSupervisor = strtolower((string) $user->role) === 'super_admin'
             || DB::table('tenants')->where('id', $tenantId)->where('owner_user_id', $userId)->exists()
             || DB::table('user_role_assignments as ura')
                 ->join('roles as r', 'r.id', '=', 'ura.role_id')
@@ -306,6 +306,14 @@ class CashierShiftService
                 ->where('ura.user_id', $userId)
                 ->whereIn('r.name', ['owner', 'admin', 'supervisor', 'manager'])
                 ->exists();
+
+        if (!$isSupervisor) {
+            $hasAnyAssignment = DB::table('user_role_assignments')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $userId)
+                ->exists();
+            $isSupervisor = !$hasAnyAssignment && in_array(strtolower((string) $user->role), ['owner', 'admin', 'supervisor'], true);
+        }
 
         if (!$isSupervisor) {
             throw new \Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException(

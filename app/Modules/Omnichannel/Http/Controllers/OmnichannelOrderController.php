@@ -99,11 +99,25 @@ class OmnichannelOrderController extends Controller
      */
     public function createOrder(Request $request): JsonResponse
     {
-        $user = $request->user();
+        $tenantId = $this->resolveTenantId($request);
         $validated = $request->validate([
-            'online_store_id' => 'sometimes|nullable|integer',
-            'warehouse_id' => 'required|integer',
-            'customer_id' => 'sometimes|nullable|integer',
+            'online_store_id' => [
+                'sometimes',
+                'nullable',
+                'integer',
+                Rule::exists('online_stores', 'id')->where('tenant_id', $tenantId),
+            ],
+            'warehouse_id' => [
+                'required',
+                'integer',
+                Rule::exists('warehouses', 'id')->where('tenant_id', $tenantId),
+            ],
+            'customer_id' => [
+                'sometimes',
+                'nullable',
+                'integer',
+                Rule::exists('customers', 'id')->where('tenant_id', $tenantId),
+            ],
             'customer_name' => 'required|string|max:150',
             'customer_phone' => 'sometimes|nullable|string',
             'customer_email' => 'sometimes|nullable|email',
@@ -113,7 +127,11 @@ class OmnichannelOrderController extends Controller
             'shipping_cost' => 'sometimes|numeric|min:0',
             'payment_method' => 'sometimes|string',
             'items' => 'required|array|min:1',
-            'items.*.product_variant_id' => 'required|integer',
+            'items.*.product_variant_id' => [
+                'required',
+                'integer',
+                Rule::exists('product_variants', 'id')->where('tenant_id', $tenantId),
+            ],
             'items.*.quantity' => 'required|numeric|gt:0',
             'items.*.unit_price' => 'required|numeric|min:0',
             'items.*.discount_amount' => 'sometimes|numeric|min:0',
@@ -121,7 +139,7 @@ class OmnichannelOrderController extends Controller
         ]);
 
         $payload = array_merge($validated, [
-            'tenant_id' => $user->tenant_id,
+            'tenant_id' => $tenantId,
         ]);
 
         $order = $this->orderService->createOnlineOrder($payload);

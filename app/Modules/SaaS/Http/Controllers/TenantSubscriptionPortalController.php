@@ -3,6 +3,7 @@
 namespace App\Modules\SaaS\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Core\Authorization\PermissionService;
 use App\Http\Controllers\Controller;
 use App\Modules\Platform\Application\Services\SubscriptionBillingService;
 use App\Modules\SaaS\Application\Services\TenantEntitlementService;
@@ -24,8 +25,7 @@ class TenantSubscriptionPortalController extends Controller
 
     private function ensureBillingAccess(Request $request): ?JsonResponse
     {
-        $role = strtolower((string) ($request->user()?->role ?? ''));
-        if (!in_array($role, ['owner', 'admin', 'super_admin'], true)) {
+        if (!PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin'])) {
             return ApiResponse::error(
                 title: 'Akses Ditolak',
                 message: 'Hanya Owner atau Admin Toko yang memiliki izin mengelola langganan dan add-on.',

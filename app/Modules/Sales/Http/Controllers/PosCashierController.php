@@ -500,14 +500,8 @@ class PosCashierController extends Controller
         $allowedBranchIds = $user ? $user->accessibleBranchIds($tenantId) : null;
 
         $isSupervisorOrAbove = $user && (
-            in_array(strtolower((string) $user->role), ['super_admin', 'owner', 'admin', 'supervisor', 'manager', 'platform_support', 'platform_finance'], true)
-            || DB::table('tenants')->where('id', $tenantId)->where('owner_user_id', $user->id)->exists()
-            || DB::table('user_role_assignments as ura')
-                ->join('roles as r', 'r.id', '=', 'ura.role_id')
-                ->where('ura.tenant_id', $tenantId)
-                ->where('ura.user_id', $user->id)
-                ->whereIn('r.name', ['owner', 'admin', 'supervisor', 'manager'])
-                ->exists()
+            in_array(strtolower((string) $user->role), ['super_admin', 'platform_support', 'platform_finance'], true)
+            || \App\Core\Authorization\PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin', 'supervisor', 'manager'], $tenantId)
         );
 
         $appTz = (string) config('app.timezone', 'Asia/Jakarta');

@@ -6,6 +6,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\URL;
 use Laravel\Sanctum\HasApiTokens;
 
 class User extends Authenticatable
@@ -60,7 +61,14 @@ class User extends Authenticatable
             return (string) $this->avatar_path;
         }
         $prefix = rtrim($baseUrl, '/');
-        return $prefix . "/api/v2/auth/avatar/{$this->id}?v=" . substr(md5((string) $this->avatar_path), 0, 8);
+        $signedPath = URL::temporarySignedRoute(
+            'api.v2.auth.avatar',
+            now()->addDays(7),
+            ['id' => $this->id, 'v' => substr(md5((string) $this->avatar_path), 0, 8)],
+            false
+        );
+
+        return $prefix . $signedPath;
     }
 
     /**
@@ -155,6 +163,24 @@ class User extends Authenticatable
      * - Pengguna lain hanya berhak mengakses cabang yang terdaftar di user_branch_access
      *   (default-deny: tanpa entri user_branch_access, akses cabang ditolak).
      */
+    protected function isTenantOwnerForTenant(int $tenantId): bool
+    {
+        if (\Illuminate\Support\Facades\DB::table('tenants')->where('id', $tenantId)->where('owner_user_id', $this->id)->exists()) {
+            return true;
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('user_role_assignments') && \Illuminate\Support\Facades\Schema::hasTable('roles')) {
+            return \Illuminate\Support\Facades\DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $tenantId)
+                ->where('ura.user_id', $this->id)
+                ->whereRaw("LOWER(r.name) = 'owner'")
+                ->exists();
+        }
+
+        return false;
+    }
+
     public function canAccessBranch(int $branchId, ?int $expectedTenantId = null): bool
     {
         if ($branchId <= 0) {
@@ -189,11 +215,7 @@ class User extends Authenticatable
             return $this->branchAccessCache[$cacheKey] = false;
         }
 
-        $isOwner = $role === 'owner'
-            || \Illuminate\Support\Facades\DB::table('tenants')
-                ->where('id', $branchTenantId)
-                ->where('owner_user_id', $this->id)
-                ->exists();
+        $isOwner = $this->isTenantOwnerForTenant($branchTenantId);
 
         if ($isOwner) {
             return $this->branchAccessCache[$cacheKey] = true;
@@ -233,11 +255,7 @@ class User extends Authenticatable
             return [];
         }
 
-        $isOwner = $role === 'owner'
-            || \Illuminate\Support\Facades\DB::table('tenants')
-                ->where('id', $tenantId)
-                ->where('owner_user_id', $this->id)
-                ->exists();
+        $isOwner = $this->isTenantOwnerForTenant($tenantId);
 
         if ($isOwner) {
             return null;
@@ -297,14 +315,9 @@ class User extends Authenticatable
             return false;
         }
 
-        $isOwner = $isSuperAdmin
-            || $role === 'owner'
-            || \Illuminate\Support\Facades\DB::table('tenants')
-                ->where('id', $whTenantId)
-                ->where('owner_user_id', $this->id)
-                ->exists()
-            || app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
-                ->canAccessDemoTenant($this, $whTenantId);
+        $isOwner = $isSuperAdmin || $this->isTenantOwnerForTenant($whTenantId);
+        $isDemoAccess = app(\App\Modules\Platform\Application\Services\PlatformDemoAccessService::class)
+            ->canAccessDemoTenant($this, $whTenantId);
 
         if ($branchId !== null && $branchId > 0) {
             if (!$this->canAccessBranch($branchId, $whTenantId)) {
@@ -325,7 +338,7 @@ class User extends Authenticatable
                 return false;
             }
 
-            if ($isOwner) {
+            if ($isOwner || $isDemoAccess) {
                 return true;
             }
 
@@ -336,7 +349,7 @@ class User extends Authenticatable
                 ->exists();
         }
 
-        if ($isOwner) {
+        if ($isOwner || $isDemoAccess) {
             return true;
         }
 

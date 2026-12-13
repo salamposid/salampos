@@ -581,10 +581,22 @@ class ProductCatalogController
                 $warehouse,
                 &$storedImagePath
             ) {
+                $brandId = null;
+                if (!empty($validated['brand_id'])) {
+                    $brandExists = DB::table('brands')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', (int) $validated['brand_id'])
+                        ->exists();
+                    if (!$brandExists) {
+                        abort(422, 'Merek produk tidak ditemukan pada toko ini.');
+                    }
+                    $brandId = (int) $validated['brand_id'];
+                }
+
                 $product = Product::withoutGlobalScopes()->create([
                     'tenant_id' => $tenantId,
                     'product_category_id' => $categoryId,
-                    'brand_id' => $validated['brand_id'] ?? null,
+                    'brand_id' => $brandId,
                     'product_code' => $productCode,
                     'product_name' => trim((string) $validated['product_name']),
                     'slug' => Str::slug((string) $validated['product_name']) . '-' . strtolower(Str::random(4)),
@@ -914,8 +926,25 @@ class ProductCatalogController
      * Tampilkan gambar produk publik
      * GET /api/v2/catalog/products/{id}/image
      */
-    public function showImage(int $id): \Symfony\Component\HttpFoundation\BinaryFileResponse
+    public function showImage(Request $request, int $id): \Symfony\Component\HttpFoundation\BinaryFileResponse
     {
+        $product = DB::table('products')->where('id', $id)->first(['id', 'tenant_id', 'is_active']);
+        if (!$product) {
+            abort(404, 'Produk tidak ditemukan.');
+        }
+
+        $hasValidSignature = $request->hasValidSignature(false);
+        $authUser = auth('sanctum')->user();
+        $isAuthorizedTenantUser = $authUser instanceof User && $authUser->canAccessTenant((int) $product->tenant_id);
+        $isPublishedStorefrontProduct = (bool) $product->is_active && DB::table('online_stores')
+            ->where('tenant_id', (int) $product->tenant_id)
+            ->where('is_published', true)
+            ->exists();
+
+        if (!$hasValidSignature && !$isAuthorizedTenantUser && !$isPublishedStorefrontProduct) {
+            abort(403, 'Akses gambar produk ditolak.');
+        }
+
         $media = DB::table('product_media')
             ->where('product_id', $id)
             ->where('media_type', 'image')
@@ -928,7 +957,7 @@ class ProductCatalogController
         }
 
         return response()->file(Storage::disk('public')->path($media->file_path), [
-            'Cache-Control' => 'public, max-age=86400',
+            'Cache-Control' => $isPublishedStorefrontProduct ? 'public, max-age=86400' : 'private, max-age=86400',
         ]);
     }
 
@@ -1424,6 +1453,20 @@ class ProductCatalogController
                     ->exists();
                 if ($catValid) {
                     $productUpdates['product_category_id'] = (int) $validated['product_category_id'];
+                }
+            }
+            if (array_key_exists('brand_id', $validated)) {
+                if (empty($validated['brand_id'])) {
+                    $productUpdates['brand_id'] = null;
+                } else {
+                    $brandValid = DB::table('brands')
+                        ->where('tenant_id', $tenantId)
+                        ->where('id', (int) $validated['brand_id'])
+                        ->exists();
+                    if (!$brandValid) {
+                        abort(422, 'Merek produk tidak ditemukan pada toko ini.');
+                    }
+                    $productUpdates['brand_id'] = (int) $validated['brand_id'];
                 }
             }
             if (array_key_exists('brand_id', $validated)) {

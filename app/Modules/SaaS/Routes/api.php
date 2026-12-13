@@ -29,9 +29,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/support-tickets', [TenantSupportTicketController::class, 'index']);
     Route::post('/support-tickets', [TenantSupportTicketController::class, 'store']);
     Route::get('/subscription-plans', [StoreSettingsController::class, 'subscriptionPlans']);
-    Route::get('/subscription-portal/overview', [TenantSubscriptionPortalController::class, 'overview']);
-    Route::get('/subscription-portal/addons', [TenantSubscriptionPortalController::class, 'addons']);
-    Route::post('/subscription-portal/addons/quote', [TenantSubscriptionPortalController::class, 'quoteAddonPurchase']);
+    Route::get('/subscription-portal/overview', [TenantSubscriptionPortalController::class, 'overview'])->middleware('role:owner,admin');
+    Route::get('/subscription-portal/addons', [TenantSubscriptionPortalController::class, 'addons'])->middleware('role:owner,admin');
+    Route::post('/subscription-portal/addons/quote', [TenantSubscriptionPortalController::class, 'quoteAddonPurchase'])->middleware('role:owner,admin');
     Route::post('/subscription-requests', [StoreSettingsController::class, 'requestSubscriptionChange'])->middleware('role:owner,admin');
     Route::get('/invoices', [PlatformBillingController::class, 'tenantInvoices']);
     Route::post('/invoices', [PlatformBillingController::class, 'tenantCreateInvoice'])->middleware('role:owner,admin');

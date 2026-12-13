@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient } from '../services/api/apiClient';
-import { offlineDb } from '../services/storage/offlineDb';
+import { syncService } from '../services/api/syncService';
 
 export type NotificationCategory = 'persediaan' | 'transaksi' | 'sistem';
 
@@ -30,11 +30,7 @@ export function useNotifications(enabled = true) {
     if (!enabled) return;
     setIsLoading(true);
     try {
-      const pendingOffline = await offlineDb.offlineSalesQueue
-        .where('status')
-        .anyOf(['pending', 'syncing', 'failed'])
-        .count()
-        .catch(() => 0);
+      const pendingOffline = await syncService.getPendingCount().catch(() => 0);
       setOfflinePendingCount(pendingOffline);
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {

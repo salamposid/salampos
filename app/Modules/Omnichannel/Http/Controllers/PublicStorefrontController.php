@@ -121,7 +121,7 @@ class PublicStorefrontController extends Controller
                 'p.image_url',
                 'pv.variant_name',
                 'pv.sku',
-                DB::raw('GREATEST(0, CAST(COALESCE(ib.available_qty, 0) AS SIGNED)) as stock_available'),
+                DB::raw('COALESCE(ib.available_qty, 0) as stock_available'),
                 DB::raw("COALESCE(pc.name, 'Umum') as category"),
                 DB::raw("COALESCE(u.unit_symbol, 'PCS') as unit_symbol")
             )
@@ -129,6 +129,7 @@ class PublicStorefrontController extends Controller
             ->get()
             ->unique('product_variant_id')
             ->map(function ($item) use ($store, $warehouseBranchId, $salesChannelId) {
+                $item->stock_available = max(0.0, (float) $item->stock_available);
                 $resolved = $this->pricingEngine->resolvePrice(
                     tenantId: (int) $store->tenant_id,
                     productVariantId: (int) $item->product_variant_id,

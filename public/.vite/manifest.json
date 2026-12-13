@@ -17,66 +17,66 @@
       "assets/umkm_storefront_owner_1796525859197-DY9l_cDk.jpg"
     ]
   },
-  "_DataImportExportModal-VaX1wCsF.js": {
-    "file": "assets/DataImportExportModal-VaX1wCsF.js",
+  "_DataImportExportModal-BStiCjOP.js": {
+    "file": "assets/DataImportExportModal-BStiCjOP.js",
     "name": "DataImportExportModal",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_file-spreadsheet-BUpFKdAS.js",
       "_upload-BfmYn-iq.js",
-      "_OfflineBanner-Be5prQhY.js"
+      "_OfflineBanner-Crx9pQ9o.js"
     ]
   },
-  "_ExportReportModal-BNRfWUO-.js": {
-    "file": "assets/ExportReportModal-BNRfWUO-.js",
+  "_ExportReportModal-DuMJhGeZ.js": {
+    "file": "assets/ExportReportModal-DuMJhGeZ.js",
     "name": "ExportReportModal",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_dashboardService-Cu5hm9dd.js",
+      "_dashboardService-B9w06lW7.js",
       "_file-spreadsheet-BUpFKdAS.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_trending-up-Wc05wQgM.js",
       "index.html",
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
-  "_IonicCameraScannerModal-DLfjpjuX.js": {
-    "file": "assets/IonicCameraScannerModal-DLfjpjuX.js",
+  "_IonicCameraScannerModal-Smc0XU-P.js": {
+    "file": "assets/IonicCameraScannerModal-Smc0XU-P.js",
     "name": "IonicCameraScannerModal",
     "imports": [
       "index.html",
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js"
     ],
     "dynamicImports": [
       "node_modules/html5-qrcode/esm/index.js"
     ]
   },
-  "_OfflineBanner-Be5prQhY.js": {
-    "file": "assets/OfflineBanner-Be5prQhY.js",
+  "_OfflineBanner-Crx9pQ9o.js": {
+    "file": "assets/OfflineBanner-Crx9pQ9o.js",
     "name": "OfflineBanner",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js"
     ]
   },
-  "_PaymentProofVerificationModal-BYQdBtcM.js": {
-    "file": "assets/PaymentProofVerificationModal-BYQdBtcM.js",
+  "_PaymentProofVerificationModal-CER3ouee.js": {
+    "file": "assets/PaymentProofVerificationModal-CER3ouee.js",
     "name": "PaymentProofVerificationModal",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_circle-x-D3jpmFYI.js",
       "_pencil-FNKJ-e4t.js",
       "_trash-2-BDR1WlkD.js",
       "_dollar-sign-f3twB9Rg.js",
       "_browser-CjSdxGTc.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_trending-up-Wc05wQgM.js",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_wifi-C_aehv98.js",
       "_external-link-JowxOmdN.js",
       "_save-CTf3p_AL.js",
@@ -86,25 +86,25 @@
       "_image-plus-BWUOUWZu.js"
     ]
   },
-  "_QuickAddStockModal-ClU7EQdg.js": {
-    "file": "assets/QuickAddStockModal-ClU7EQdg.js",
+  "_QuickAddStockModal-B9-8FlTN.js": {
+    "file": "assets/QuickAddStockModal-B9-8FlTN.js",
     "name": "QuickAddStockModal",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_inventoryService-BMbbspSW.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_inventoryService-BSZPdcTk.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_package-plus-DybkmnRa.js",
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
-  "_QuickPurchaseHistorySection-fTwelMs0.js": {
-    "file": "assets/QuickPurchaseHistorySection-fTwelMs0.js",
+  "_QuickPurchaseHistorySection-Cm2uITl9.js": {
+    "file": "assets/QuickPurchaseHistorySection-Cm2uITl9.js",
     "name": "QuickPurchaseHistorySection",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_procurementService-BhVNZG5N.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_procurementService-CJEv3zrp.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "index.html",
       "_wifi-C_aehv98.js",
       "_rotate-ccw-BlxgE01j.js",
@@ -118,13 +118,13 @@
     "file": "assets/StoreTemplateRenderer-Dhht-JSF.css",
     "src": "_StoreTemplateRenderer-!~{00$}~.js"
   },
-  "_StoreTemplateRenderer-BgKsavDX.js": {
-    "file": "assets/StoreTemplateRenderer-BgKsavDX.js",
+  "_StoreTemplateRenderer-C3ARWHkI.js": {
+    "file": "assets/StoreTemplateRenderer-C3ARWHkI.js",
     "name": "StoreTemplateRenderer",
     "imports": [
       "_x-hS3jtE_A.js",
       "_minus-B_zGye1Q.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_shopping-cart--xn6MeD4.js",
       "_trash-2-BDR1WlkD.js",
       "_copy--0rBxWWa.js",
@@ -136,14 +136,14 @@
       "assets/StoreTemplateRenderer-Dhht-JSF.css"
     ]
   },
-  "_TableSelectModal-CTBUftJ4.js": {
-    "file": "assets/TableSelectModal-CTBUftJ4.js",
+  "_TableSelectModal-BIKKw46H.js": {
+    "file": "assets/TableSelectModal-BIKKw46H.js",
     "name": "TableSelectModal",
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_shopping-cart--xn6MeD4.js",
       "_sliders-horizontal-mHgC4dhx.js",
       "_chevron-up-BaAryLF5.js",
@@ -153,7 +153,7 @@
       "_message-square-BiQBnHL_.js",
       "_user-check-MwASIbTY.js",
       "_minus-B_zGye1Q.js",
-      "_crmService-DEdJl_fA.js",
+      "_crmService-CFufm0KE.js",
       "_phoneNumber-7uFeQFKm.js",
       "_dollar-sign-f3twB9Rg.js",
       "_play-BeTAJ5fJ.js",
@@ -248,18 +248,18 @@
       "_x-hS3jtE_A.js"
     ]
   },
-  "_crmService-DEdJl_fA.js": {
-    "file": "assets/crmService-DEdJl_fA.js",
+  "_crmService-CFufm0KE.js": {
+    "file": "assets/crmService-CFufm0KE.js",
     "name": "crmService",
     "imports": [
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
-  "_dashboardService-Cu5hm9dd.js": {
-    "file": "assets/dashboardService-Cu5hm9dd.js",
+  "_dashboardService-B9w06lW7.js": {
+    "file": "assets/dashboardService-B9w06lW7.js",
     "name": "dashboardService",
     "imports": [
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
   "_database-backup-5Hjb6L7u.js": {
@@ -315,8 +315,8 @@
     "file": "assets/index-CPLrnLnv.js",
     "name": "index"
   },
-  "_index-CgSpZJWQ.js": {
-    "file": "assets/index-CgSpZJWQ.js",
+  "_index-S_vG30cK.js": {
+    "file": "assets/index-S_vG30cK.js",
     "name": "index",
     "imports": [
       "_x-hS3jtE_A.js",
@@ -332,11 +332,11 @@
       "node_modules/@ionic/core/components/p-CfLk71JL.js"
     ]
   },
-  "_inventoryService-BMbbspSW.js": {
-    "file": "assets/inventoryService-BMbbspSW.js",
+  "_inventoryService-BSZPdcTk.js": {
+    "file": "assets/inventoryService-BSZPdcTk.js",
     "name": "inventoryService",
     "imports": [
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
   "_layout-template-0CiI8zgX.js": {
@@ -381,8 +381,8 @@
       "_x-hS3jtE_A.js"
     ]
   },
-  "_omnichannelService-D_DqonC_.js": {
-    "file": "assets/omnichannelService-D_DqonC_.js",
+  "_omnichannelService-i30LGHZh.js": {
+    "file": "assets/omnichannelService-i30LGHZh.js",
     "name": "omnichannelService",
     "imports": [
       "_x-hS3jtE_A.js"
@@ -434,11 +434,11 @@
       "_x-hS3jtE_A.js"
     ]
   },
-  "_procurementService-BhVNZG5N.js": {
-    "file": "assets/procurementService-BhVNZG5N.js",
+  "_procurementService-CJEv3zrp.js": {
+    "file": "assets/procurementService-CJEv3zrp.js",
     "name": "procurementService",
     "imports": [
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
   "_rotate-ccw-BlxgE01j.js": {
@@ -553,11 +553,11 @@
       "_x-hS3jtE_A.js"
     ]
   },
-  "_userProfile-wkKToOzF.js": {
-    "file": "assets/userProfile-wkKToOzF.js",
+  "_userProfile-C6OoRFKA.js": {
+    "file": "assets/userProfile-C6OoRFKA.js",
     "name": "userProfile",
     "imports": [
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
   "_utensils-crossed-r5gbQndy.js": {
@@ -600,14 +600,14 @@
     ]
   },
   "console.html": {
-    "file": "assets/console-DzJCt2ZL.js",
+    "file": "assets/console-BsD6pBYp.js",
     "name": "console",
     "src": "console.html",
     "isEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "src/features/platform/PlatformAdminLayout.tsx",
       "src/features/platform/PlatformDashboardScreen.tsx",
       "src/features/platform/TenantDirectoryScreen.tsx",
@@ -663,21 +663,21 @@
       "_arrow-up-Cav_ox51.js",
       "_tablet-DxLHquAC.js",
       "_smartphone-DSiS4Qy5.js",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_shopping-cart--xn6MeD4.js",
       "_message-circle-DL5hfOGi.js",
       "_sliders-horizontal-mHgC4dhx.js"
     ]
   },
   "index.html": {
-    "file": "assets/main-_86JtmKV.js",
+    "file": "assets/main-FuZGE0nR.js",
     "name": "main",
     "src": "index.html",
     "isEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ],
@@ -752,121 +752,121 @@
     ]
   },
   "node_modules/@capacitor/app/dist/esm/web.js": {
-    "file": "assets/web-B3ScZRfX.js",
+    "file": "assets/web-FruK_H5w.js",
     "name": "web",
     "src": "node_modules/@capacitor/app/dist/esm/web.js",
     "isDynamicEntry": true,
     "imports": [
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_x-hS3jtE_A.js"
     ]
   },
   "node_modules/@capacitor/network/dist/esm/web.js": {
-    "file": "assets/web-VA1n9TH8.js",
+    "file": "assets/web-B_jRFFg0.js",
     "name": "web",
     "src": "node_modules/@capacitor/network/dist/esm/web.js",
     "isDynamicEntry": true,
     "imports": [
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_x-hS3jtE_A.js"
     ]
   },
   "node_modules/@capacitor/splash-screen/dist/esm/web.js": {
-    "file": "assets/web-Dw9IsFjI.js",
+    "file": "assets/web-7QSsrQTt.js",
     "name": "web",
     "src": "node_modules/@capacitor/splash-screen/dist/esm/web.js",
     "isDynamicEntry": true,
     "imports": [
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_x-hS3jtE_A.js"
     ]
   },
   "node_modules/@ionic/core/components/p-BnUNNOyH.js": {
-    "file": "assets/p-BnUNNOyH-DUxn3lVg.js",
+    "file": "assets/p-BnUNNOyH-hK5dblp3.js",
     "name": "p-BnUNNOyH",
     "src": "node_modules/@ionic/core/components/p-BnUNNOyH.js",
     "isDynamicEntry": true,
     "imports": [
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_x-hS3jtE_A.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "node_modules/@ionic/core/components/p-CfLk71JL.js": {
-    "file": "assets/p-CfLk71JL-CbfqGddo.js",
+    "file": "assets/p-CfLk71JL-Cgz5F6w8.js",
     "name": "p-CfLk71JL",
     "src": "node_modules/@ionic/core/components/p-CfLk71JL.js",
     "isDynamicEntry": true,
     "imports": [
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_x-hS3jtE_A.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "node_modules/@ionic/core/components/p-Cu01MUCq.js": {
-    "file": "assets/p-Cu01MUCq-C3fHgguG.js",
+    "file": "assets/p-Cu01MUCq-LNOfTHuQ.js",
     "name": "p-Cu01MUCq",
     "src": "node_modules/@ionic/core/components/p-Cu01MUCq.js",
     "isDynamicEntry": true,
     "imports": [
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_x-hS3jtE_A.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "node_modules/@ionic/core/components/p-DgfX_kGQ.js": {
-    "file": "assets/p-DgfX_kGQ-dPzAYqu8.js",
+    "file": "assets/p-DgfX_kGQ-sXbqPpJq.js",
     "name": "p-DgfX_kGQ",
     "src": "node_modules/@ionic/core/components/p-DgfX_kGQ.js",
     "isDynamicEntry": true,
     "imports": [
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_x-hS3jtE_A.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "node_modules/@ionic/core/components/p-DiBxeQ_C.js": {
-    "file": "assets/p-DiBxeQ_C-DOmxgR31.js",
+    "file": "assets/p-DiBxeQ_C-BMWHBZ0G.js",
     "name": "p-DiBxeQ_C",
     "src": "node_modules/@ionic/core/components/p-DiBxeQ_C.js",
     "isDynamicEntry": true,
     "imports": [
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_x-hS3jtE_A.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "node_modules/@ionic/core/components/p-DrgfyMDJ.js": {
-    "file": "assets/p-DrgfyMDJ-BpnrkY44.js",
+    "file": "assets/p-DrgfyMDJ-CS1KG3i8.js",
     "name": "p-DrgfyMDJ",
     "src": "node_modules/@ionic/core/components/p-DrgfyMDJ.js",
     "isDynamicEntry": true,
     "imports": [
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_x-hS3jtE_A.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
@@ -881,18 +881,18 @@
     ]
   },
   "src/components/ionic/IonicShell.tsx": {
-    "file": "assets/IonicShell-B-YlFN1g.js",
+    "file": "assets/IonicShell-BCfVGROv.js",
     "name": "IonicShell",
     "src": "src/components/ionic/IonicShell.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js",
       "index.html",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_userProfile-wkKToOzF.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_userProfile-C6OoRFKA.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ],
@@ -901,17 +901,17 @@
     ]
   },
   "src/features/catalog/CatalogManagementScreen.tsx": {
-    "file": "assets/CatalogManagementScreen-CoC93Kx6.js",
+    "file": "assets/CatalogManagementScreen-fPgCBXKk.js",
     "name": "CatalogManagementScreen",
     "src": "src/features/catalog/CatalogManagementScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_QuickAddStockModal-ClU7EQdg.js",
-      "_DataImportExportModal-VaX1wCsF.js",
+      "_QuickAddStockModal-B9-8FlTN.js",
+      "_DataImportExportModal-BStiCjOP.js",
       "_upload-BfmYn-iq.js",
       "_trash-2-BDR1WlkD.js",
       "_list-B_vjNCUu.js",
@@ -926,37 +926,37 @@
       "_chevron-up-BaAryLF5.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js",
-      "_inventoryService-BMbbspSW.js"
+      "_inventoryService-BSZPdcTk.js"
     ]
   },
   "src/features/catalog/ionic/IonicCatalogView.tsx": {
-    "file": "assets/IonicCatalogView-B7Of2JFi.js",
+    "file": "assets/IonicCatalogView-Db7TPIFB.js",
     "name": "IonicCatalogView",
     "src": "src/features/catalog/ionic/IonicCatalogView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_IonicCameraScannerModal-DLfjpjuX.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_IonicCameraScannerModal-Smc0XU-P.js",
       "index.html",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "src/features/crm/CustomerCrmScreen.tsx": {
-    "file": "assets/CustomerCrmScreen-Bm8CC-_p.js",
+    "file": "assets/CustomerCrmScreen-BOoX73FG.js",
     "name": "CustomerCrmScreen",
     "src": "src/features/crm/CustomerCrmScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_crmService-DEdJl_fA.js",
+      "_crmService-CFufm0KE.js",
       "_phoneNumber-7uFeQFKm.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_rotate-ccw-BlxgE01j.js",
       "_user-check-MwASIbTY.js",
@@ -968,7 +968,7 @@
       "_external-link-JowxOmdN.js",
       "_message-circle-DL5hfOGi.js",
       "_send-VDkMh62B.js",
-      "_DataImportExportModal-VaX1wCsF.js",
+      "_DataImportExportModal-BStiCjOP.js",
       "_file-spreadsheet-BUpFKdAS.js",
       "_user-plus-Cu3_Rngo.js",
       "_settings-CW9H9G7p.js",
@@ -978,45 +978,45 @@
     ]
   },
   "src/features/crm/PublicResellerRegisterPage.tsx": {
-    "file": "assets/PublicResellerRegisterPage-C76mAgNA.js",
+    "file": "assets/PublicResellerRegisterPage-BizzPK7W.js",
     "name": "PublicResellerRegisterPage",
     "src": "src/features/crm/PublicResellerRegisterPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_crmService-DEdJl_fA.js",
+      "_crmService-CFufm0KE.js",
       "_phoneNumber-7uFeQFKm.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_user-check-MwASIbTY.js",
       "_camera-D3jdFBju.js",
       "_upload-BfmYn-iq.js"
     ]
   },
   "src/features/crm/ionic/IonicCustomerCrmView.tsx": {
-    "file": "assets/IonicCustomerCrmView-NOPoGQad.js",
+    "file": "assets/IonicCustomerCrmView-ROx2IwL-.js",
     "name": "IonicCustomerCrmView",
     "src": "src/features/crm/ionic/IonicCustomerCrmView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
-      "_crmService-DEdJl_fA.js",
+      "_index-S_vG30cK.js",
+      "_crmService-CFufm0KE.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "src/features/finance/FinanceAccountingScreen.tsx": {
-    "file": "assets/FinanceAccountingScreen-DbYqah0z.js",
+    "file": "assets/FinanceAccountingScreen-Bdxu7qJb.js",
     "name": "FinanceAccountingScreen",
     "src": "src/features/finance/FinanceAccountingScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "index.html",
       "_book-open-BMdMlQUY.js",
       "_file-spreadsheet-BUpFKdAS.js",
@@ -1026,18 +1026,18 @@
     ]
   },
   "src/features/inventory/InventoryScreen.tsx": {
-    "file": "assets/InventoryScreen-BDAEde4S.js",
+    "file": "assets/InventoryScreen-D_j9vii1.js",
     "name": "InventoryScreen",
     "src": "src/features/inventory/InventoryScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_inventoryService-BMbbspSW.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_inventoryService-BSZPdcTk.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_QuickAddStockModal-ClU7EQdg.js",
-      "_QuickPurchaseHistorySection-fTwelMs0.js",
+      "_QuickAddStockModal-B9-8FlTN.js",
+      "_QuickPurchaseHistorySection-Cm2uITl9.js",
       "_package-plus-DybkmnRa.js",
       "_arrow-right-left-BcMdABfv.js",
       "_check-check-B6632IzI.js",
@@ -1046,7 +1046,7 @@
       "_chevron-up-BaAryLF5.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js",
-      "_procurementService-BhVNZG5N.js",
+      "_procurementService-CJEv3zrp.js",
       "_rotate-ccw-BlxgE01j.js",
       "_warehouse-CcFK1gwc.js",
       "_calendar-BeSTONBh.js",
@@ -1054,39 +1054,39 @@
     ]
   },
   "src/features/inventory/ionic/IonicInventoryView.tsx": {
-    "file": "assets/IonicInventoryView-anHYazQJ.js",
+    "file": "assets/IonicInventoryView-e-bE2QxJ.js",
     "name": "IonicInventoryView",
     "src": "src/features/inventory/ionic/IonicInventoryView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
-      "_inventoryService-BMbbspSW.js",
+      "_index-S_vG30cK.js",
+      "_inventoryService-BSZPdcTk.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "src/features/omnichannel/OmnichannelScreen.tsx": {
-    "file": "assets/OmnichannelScreen-DFL8NRxv.js",
+    "file": "assets/OmnichannelScreen-CiKaRtu7.js",
     "name": "OmnichannelScreen",
     "src": "src/features/omnichannel/OmnichannelScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_PaymentProofVerificationModal-BYQdBtcM.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_inventoryService-BMbbspSW.js",
+      "_PaymentProofVerificationModal-CER3ouee.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_inventoryService-BSZPdcTk.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_external-link-JowxOmdN.js",
       "_layout-template-0CiI8zgX.js",
       "_settings-CW9H9G7p.js",
       "_wifi-C_aehv98.js",
       "_package-check-UvoZIbaU.js",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_smartphone-DSiS4Qy5.js",
       "_trash-2-BDR1WlkD.js",
       "_circle-x-D3jpmFYI.js",
@@ -1107,14 +1107,14 @@
     ]
   },
   "src/features/omnichannel/PublicStorefrontPage.tsx": {
-    "file": "assets/PublicStorefrontPage-KtbgsMSw.js",
+    "file": "assets/PublicStorefrontPage-B3xAWcyV.js",
     "name": "PublicStorefrontPage",
     "src": "src/features/omnichannel/PublicStorefrontPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_minus-B_zGye1Q.js",
       "_shopping-cart--xn6MeD4.js",
       "_trash-2-BDR1WlkD.js",
@@ -1125,19 +1125,19 @@
     ]
   },
   "src/features/omnichannel/ionic/IonicOmnichannelView.tsx": {
-    "file": "assets/IonicOmnichannelView-DUYu6V17.js",
+    "file": "assets/IonicOmnichannelView-bm2B4LkV.js",
     "name": "IonicOmnichannelView",
     "src": "src/features/omnichannel/ionic/IonicOmnichannelView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_inventoryService-BMbbspSW.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_inventoryService-BSZPdcTk.js",
       "index.html",
-      "_PaymentProofVerificationModal-BYQdBtcM.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_PaymentProofVerificationModal-CER3ouee.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js",
       "_circle-x-D3jpmFYI.js",
@@ -1146,7 +1146,7 @@
       "_dollar-sign-f3twB9Rg.js",
       "_browser-CjSdxGTc.js",
       "_trending-up-Wc05wQgM.js",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_minus-B_zGye1Q.js",
       "_shopping-cart--xn6MeD4.js",
       "_copy--0rBxWWa.js",
@@ -1162,14 +1162,14 @@
     ]
   },
   "src/features/platform/PlatformAdminLayout.tsx": {
-    "file": "assets/PlatformAdminLayout-DxzmXE8d.js",
+    "file": "assets/PlatformAdminLayout-9XMFHTPM.js",
     "name": "PlatformAdminLayout",
     "src": "src/features/platform/PlatformAdminLayout.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_trending-up-Wc05wQgM.js",
       "_wifi-C_aehv98.js",
       "_package-plus-DybkmnRa.js",
@@ -1183,65 +1183,65 @@
     ]
   },
   "src/features/platform/PlatformAnnouncementsScreen.tsx": {
-    "file": "assets/PlatformAnnouncementsScreen-C66s5iBd.js",
+    "file": "assets/PlatformAnnouncementsScreen-BuUTNG-h.js",
     "name": "PlatformAnnouncementsScreen",
     "src": "src/features/platform/PlatformAnnouncementsScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_megaphone-DwCc8Zmc.js"
     ]
   },
   "src/features/platform/PlatformAuditTrailScreen.tsx": {
-    "file": "assets/PlatformAuditTrailScreen-DdqDcBXo.js",
+    "file": "assets/PlatformAuditTrailScreen-goLPOn87.js",
     "name": "PlatformAuditTrailScreen",
     "src": "src/features/platform/PlatformAuditTrailScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js"
+      "_omnichannelService-i30LGHZh.js"
     ]
   },
   "src/features/platform/PlatformBackupScreen.tsx": {
-    "file": "assets/PlatformBackupScreen-CWkf-GVZ.js",
+    "file": "assets/PlatformBackupScreen-_sVfE0pU.js",
     "name": "PlatformBackupScreen",
     "src": "src/features/platform/PlatformBackupScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_database-backup-5Hjb6L7u.js",
       "_hard-drive-D8K4wYQN.js",
       "_wifi-C_aehv98.js",
       "_chevron-up-BaAryLF5.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_trash-2-BDR1WlkD.js"
     ]
   },
   "src/features/platform/PlatformBillingScreen.tsx": {
-    "file": "assets/PlatformBillingScreen-BWaDCVZZ.js",
+    "file": "assets/PlatformBillingScreen-M4F1stKo.js",
     "name": "PlatformBillingScreen",
     "src": "src/features/platform/PlatformBillingScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_upload-BfmYn-iq.js",
       "_external-link-JowxOmdN.js"
     ]
   },
   "src/features/platform/PlatformCatalogScreen.tsx": {
-    "file": "assets/PlatformCatalogScreen-CCJhSDkW.js",
+    "file": "assets/PlatformCatalogScreen-B7BRv8fy.js",
     "name": "PlatformCatalogScreen",
     "src": "src/features/platform/PlatformCatalogScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_pen-line-Bmni9rdS.js",
       "_trash-2-BDR1WlkD.js",
@@ -1250,27 +1250,27 @@
     ]
   },
   "src/features/platform/PlatformDashboardScreen.tsx": {
-    "file": "assets/PlatformDashboardScreen-Br5xIqyt.js",
+    "file": "assets/PlatformDashboardScreen-BrdCAd_y.js",
     "name": "PlatformDashboardScreen",
     "src": "src/features/platform/PlatformDashboardScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_trending-up-Wc05wQgM.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/platform/PlatformDemoEnvironmentScreen.tsx": {
-    "file": "assets/PlatformDemoEnvironmentScreen-BNEk4XwJ.js",
+    "file": "assets/PlatformDemoEnvironmentScreen-CsKoBTmk.js",
     "name": "PlatformDemoEnvironmentScreen",
     "src": "src/features/platform/PlatformDemoEnvironmentScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_user-plus-Cu3_Rngo.js",
       "_trash-2-BDR1WlkD.js",
       "_wifi-C_aehv98.js",
@@ -1278,27 +1278,27 @@
     ]
   },
   "src/features/platform/PlatformEntitlementInspectorScreen.tsx": {
-    "file": "assets/PlatformEntitlementInspectorScreen-BdyERmb3.js",
+    "file": "assets/PlatformEntitlementInspectorScreen-Bx2kiztp.js",
     "name": "PlatformEntitlementInspectorScreen",
     "src": "src/features/platform/PlatformEntitlementInspectorScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_power-DYU03Xxe.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/platform/PlatformFinanceScreen.tsx": {
-    "file": "assets/PlatformFinanceScreen-Bj0iYt9Z.js",
+    "file": "assets/PlatformFinanceScreen-BxLU3NTv.js",
     "name": "PlatformFinanceScreen",
     "src": "src/features/platform/PlatformFinanceScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_wallet-DiGhrHNB.js",
       "_trending-up-Wc05wQgM.js",
@@ -1307,28 +1307,28 @@
     ]
   },
   "src/features/platform/PlatformHealthScreen.tsx": {
-    "file": "assets/PlatformHealthScreen-C4oRLHWa.js",
+    "file": "assets/PlatformHealthScreen-Bz3DoLVS.js",
     "name": "PlatformHealthScreen",
     "src": "src/features/platform/PlatformHealthScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_server-Ct8sunLX.js",
       "_hard-drive-D8K4wYQN.js"
     ]
   },
   "src/features/platform/PlatformLandingPageScreen.tsx": {
-    "file": "assets/PlatformLandingPageScreen-Br19czjn.js",
+    "file": "assets/PlatformLandingPageScreen-Bmtvrfkt.js",
     "name": "PlatformLandingPageScreen",
     "src": "src/features/platform/PlatformLandingPageScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_App-BUMVf3rb.js",
       "_upload-BfmYn-iq.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_trash-2-BDR1WlkD.js",
       "_save-CTf3p_AL.js",
@@ -1343,55 +1343,55 @@
     ]
   },
   "src/features/platform/PlatformNotesScreen.tsx": {
-    "file": "assets/PlatformNotesScreen-HlSPLi3u.js",
+    "file": "assets/PlatformNotesScreen-ezS3eBTa.js",
     "name": "PlatformNotesScreen",
     "src": "src/features/platform/PlatformNotesScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_sticky-note-DDtvUCIw.js",
       "_pen-line-Bmni9rdS.js",
       "_trash-2-BDR1WlkD.js"
     ]
   },
   "src/features/platform/PlatformNotificationsScreen.tsx": {
-    "file": "assets/PlatformNotificationsScreen-CGnww6I9.js",
+    "file": "assets/PlatformNotificationsScreen-BgoKYoZH.js",
     "name": "PlatformNotificationsScreen",
     "src": "src/features/platform/PlatformNotificationsScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_check-check-B6632IzI.js",
       "_user-check-MwASIbTY.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/platform/PlatformRetentionScreen.tsx": {
-    "file": "assets/PlatformRetentionScreen-CNFTZ92u.js",
+    "file": "assets/PlatformRetentionScreen-CTBaZT-z.js",
     "name": "PlatformRetentionScreen",
     "src": "src/features/platform/PlatformRetentionScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_trending-up-Wc05wQgM.js",
       "_activity-CYgUEehC.js"
     ]
   },
   "src/features/platform/PlatformStoreTemplatesScreen.tsx": {
-    "file": "assets/PlatformStoreTemplatesScreen-4vWfwyPT.js",
+    "file": "assets/PlatformStoreTemplatesScreen-BooOPRYu.js",
     "name": "PlatformStoreTemplatesScreen",
     "src": "src/features/platform/PlatformStoreTemplatesScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_layout-template-0CiI8zgX.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_arrow-up-Cav_ox51.js",
       "_wifi-C_aehv98.js",
       "_pen-line-Bmni9rdS.js",
@@ -1407,68 +1407,68 @@
     ]
   },
   "src/features/platform/PlatformSubscriptionsScreen.tsx": {
-    "file": "assets/PlatformSubscriptionsScreen-C_hAwK5d.js",
+    "file": "assets/PlatformSubscriptionsScreen-Dd6ek0od.js",
     "name": "PlatformSubscriptionsScreen",
     "src": "src/features/platform/PlatformSubscriptionsScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/platform/PlatformTeamScreen.tsx": {
-    "file": "assets/PlatformTeamScreen-DDlKSy2R.js",
+    "file": "assets/PlatformTeamScreen-CZg7MZL0.js",
     "name": "PlatformTeamScreen",
     "src": "src/features/platform/PlatformTeamScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_user-cog-Ba_2-JHp.js",
       "_pencil-FNKJ-e4t.js",
       "_trash-2-BDR1WlkD.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/platform/PlatformTicketsScreen.tsx": {
-    "file": "assets/PlatformTicketsScreen-WAv3d1d7.js",
+    "file": "assets/PlatformTicketsScreen-Cb8guDGC.js",
     "name": "PlatformTicketsScreen",
     "src": "src/features/platform/PlatformTicketsScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_user-check-MwASIbTY.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/platform/PlatformUsersScreen.tsx": {
-    "file": "assets/PlatformUsersScreen-DOkbw21I.js",
+    "file": "assets/PlatformUsersScreen-BCq_EOn5.js",
     "name": "PlatformUsersScreen",
     "src": "src/features/platform/PlatformUsersScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_activity-CYgUEehC.js",
       "_wifi-C_aehv98.js",
       "_ban-jeowFVrK.js"
     ]
   },
   "src/features/platform/TenantDirectoryScreen.tsx": {
-    "file": "assets/TenantDirectoryScreen-DJVtVvM_.js",
+    "file": "assets/TenantDirectoryScreen-BhmTn0ED.js",
     "name": "TenantDirectoryScreen",
     "src": "src/features/platform/TenantDirectoryScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_ban-jeowFVrK.js",
       "_trending-up-Wc05wQgM.js",
@@ -1478,19 +1478,19 @@
     ]
   },
   "src/features/procurement/ProcurementScreen.tsx": {
-    "file": "assets/ProcurementScreen-Dx3IuXpd.js",
+    "file": "assets/ProcurementScreen-BVKqrTDm.js",
     "name": "ProcurementScreen",
     "src": "src/features/procurement/ProcurementScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_procurementService-BhVNZG5N.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_procurementService-CJEv3zrp.js",
+      "_omnichannelService-i30LGHZh.js",
       "_rotate-ccw-BlxgE01j.js",
       "_circle-x-D3jpmFYI.js",
-      "_inventoryService-BMbbspSW.js",
-      "_QuickPurchaseHistorySection-fTwelMs0.js",
+      "_inventoryService-BSZPdcTk.js",
+      "_QuickPurchaseHistorySection-Cm2uITl9.js",
       "index.html",
       "_calendar-BeSTONBh.js",
       "_package-check-UvoZIbaU.js",
@@ -1504,32 +1504,32 @@
     ]
   },
   "src/features/procurement/ionic/IonicProcurementView.tsx": {
-    "file": "assets/IonicProcurementView-BnZIEb9M.js",
+    "file": "assets/IonicProcurementView-D-Q7H_eg.js",
     "name": "IonicProcurementView",
     "src": "src/features/procurement/ionic/IonicProcurementView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
-      "_procurementService-BhVNZG5N.js",
+      "_index-S_vG30cK.js",
+      "_procurementService-CJEv3zrp.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "src/features/reporting/ExecutiveDashboardScreen.tsx": {
-    "file": "assets/ExecutiveDashboardScreen-CfCdfXPb.js",
+    "file": "assets/ExecutiveDashboardScreen-ffOHf8m7.js",
     "name": "ExecutiveDashboardScreen",
     "src": "src/features/reporting/ExecutiveDashboardScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_dashboardService-Cu5hm9dd.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_dashboardService-B9w06lW7.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_ExportReportModal-BNRfWUO-.js",
+      "_ExportReportModal-DuMJhGeZ.js",
       "_send-VDkMh62B.js",
       "_calendar-BeSTONBh.js",
       "_message-square-BiQBnHL_.js",
@@ -1537,22 +1537,22 @@
       "_smartphone-DSiS4Qy5.js",
       "_copy--0rBxWWa.js",
       "_trending-up-Wc05wQgM.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_dollar-sign-f3twB9Rg.js",
       "_phoneNumber-7uFeQFKm.js",
       "_file-spreadsheet-BUpFKdAS.js"
     ]
   },
   "src/features/reporting/ReportCenterScreen.tsx": {
-    "file": "assets/ReportCenterScreen-CgZnbTCl.js",
+    "file": "assets/ReportCenterScreen-BDox0G-w.js",
     "name": "ReportCenterScreen",
     "src": "src/features/reporting/ReportCenterScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_calendar-BeSTONBh.js",
       "_warehouse-CcFK1gwc.js",
       "_wifi-C_aehv98.js",
@@ -1560,64 +1560,64 @@
     ]
   },
   "src/features/reporting/ionic/IonicDashboardView.tsx": {
-    "file": "assets/IonicDashboardView-LnlUq1Q9.js",
+    "file": "assets/IonicDashboardView-drP1HNx8.js",
     "name": "IonicDashboardView",
     "src": "src/features/reporting/ionic/IonicDashboardView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js",
-      "_dashboardService-Cu5hm9dd.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_dashboardService-B9w06lW7.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "src/features/reporting/ionic/IonicReportView.tsx": {
-    "file": "assets/IonicReportView-DCi_TbID.js",
+    "file": "assets/IonicReportView-N8iqYCNt.js",
     "name": "IonicReportView",
     "src": "src/features/reporting/ionic/IonicReportView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_index-S_vG30cK.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
   },
   "src/features/saas/TenantSupportTicketsScreen.tsx": {
-    "file": "assets/TenantSupportTicketsScreen-CTH42h-2.js",
+    "file": "assets/TenantSupportTicketsScreen-De_8ovX_.js",
     "name": "TenantSupportTicketsScreen",
     "src": "src/features/saas/TenantSupportTicketsScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_send-VDkMh62B.js",
       "_wifi-C_aehv98.js"
     ]
   },
   "src/features/sales/PosCashierScreen.tsx": {
-    "file": "assets/PosCashierScreen-CunoGEFq.js",
+    "file": "assets/PosCashierScreen-ClBNHt0x.js",
     "name": "PosCashierScreen",
     "src": "src/features/sales/PosCashierScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_crmService-DEdJl_fA.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_crmService-CFufm0KE.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_barcode-Cbk1RaAj.js",
       "_list-B_vjNCUu.js",
-      "_TableSelectModal-CTBUftJ4.js",
+      "_TableSelectModal-BIKKw46H.js",
       "_utensils-crossed-r5gbQndy.js",
       "_minus-B_zGye1Q.js",
       "_trash-2-BDR1WlkD.js",
@@ -1634,41 +1634,41 @@
     ]
   },
   "src/features/sales/SalesHistoryScreen.tsx": {
-    "file": "assets/SalesHistoryScreen-a_xqUKwW.js",
+    "file": "assets/SalesHistoryScreen-4DnNXeOb.js",
     "name": "SalesHistoryScreen",
     "src": "src/features/sales/SalesHistoryScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_ExportReportModal-BNRfWUO-.js",
+      "_ExportReportModal-DuMJhGeZ.js",
       "_trending-up-Wc05wQgM.js",
       "_rotate-ccw-BlxgE01j.js",
       "_calendar-BeSTONBh.js",
       "_copy--0rBxWWa.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js",
-      "_dashboardService-Cu5hm9dd.js",
+      "_dashboardService-B9w06lW7.js",
       "_file-spreadsheet-BUpFKdAS.js"
     ]
   },
   "src/features/sales/ionic/IonicPosCashier.tsx": {
-    "file": "assets/IonicPosCashier-DS3XY293.js",
+    "file": "assets/IonicPosCashier-Bj2jrvwE.js",
     "name": "IonicPosCashier",
     "src": "src/features/sales/ionic/IonicPosCashier.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js",
       "index.html",
-      "_omnichannelService-D_DqonC_.js",
-      "_crmService-DEdJl_fA.js",
-      "_OfflineBanner-Be5prQhY.js",
-      "_IonicCameraScannerModal-DLfjpjuX.js",
-      "_TableSelectModal-CTBUftJ4.js",
+      "_omnichannelService-i30LGHZh.js",
+      "_crmService-CFufm0KE.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_IonicCameraScannerModal-Smc0XU-P.js",
+      "_TableSelectModal-BIKKw46H.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js",
       "_shopping-cart--xn6MeD4.js",
@@ -1685,17 +1685,17 @@
     ]
   },
   "src/features/sales/ionic/IonicSalesHistoryView.tsx": {
-    "file": "assets/IonicSalesHistoryView-D01SgZ8M.js",
+    "file": "assets/IonicSalesHistoryView-CUDRAhfg.js",
     "name": "IonicSalesHistoryView",
     "src": "src/features/sales/ionic/IonicSalesHistoryView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_index-CgSpZJWQ.js",
+      "_index-S_vG30cK.js",
       "_index-CPLrnLnv.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_wifi-C_aehv98.js",
       "_phoneNumber-7uFeQFKm.js"
     ]
@@ -1712,16 +1712,16 @@
     ]
   },
   "src/features/settings/MyPreferencesScreen.tsx": {
-    "file": "assets/MyPreferencesScreen-BdVZ_4Xb.js",
+    "file": "assets/MyPreferencesScreen-QYr3Q_Le.js",
     "name": "MyPreferencesScreen",
     "src": "src/features/settings/MyPreferencesScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "index.html",
-      "_OfflineBanner-Be5prQhY.js",
-      "_userProfile-wkKToOzF.js",
+      "_OfflineBanner-Crx9pQ9o.js",
+      "_userProfile-C6OoRFKA.js",
       "_sliders-horizontal-mHgC4dhx.js",
       "_rotate-ccw-BlxgE01j.js",
       "_wifi-C_aehv98.js",
@@ -1732,21 +1732,21 @@
     ]
   },
   "src/features/settings/StoreSettingsScreen.tsx": {
-    "file": "assets/StoreSettingsScreen-C20qEUiE.js",
+    "file": "assets/StoreSettingsScreen-CuNF_-yI.js",
     "name": "StoreSettingsScreen",
     "src": "src/features/settings/StoreSettingsScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_package-plus-DybkmnRa.js",
       "_gauge-ByEGHqxI.js",
       "_upload-BfmYn-iq.js",
       "index.html",
-      "_inventoryService-BMbbspSW.js",
-      "_userProfile-wkKToOzF.js",
+      "_inventoryService-BSZPdcTk.js",
+      "_userProfile-C6OoRFKA.js",
       "_wallet-DiGhrHNB.js",
       "_utensils-crossed-r5gbQndy.js",
       "_pencil-FNKJ-e4t.js",
@@ -1758,15 +1758,15 @@
     ]
   },
   "src/features/settings/TenantAuditScreen.tsx": {
-    "file": "assets/TenantAuditScreen-BISeipGl.js",
+    "file": "assets/TenantAuditScreen-28S4U3cI.js",
     "name": "TenantAuditScreen",
     "src": "src/features/settings/TenantAuditScreen.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "_wifi-C_aehv98.js",
-      "_OfflineBanner-Be5prQhY.js",
+      "_OfflineBanner-Crx9pQ9o.js",
       "_calendar-BeSTONBh.js"
     ]
   },
@@ -1783,16 +1783,16 @@
     "src": "src/landing/assets/images/umkm_warehouse_stock_1796525859812.jpg"
   },
   "storefront.html": {
-    "file": "assets/storefront-CgrroqLR.js",
+    "file": "assets/storefront-s9DCOb89.js",
     "name": "storefront",
     "src": "storefront.html",
     "isEntry": true,
     "imports": [
       "_x-hS3jtE_A.js",
-      "_omnichannelService-D_DqonC_.js",
+      "_omnichannelService-i30LGHZh.js",
       "src/features/omnichannel/PublicStorefrontPage.tsx",
       "src/features/crm/PublicResellerRegisterPage.tsx",
-      "_StoreTemplateRenderer-BgKsavDX.js",
+      "_StoreTemplateRenderer-C3ARWHkI.js",
       "_minus-B_zGye1Q.js",
       "_shopping-cart--xn6MeD4.js",
       "_trash-2-BDR1WlkD.js",
@@ -1800,7 +1800,7 @@
       "_upload-BfmYn-iq.js",
       "_message-circle-DL5hfOGi.js",
       "_sliders-horizontal-mHgC4dhx.js",
-      "_crmService-DEdJl_fA.js",
+      "_crmService-CFufm0KE.js",
       "_phoneNumber-7uFeQFKm.js",
       "_user-check-MwASIbTY.js",
       "_camera-D3jdFBju.js"

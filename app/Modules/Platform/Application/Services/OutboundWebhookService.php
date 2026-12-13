@@ -196,15 +196,33 @@ class OutboundWebhookService
             $nextRetryAt = null;
             $lastError = null;
 
-            // API-03 + Anti-SSRF: Re-validasi target_url & nonaktifkan redirect otomatis
+            // API-03 + Anti-SSRF + Anti-DNS-Rebinding: Re-validasi target_url & sematkan IP tervalidasi via CURLOPT_RESOLVE
             try {
-                $this->assertSafeWebhookUrl((string) $webhook->target_url);
+                $targetUrl = (string) $webhook->target_url;
+                $this->assertSafeWebhookUrl($targetUrl);
 
-                $response = Http::withoutRedirecting()
-                    ->timeout($timeout)
-                    ->withHeaders($headers)
+                $client = Http::withoutRedirecting()->timeout($timeout)->withHeaders($headers);
+                $urlParts = parse_url($targetUrl);
+                $host = is_array($urlParts) ? strtolower(trim((string) ($urlParts['host'] ?? ''), '[]')) : '';
+                $scheme = is_array($urlParts) ? strtolower((string) ($urlParts['scheme'] ?? 'https')) : 'https';
+                $port = is_array($urlParts) && isset($urlParts['port'])
+                    ? (int) $urlParts['port']
+                    : ($scheme === 'http' ? 80 : 443);
+
+                if ($host !== '' && !filter_var($host, FILTER_VALIDATE_IP)) {
+                    $resolvedIps = @gethostbynamel($host);
+                    if (is_array($resolvedIps) && !empty($resolvedIps[0]) && defined('CURLOPT_RESOLVE')) {
+                        $client = $client->withOptions([
+                            'curl' => [
+                                CURLOPT_RESOLVE => ["{$host}:{$port}:{$resolvedIps[0]}"],
+                            ],
+                        ]);
+                    }
+                }
+
+                $response = $client
                     ->withBody($jsonPayload, 'application/json')
-                    ->post($webhook->target_url);
+                    ->post($targetUrl);
 
                 $responseStatus = $response->status();
                 $responseBody = substr((string) $response->body(), 0, 10000);

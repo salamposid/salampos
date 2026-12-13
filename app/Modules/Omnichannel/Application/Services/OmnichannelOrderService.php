@@ -59,11 +59,19 @@ class OmnichannelOrderService
         $currentLast = (int) ($seq->last_number ?? 0);
 
         if ($currentLast === 0) {
-            $maxExisting = (int) (DB::table('sales_orders')
+            $existingOrders = DB::table('sales_orders')
                 ->where('tenant_id', $tenantId)
                 ->where('order_number', 'like', $prefix . '%')
-                ->selectRaw('MAX(CAST(SUBSTRING(order_number, ' . (strlen($prefix) + 1) . ') AS UNSIGNED)) as max_seq')
-                ->value('max_seq') ?? 0);
+                ->pluck('order_number');
+
+            $prefixLen = strlen($prefix);
+            $maxExisting = 0;
+            foreach ($existingOrders as $orderNum) {
+                $suffix = (int) substr((string) $orderNum, $prefixLen);
+                if ($suffix > $maxExisting) {
+                    $maxExisting = $suffix;
+                }
+            }
 
             $currentLast = max($currentLast, $maxExisting);
         }

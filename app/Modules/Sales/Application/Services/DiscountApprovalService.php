@@ -80,16 +80,43 @@ class DiscountApprovalService
     {
         $pinOrPassword = trim($pinOrPassword);
 
-        // Hanya kredensial supervisor/owner/admin yang menjadi anggota AKTIF tenant ini
-        // yang boleh mengesahkan diskon. Tidak ada PIN default lintas tenant.
+        // Hanya kredensial supervisor/owner/admin yang menjadi anggota AKTIF tenant ini (berdasarkan peran per-tenant)
+        $tenantOwnerId = (int) (DB::table('tenants')->where('id', $tenantId)->value('owner_user_id') ?? 0);
+        $assignedSupervisorIds = DB::table('user_role_assignments as ura')
+            ->join('roles as r', 'r.id', '=', 'ura.role_id')
+            ->where('ura.tenant_id', $tenantId)
+            ->whereIn(DB::raw('LOWER(r.name)'), ['owner', 'admin', 'supervisor', 'manager'])
+            ->pluck('ura.user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        $allAssignedIds = DB::table('user_role_assignments')
+            ->where('tenant_id', $tenantId)
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
         $supervisors = User::query()
-            ->whereIn('role', ['owner', 'admin', 'supervisor'])
             ->where('status', 'active')
             ->whereIn('id', DB::table('tenant_users')
                 ->select('user_id')
                 ->where('tenant_id', $tenantId)
                 ->where('membership_status', 'active'))
-            ->orderByRaw("CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END")
+            ->where(function ($q) use ($tenantOwnerId, $assignedSupervisorIds, $allAssignedIds) {
+                if ($tenantOwnerId > 0) {
+                    $q->where('id', $tenantOwnerId);
+                }
+                if (!empty($assignedSupervisorIds)) {
+                    $q->orWhereIn('id', $assignedSupervisorIds);
+                }
+                // Fallback ke users.role hanya bila user belum memiliki assignment per-tenant di toko ini
+                $q->orWhere(function ($fb) use ($allAssignedIds) {
+                    $fb->whereIn('role', ['owner', 'admin', 'supervisor']);
+                    if (!empty($allAssignedIds)) {
+                        $fb->whereNotIn('id', $allAssignedIds);
+                    }
+                });
+            })
             ->get();
 
         if ($pinOrPassword !== '') {

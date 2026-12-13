@@ -1,20 +1,38 @@
 import { apiClient } from './apiClient';
 import { offlineDb, type OfflineProduct } from '../storage/offlineDb';
+import { usePosStore } from '../../stores/usePosStore';
+
+const resolveActiveProductScope = (branchId?: number): { tenantId: number; branchId: number } => {
+  const ctx = usePosStore.getState().persistenceContext;
+  const activeBranch = branchId && branchId > 0 ? branchId : usePosStore.getState().activeBranchId || 0;
+  return {
+    tenantId: Number(ctx?.tenantId || 0),
+    branchId: Number(activeBranch || 0),
+  };
+};
 
 export const catalogService = {
   /**
-   * Baca cepat produk POS dari cache lokal IndexedDB (Dexie) (<5ms).
+   * Baca cepat produk POS dari cache lokal IndexedDB (Dexie) (<5ms), terisolasi per tenant & cabang.
    */
-  async getCachedPosProducts(): Promise<OfflineProduct[]> {
+  async getCachedPosProducts(branchId?: number): Promise<OfflineProduct[]> {
     try {
-      return await offlineDb.products.toArray();
+      const scope = resolveActiveProductScope(branchId);
+      if (scope.tenantId <= 0) {
+        return [];
+      }
+      const rows = await offlineDb.products.where('tenant_id').equals(scope.tenantId).toArray();
+      if (scope.branchId > 0) {
+        return rows.filter((r) => Number(r.branch_id || 0) === scope.branchId);
+      }
+      return rows;
     } catch {
       return [];
     }
   },
 
   /**
-   * Sinkronkan produk katalog POS terbaru dari server dan simpan ke Dexie.
+   * Sinkronkan produk katalog POS terbaru dari server dan simpan ke Dexie sesuai tenant & cabang aktif.
    */
   async syncPosProducts(
     branchId?: number,
@@ -22,7 +40,7 @@ export const catalogService = {
     customerId?: number | null
   ): Promise<OfflineProduct[]> {
     if (!window.navigator.onLine) {
-      return this.getCachedPosProducts();
+      return this.getCachedPosProducts(branchId);
     }
 
     const params: Record<string, any> = { mode: 'pos' };
@@ -41,14 +59,26 @@ export const catalogService = {
     const items: OfflineProduct[] = Array.isArray(response.data) ? response.data : [];
     // Sinkronkan cache Dexie hanya untuk harga tamu (non-customer-specific) agar harga pelanggan tidak mencemari cache offline
     if (!customerId) {
-      offlineDb
-        .transaction('rw', offlineDb.products, async () => {
-          await offlineDb.products.clear();
-          if (items.length > 0) {
-            await offlineDb.products.bulkPut(items);
-          }
-        })
-        .catch((err) => console.warn('[CatalogService] Gagal menulis cache Dexie:', err));
+      const scope = resolveActiveProductScope(branchId);
+      if (scope.tenantId > 0) {
+        const scopedItems = items.map((item) => ({
+          ...item,
+          tenant_id: scope.tenantId,
+          branch_id: scope.branchId,
+        }));
+        offlineDb
+          .transaction('rw', offlineDb.products, async () => {
+            await offlineDb.products
+              .where('tenant_id')
+              .equals(scope.tenantId)
+              .filter((r) => scope.branchId <= 0 || Number(r.branch_id || 0) === scope.branchId)
+              .delete();
+            if (scopedItems.length > 0) {
+              await offlineDb.products.bulkPut(scopedItems);
+            }
+          })
+          .catch((err) => console.warn('[CatalogService] Gagal menulis cache Dexie:', err));
+      }
     }
 
     return items;

@@ -89,12 +89,13 @@ class CapacityMeteringService
                 'updated_at' => $now,
             ]);
 
+            $delta = (int) $deltaBytes;
             DB::table('tenant_capacity_usage')
                 ->where('tenant_id', $tenantId)
                 ->where('metric_key', self::METRIC_STORAGE_BYTES)
                 ->where('period_key', 'lifetime')
                 ->update([
-                    'used_value' => DB::raw('GREATEST(0, CAST(used_value AS SIGNED) + (' . ((int) $deltaBytes) . '))'),
+                    'used_value' => DB::raw("CASE WHEN (used_value + ({$delta})) < 0 THEN 0 ELSE (used_value + ({$delta})) END"),
                     'updated_at' => $now,
                 ]);
         }, 5);

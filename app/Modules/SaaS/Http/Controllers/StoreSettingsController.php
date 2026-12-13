@@ -146,6 +146,31 @@ class StoreSettingsController
             ->where('membership_status', 'active');
     }
 
+    protected function isUserActiveInMultipleTenants(int $userId): bool
+    {
+        return DB::table('tenant_users')
+            ->where('user_id', $userId)
+            ->where('membership_status', 'active')
+            ->distinct('tenant_id')
+            ->count('tenant_id') > 1;
+    }
+
+    protected function revokeTenantScopedTokens(User $user, int $tenantId): int
+    {
+        $hasMultipleTenants = DB::table('tenant_users')
+            ->where('user_id', $user->id)
+            ->distinct('tenant_id')
+            ->count('tenant_id') > 1;
+
+        if ($hasMultipleTenants) {
+            return $user->tokens()
+                ->where('abilities', 'like', "%\"tenant:{$tenantId}\"%")
+                ->delete();
+        }
+
+        return $user->tokens()->delete();
+    }
+
     protected function isTenantOwnerUser(int $tenantId, ?User $user): bool
     {
         if (!$user) {
@@ -153,7 +178,7 @@ class StoreSettingsController
         }
 
         $role = strtolower((string) ($user->role ?? ''));
-        if ($role === 'super_admin' || $role === 'owner') {
+        if ($role === 'super_admin') {
             return true;
         }
 
@@ -1083,19 +1108,42 @@ class StoreSettingsController
             'status' => $user->status,
         ];
 
+        $isMultiTenantUser = $this->isUserActiveInMultipleTenants((int) $user->id);
+        $incomingEmail = !empty($validated['email']) ? strtolower(trim($validated['email'])) : null;
+        if ($isMultiTenantUser && (($incomingEmail && $incomingEmail !== strtolower((string) $user->email)) || !empty($validated['password']))) {
+            return ApiResponse::error(
+                title: 'Akun Lintas Toko Dilindungi',
+                message: 'Akun ini terdaftar aktif di lebih dari satu toko. Perubahan email atau kata sandi hanya dapat dilakukan oleh pemilik akun melalui Profil Saya.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_MULTI_TENANT_USER_PROTECTED'
+            );
+        }
+
         $update = [
             'name' => trim($validated['name']),
             'phone' => $validated['phone'] ?? null,
-            'role' => $validated['role'],
-            'status' => $validated['status'],
         ];
-        if (!empty($validated['email'])) {
-            $update['email'] = strtolower(trim($validated['email']));
+        if (!$isMultiTenantUser) {
+            $update['role'] = $validated['role'];
+            $update['status'] = $validated['status'];
         }
-        if (!empty($validated['password'])) {
+        if ($incomingEmail && !$isMultiTenantUser) {
+            $update['email'] = $incomingEmail;
+        }
+        if (!empty($validated['password']) && !$isMultiTenantUser) {
             $update['password'] = Hash::make($validated['password']);
         }
         $user->update($update);
+
+        if (Schema::hasTable('tenant_users')) {
+            DB::table('tenant_users')
+                ->where('tenant_id', $tenantId)
+                ->where('user_id', $user->id)
+                ->update([
+                    'membership_status' => $validated['status'],
+                    'updated_at' => now(),
+                ]);
+        }
 
         // Sinkronkan user_role_assignments agar perubahan role tidak tertutup assignment lama
         if (Schema::hasTable('user_role_assignments') && Schema::hasTable('roles')) {
@@ -1123,7 +1171,7 @@ class StoreSettingsController
         }
 
         if (!empty($validated['password']) || $validated['status'] === 'inactive' || $oldRole !== $newRole) {
-            $user->tokens()->delete();
+            $this->revokeTenantScopedTokens($user, $tenantId);
         }
 
         $map = $this->getJsonSetting($tenantId, 'employee_branches_meta', []);
@@ -1173,15 +1221,15 @@ class StoreSettingsController
             $tenantId,
             'settings',
             'STAFF_UPDATED',
-            "Memperbarui akun staf \"{$update['name']}\" (Peran: {$update['role']}, Status: {$update['status']}).",
+            "Memperbarui akun staf \"{$update['name']}\" (Peran: {$validated['role']}, Status: {$validated['status']}).",
             $isCriticalStaff ? 'critical' : 'important',
             'User',
             (int) $user->id,
             $oldStaffValues,
             [
                 'name' => $update['name'],
-                'role' => $update['role'],
-                'status' => $update['status'],
+                'role' => $validated['role'],
+                'status' => $validated['status'],
             ],
             !empty($validated['branch_id']) ? (int) $validated['branch_id'] : null
         );
@@ -1314,6 +1362,15 @@ class StoreSettingsController
             );
         }
 
+        if ($this->isUserActiveInMultipleTenants((int) $user->id)) {
+            return ApiResponse::error(
+                title: 'Akun Lintas Toko Dilindungi',
+                message: 'Foto profil akun yang terdaftar di lebih dari satu toko hanya dapat diubah melalui Profil Saya.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_MULTI_TENANT_USER_PROTECTED'
+            );
+        }
+
         $request->validate([
             'avatar' => ['required', 'image', 'mimes:jpeg,png,webp', 'max:2048'],
         ]);
@@ -1384,6 +1441,15 @@ class StoreSettingsController
             }
         }
 
+        if ($this->isUserActiveInMultipleTenants((int) $user->id)) {
+            return ApiResponse::error(
+                title: 'Akun Lintas Toko Dilindungi',
+                message: 'Akun ini terdaftar aktif di lebih dari satu toko. Reset kata sandi hanya dapat dilakukan oleh pemilik akun.',
+                statusCode: Response::HTTP_UNPROCESSABLE_ENTITY,
+                errorCode: 'ERR_MULTI_TENANT_USER_PROTECTED'
+            );
+        }
+
         $validated = $request->validate([
             'password' => ['required', 'string', 'min:6', 'confirmed'],
         ]);
@@ -1392,8 +1458,8 @@ class StoreSettingsController
             'password' => Hash::make($validated['password']),
         ]);
 
-        // Cabut seluruh token sesi aktif karyawan agar wajib login ulang dengan kata sandi baru
-        $revokedTokensCount = $user->tokens()->delete();
+        // Cabut token sesi aktif karyawan pada toko terkait
+        $revokedTokensCount = $this->revokeTenantScopedTokens($user, $tenantId);
 
         TenantAuditLogger::logInternal(
             $request,

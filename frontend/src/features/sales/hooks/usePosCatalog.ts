@@ -38,7 +38,9 @@ export function usePosCatalog() {
     let hasCached = false;
 
     if (!forceRefresh) {
-      const cached = await catalogService.getCachedPosProducts();
+      const cached = await catalogService.getCachedPosProducts(
+        activeBranchId && activeBranchId > 0 ? activeBranchId : undefined
+      );
       if (cached.length > 0) {
         setProducts(cached);
         hasCached = true;

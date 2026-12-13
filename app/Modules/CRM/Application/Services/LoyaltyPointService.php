@@ -162,6 +162,90 @@ class LoyaltyPointService
     }
 
     /**
+     * Balikkan poin loyalitas (perolehan maupun penukaran) saat transaksi di-void.
+     */
+    public function reversePointsForVoidedSale(int $tenantId, int $customerId, int $saleId): void
+    {
+        if ($customerId <= 0 || $saleId <= 0) {
+            return;
+        }
+
+        DB::transaction(function () use ($tenantId, $customerId, $saleId) {
+            $alreadyReversed = LoyaltyTransaction::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
+                ->where('source_type', 'SaleVoid')
+                ->where('source_id', $saleId)
+                ->exists();
+
+            if ($alreadyReversed) {
+                return;
+            }
+
+            $originalTx = LoyaltyTransaction::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
+                ->where('source_type', 'Sale')
+                ->where('source_id', $saleId)
+                ->whereIn('transaction_type', ['earn', 'redeem'])
+                ->get();
+
+            if ($originalTx->isEmpty()) {
+                return;
+            }
+
+            $account = LoyaltyAccount::withoutGlobalScopes()
+                ->where('tenant_id', $tenantId)
+                ->where('customer_id', $customerId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$account) {
+                return;
+            }
+
+            $currentPoints = (float) $account->current_points;
+            $lifetimePoints = (float) $account->lifetime_points;
+            $netDelta = 0.0;
+            $lifetimeDelta = 0.0;
+            $programId = (int) ($originalTx->first()->loyalty_program_id ?? $account->loyalty_program_id);
+
+            foreach ($originalTx as $tx) {
+                $pts = (float) $tx->points;
+                if ($tx->transaction_type === 'earn' && $pts > 0) {
+                    $netDelta -= $pts;
+                    $lifetimeDelta -= $pts;
+                } elseif ($tx->transaction_type === 'redeem' && $pts < 0) {
+                    $netDelta += abs($pts);
+                }
+            }
+
+            $newCurrent = max(0.0, round($currentPoints + $netDelta, 2));
+            $newLifetime = max(0.0, round($lifetimePoints + $lifetimeDelta, 2));
+
+            $account->update([
+                'current_points' => $newCurrent,
+                'lifetime_points' => $newLifetime,
+            ]);
+
+            if (abs($netDelta) > 0.0001) {
+                LoyaltyTransaction::withoutGlobalScopes()->create([
+                    'tenant_id' => $tenantId,
+                    'loyalty_account_id' => $account->id,
+                    'customer_id' => $customerId,
+                    'loyalty_program_id' => $programId,
+                    'source_type' => 'SaleVoid',
+                    'source_id' => $saleId,
+                    'transaction_type' => $netDelta < 0 ? 'earn_reversal' : 'manual_adjustment',
+                    'points' => round($netDelta, 2),
+                    'balance_after' => $newCurrent,
+                    'created_at' => Carbon::now(),
+                ]);
+            }
+        });
+    }
+
+    /**
      * Tukarkan Poin Menjadi Potongan Belanja (Redeem Points)
      */
     public function redeemPoints(int $tenantId, int $customerId, float $pointsToRedeem, int|string $saleId): array

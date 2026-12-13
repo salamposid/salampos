@@ -215,10 +215,15 @@ class AuthController
             ->where('tenant_id', $tenant->id)
             ->where('status', 'active');
 
-        // Jika bukan owner/super_admin, wajib memiliki penugasan cabang di user_branch_access (default-deny).
+        // Jika bukan owner/super_admin pada tenant aktif, wajib memiliki penugasan cabang di user_branch_access (default-deny).
         $isOwner = strtolower((string) $user->role) === 'super_admin'
-            || strtolower((string) $user->role) === 'owner'
-            || ((int) $tenant->owner_user_id === (int) $user->id);
+            || ((int) $tenant->owner_user_id === (int) $user->id)
+            || DB::table('user_role_assignments as ura')
+                ->join('roles as r', 'r.id', '=', 'ura.role_id')
+                ->where('ura.tenant_id', $tenant->id)
+                ->where('ura.user_id', $user->id)
+                ->whereRaw("LOWER(r.name) = 'owner'")
+                ->exists();
 
         if (!$isOwner) {
             $branchQuery->whereExists(function ($query) use ($user, $tenant) {
@@ -449,15 +454,35 @@ class AuthController
      * Sajikan foto profil pengguna
      * GET /api/v2/auth/avatar/{id}
      */
-    public function showAvatar(int $id)
+    public function showAvatar(Request $request, int $id)
     {
+        $hasValidSignature = $request->hasValidSignature(false);
+        $authUser = auth('sanctum')->user();
+
+        if (!$hasValidSignature) {
+            if (!$authUser instanceof User) {
+                abort(403, 'Akses avatar memerlukan otentikasi atau tautan bertanda tangan.');
+            }
+            $isSelfOrSuper = (int) $authUser->id === $id || strtolower((string) $authUser->role) === 'super_admin';
+            $sharesTenant = $isSelfOrSuper || DB::table('tenant_users as a')
+                ->join('tenant_users as b', 'a.tenant_id', '=', 'b.tenant_id')
+                ->where('a.user_id', $authUser->id)
+                ->where('b.user_id', $id)
+                ->where('a.membership_status', 'active')
+                ->where('b.membership_status', 'active')
+                ->exists();
+            if (!$sharesTenant) {
+                abort(403, 'Anda tidak memiliki akses ke avatar pengguna ini.');
+            }
+        }
+
         $user = User::find($id);
         if (!$user || !$user->avatar_path || !Storage::disk('public')->exists((string) $user->avatar_path)) {
             abort(404);
         }
 
         return Storage::disk('public')->response((string) $user->avatar_path, null, [
-            'Cache-Control' => 'public, max-age=86400',
+            'Cache-Control' => 'private, max-age=86400',
         ]);
     }
 

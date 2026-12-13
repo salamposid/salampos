@@ -3,6 +3,7 @@
 namespace App\Modules\SaaS\Http\Controllers;
 
 use App\Core\Api\ApiResponse;
+use App\Core\Authorization\PermissionService;
 use App\Http\Controllers\Controller;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -15,8 +16,7 @@ class TenantAuditController extends Controller
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
-        $role = strtolower((string) ($user?->role ?? 'cashier'));
-        if (!in_array($role, ['owner', 'admin', 'supervisor', 'manager', 'super_admin'], true)) {
+        if (!PermissionService::hasAnyRoleForRequest($request, ['owner', 'admin', 'supervisor', 'manager'])) {
             return ApiResponse::error(
                 title: 'Akses Audit Ditolak',
                 message: 'Hanya Owner, Admin, atau Supervisor yang berwenang mengakses halaman Audit & Riwayat Aktivitas.',
