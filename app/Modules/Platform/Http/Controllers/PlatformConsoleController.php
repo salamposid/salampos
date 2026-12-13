@@ -1420,8 +1420,9 @@ class PlatformConsoleController extends Controller
         }
 
         $validated = $request->validate([
-            'domain' => ['required', 'string', 'max:150'],
+            'domain' => ['required', 'string', 'max:150', 'regex:/^[a-z0-9.-]+\.[a-z]{2,}$/i'],
             'domain_type' => ['nullable', 'in:custom,subdomain'],
+            'force_verify' => ['nullable', 'boolean'],
         ]);
 
         $domainName = strtolower(trim($validated['domain']));
@@ -1434,12 +1435,34 @@ class PlatformConsoleController extends Controller
             );
         }
 
+        $domainType = $validated['domain_type'] ?? 'custom';
+        $forceVerify = (bool) ($validated['force_verify'] ?? false);
+        $isVerified = $domainType === 'subdomain' || $forceVerify;
+
+        if (!$isVerified) {
+            $baseDomain = strtolower((string) config('app.base_domain', 'salampos.my.id'));
+            $dnsRecords = @dns_get_record($domainName, DNS_TXT | DNS_CNAME);
+            if (is_array($dnsRecords)) {
+                foreach ($dnsRecords as $rec) {
+                    $txt = strtolower((string) ($rec['txt'] ?? ''));
+                    $target = strtolower((string) ($rec['target'] ?? ''));
+                    if (
+                        str_contains($txt, "salampos-verify={$tenant->business_code}") ||
+                        ($target !== '' && str_ends_with($target, $baseDomain))
+                    ) {
+                        $isVerified = true;
+                        break;
+                    }
+                }
+            }
+        }
+
         $isFirst = !DB::table('tenant_domains')->where('tenant_id', $id)->exists();
         $domainId = DB::table('tenant_domains')->insertGetId([
             'tenant_id' => $id,
             'domain' => $domainName,
-            'domain_type' => $validated['domain_type'] ?? 'custom',
-            'is_verified' => true,
+            'domain_type' => $domainType,
+            'is_verified' => $isVerified,
             'is_primary' => $isFirst,
             'created_at' => now(),
             'updated_at' => now(),
@@ -1448,13 +1471,19 @@ class PlatformConsoleController extends Controller
         $this->recordPlatformActivity(
             $request,
             'TENANT_DOMAIN_ADDED',
-            "Menambahkan domain \"{$domainName}\" untuk tenant \"{$tenant->name}\".",
+            "Menambahkan domain \"{$domainName}\" untuk tenant \"{$tenant->name}\" (verified=" . ($isVerified ? 'true' : 'false') . ", force_verify=" . ($forceVerify ? 'true' : 'false') . ').',
             'TenantDomain',
             $domainId,
-            ['tenant_id' => $id]
+            ['tenant_id' => $id, 'is_verified' => $isVerified, 'force_verify' => $forceVerify]
         );
 
-        return ApiResponse::success(['id' => $domainId], 'Domain berhasil ditambahkan.', Response::HTTP_CREATED);
+        return ApiResponse::success(
+            ['id' => $domainId, 'is_verified' => $isVerified],
+            $isVerified
+                ? 'Domain berhasil ditambahkan dan terverifikasi.'
+                : 'Domain berhasil ditambahkan dengan status menunggu verifikasi DNS (TXT/CNAME).',
+            Response::HTTP_CREATED
+        );
     }
 
     public function deleteTenantDomain(Request $request, int $id, int $domainId): JsonResponse

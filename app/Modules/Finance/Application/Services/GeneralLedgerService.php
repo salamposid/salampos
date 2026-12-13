@@ -291,21 +291,32 @@ class GeneralLedgerService
             throw new RuntimeException("Pemetaan akun standar (Account Mapping) belum lengkap untuk tenant #{$tenantId}.");
         }
 
-        // Hitung total COA HPP dari item penjualan (konversi ke satuan dasar jika multi-unit)
+        // Hitung total COA HPP dari item penjualan (konversi ke satuan dasar jika multi-unit, di-preload sekaligus agar bebas N+1)
         $totalCogs = $cogsOverride;
         if ($totalCogs === null) {
             $totalCogs = 0.0;
+            $variantIds = $sale->items->pluck('product_variant_id')->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
+            $baseUnitByVariant = !empty($variantIds)
+                ? DB::table('product_variants')
+                    ->where('tenant_id', $sale->tenant_id)
+                    ->whereIn('id', $variantIds)
+                    ->pluck('base_unit_id', 'id')
+                : collect();
+            $conversionsMap = !empty($variantIds)
+                ? DB::table('product_unit_conversions')
+                    ->where('tenant_id', $sale->tenant_id)
+                    ->whereIn('product_variant_id', $variantIds)
+                    ->get(['product_variant_id', 'unit_id', 'conversion_factor'])
+                    ->keyBy(fn ($c) => ((int) $c->product_variant_id) . ':' . ((int) $c->unit_id))
+                : collect();
+
             foreach ($sale->items as $item) {
                 $baseQty = (float) $item->quantity;
                 $unitId = (int) ($item->unit_id ?? 0);
                 if ($unitId > 0) {
-                    $baseUnitId = (int) (DB::table('product_variants')->where('id', $item->product_variant_id)->value('base_unit_id') ?? 0);
+                    $baseUnitId = (int) ($baseUnitByVariant->get((int) $item->product_variant_id) ?? 0);
                     if ($baseUnitId > 0 && $unitId !== $baseUnitId) {
-                        $conv = (float) (DB::table('product_unit_conversions')
-                            ->where('tenant_id', $sale->tenant_id)
-                            ->where('product_variant_id', $item->product_variant_id)
-                            ->where('unit_id', $unitId)
-                            ->value('conversion_factor') ?? 0);
+                        $conv = (float) ($conversionsMap->get(((int) $item->product_variant_id) . ':' . $unitId)?->conversion_factor ?? 0);
                         if ($conv > 0) {
                             $baseQty = round($baseQty * $conv, 6);
                         }

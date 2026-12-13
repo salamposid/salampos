@@ -18,7 +18,7 @@ SalamPOS adalah sistem Point of Sale (POS) modern dan komprehensif yang dirancan
 ## Fitur Utama
 
 - **Manajemen Penjualan**: Proses transaksi penjualan cepat dan efisien dengan dukungan barcode, diskon, dan pembayaran multiple
-- **Inventori Canggih**: Pelacakan stok real-time dengan metode FIFO dan manajemen kartu stok
+- **Inventori Canggih**: Pelacakan stok real-time dengan metode Moving Average Cost (MAC) dan manajemen kartu stok
 - **Keuangan Terintegrasi**: Akuntansi berbasis SAK EMKM dengan jurnal double-entry otomatis
 - **Multi-Platform**: Dukungan desktop dan mobile/tablet dengan responsivitas penuh
 - **Kasir Ergonomis**: Desain UI/UX yang dioptimalkan untuk touchscreen dengan ukuran tombol yang nyaman
@@ -29,7 +29,7 @@ SalamPOS adalah sistem Point of Sale (POS) modern dan komprehensif yang dirancan
 ## Arsitektur Teknis
 
 ### Backend
-- **Framework**: Laravel 10+ dengan arsitektur Modular Monolith
+- **Framework**: Laravel 13 dengan arsitektur Modular Monolith
 - **Database**: MySQL/PostgreSQL dengan 203 tabel terstruktur
 - **API**: RESTful API dengan standar RFC 7807 untuk error handling
 - **Autentikasi**: Laravel Sanctum untuk API authentication
@@ -57,7 +57,7 @@ Aplikasi terbagi menjadi 11 modul independen:
 ## Instalasi
 
 ### Prasyarat
-- PHP 8.1 atau lebih tinggi
+- PHP 8.3 atau lebih tinggi
 - Composer
 - Node.js & npm
 - MySQL/PostgreSQL

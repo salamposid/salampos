@@ -4,6 +4,7 @@ namespace App\Modules\SaaS\Application\Services;
 
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -11,16 +12,30 @@ class TenantEntitlementService
 {
     public const DEFAULT_GRACE_PERIOD_DAYS = 5;
 
+    private static bool $canonicalModulesEnsured = false;
+
+    public static function forgetCache(): void
+    {
+        self::$canonicalModulesEnsured = false;
+        Cache::forget('salampos:modules:canonical_seeded');
+        Cache::forget('salampos:modules:active_list');
+    }
+
     public function ensureCanonicalModules(): void
     {
-        if (DB::table('modules')->count() > 0) {
+        if (self::$canonicalModulesEnsured) {
+            return;
+        }
+
+        if (Cache::remember('salampos:modules:canonical_seeded', 3600, fn () => DB::table('modules')->count() > 0)) {
+            self::$canonicalModulesEnsured = true;
             return;
         }
 
         $defaults = [
             ['code' => 'pos_sales', 'name' => 'Kasir POS & Penjualan', 'description' => 'Transaksi kasir, shift, retur, dan struk thermal', 'is_core' => true],
             ['code' => 'catalog', 'name' => 'Master Katalog Produk', 'description' => 'Produk, varian, harga cabang, dan barcode', 'is_core' => true],
-            ['code' => 'inventory', 'name' => 'Stok & Gudang FIFO', 'description' => 'Multi-gudang, kartu stok, dan stok opname', 'is_core' => true],
+            ['code' => 'inventory', 'name' => 'Stok & Gudang Moving Average (MAC)', 'description' => 'Multi-gudang, kartu stok, dan stok opname', 'is_core' => true],
             ['code' => 'crm', 'name' => 'CRM & Loyalitas Pelanggan', 'description' => 'Member, poin loyalitas, dan piutang B2B', 'is_core' => false],
             ['code' => 'finance_sak', 'name' => 'Akuntansi SAK EMKM', 'description' => 'Buku kas, jurnal double-entry, laba rugi, dan neraca', 'is_core' => false],
             ['code' => 'procurement', 'name' => 'Pengadaan & PO Supplier', 'description' => 'Purchase order, penerimaan barang, dan hutang supplier', 'is_core' => false],
@@ -41,6 +56,9 @@ class TenantEntitlementService
                 'updated_at' => $now,
             ]);
         }
+
+        self::$canonicalModulesEnsured = true;
+        Cache::put('salampos:modules:canonical_seeded', true, 3600);
     }
 
     public function getEffectiveEntitlements(int $tenantId): array
@@ -176,7 +194,11 @@ class TenantEntitlementService
         }
 
         // Effective Modules: plan_modules + tenant_modules overrides
-        $allModules = DB::table('modules')->where('is_active', true)->orderBy('id')->get();
+        $allModules = Cache::remember(
+            'salampos:modules:active_list',
+            3600,
+            fn () => DB::table('modules')->where('is_active', true)->orderBy('id')->get()
+        );
         $planModuleIds = $subscription
             ? DB::table('plan_modules')->where('subscription_plan_id', $subscription->subscription_plan_id)->pluck('module_id')->all()
             : [];
