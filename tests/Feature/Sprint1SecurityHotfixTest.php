@@ -101,4 +101,51 @@ class Sprint1SecurityHotfixTest extends TestCase
         $response->assertStatus(401);
         $response->assertJsonPath('error_code', 'ERR_INVALID_WEBHOOK_SIGNATURE');
     }
+
+    public function test_4_midtrans_capture_with_fraud_challenge_does_not_mark_invoice_paid(): void
+    {
+        Config::set('services.payment_gateway.webhook_secret', 'midtrans-secret-key');
+
+        $sfx = substr((string) uniqid(), -6);
+        $reg = $this->postJson('/api/v2/auth/register-tenant', [
+            'owner_name' => 'Owner FDS',
+            'email' => "owner-fds-{$sfx}@salampos.test",
+            'password' => 'Secret123!',
+            'store_name' => "Toko FDS {$sfx}",
+            'plan_code' => 'trial',
+        ])->assertStatus(201);
+        $tenantId = (int) $reg->json('data.tenant.id');
+        $planId = (int) \Illuminate\Support\Facades\DB::table('subscription_plans')->value('id');
+
+        $orderId = 'INV-FDS-' . strtoupper($sfx);
+        $invoiceId = \Illuminate\Support\Facades\DB::table('saas_invoices')->insertGetId([
+            'tenant_id' => $tenantId,
+            'subscription_plan_id' => $planId,
+            'invoice_number' => $orderId,
+            'duration_months' => 1,
+            'total_payable' => 100000,
+            'payment_mode' => 'payment_gateway',
+            'status' => 'pending',
+            'due_date' => now()->addDays(3),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $grossAmount = '100000.00';
+        $statusCode = '200';
+        $sig = hash('sha512', $orderId . $statusCode . $grossAmount . 'midtrans-secret-key');
+
+        $res = $this->postJson('/api/v2/platform/billing/webhook/midtrans', [
+            'order_id' => $orderId,
+            'status_code' => $statusCode,
+            'gross_amount' => $grossAmount,
+            'transaction_status' => 'capture',
+            'fraud_status' => 'challenge',
+            'signature_key' => $sig,
+        ]);
+
+        $res->assertStatus(200);
+        $res->assertJsonPath('data.fraud_challenge', true);
+        $this->assertSame('pending', \Illuminate\Support\Facades\DB::table('saas_invoices')->where('id', $invoiceId)->value('status'));
+    }
 }

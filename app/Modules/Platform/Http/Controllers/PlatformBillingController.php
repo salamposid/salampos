@@ -1015,7 +1015,9 @@ class PlatformBillingController extends Controller
             }
 
             $rawPaidAmount = $request->input('gross_amount') ?? $request->input('paid_amount') ?? $request->input('amount');
-            $isSettlementStatus = in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true);
+            $fraudStatus = strtolower(trim((string) $request->input('fraud_status', '')));
+            $isCaptureAccepted = $txStatus !== 'capture' || $fraudStatus === '' || $fraudStatus === 'accept';
+            $isSettlementStatus = in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true) && $isCaptureAccepted;
             if ($isSettlementStatus && $rawPaidAmount === null) {
                 return ApiResponse::error(
                     title: 'Nominal Pembayaran Kosong',
@@ -1033,14 +1035,19 @@ class PlatformBillingController extends Controller
                 );
             }
 
-            if (in_array($txStatus, ['settlement', 'capture', 'paid', 'success'], true)) {
+            if ($isSettlementStatus) {
                 $txRef = (string) ($request->input('transaction_id') ?? 'auto');
                 app(SubscriptionBillingService::class)->markInvoicePaidAndActivate(
                     (int) $invoice->id,
                     null,
                     "{$provider}:{$txRef}"
                 );
-            } elseif (in_array($txStatus, ['deny', 'cancel', 'failure', 'failed'], true)) {
+            } elseif ($txStatus === 'capture' && $fraudStatus === 'challenge') {
+                return ApiResponse::success(
+                    ['received' => true, 'fraud_challenge' => true],
+                    'Transaksi Midtrans berstatus challenge (FDS); menunggu verifikasi.'
+                );
+            } elseif (in_array($txStatus, ['deny', 'cancel', 'failure', 'failed'], true) || ($txStatus === 'capture' && $fraudStatus === 'deny')) {
                 DB::table('saas_invoices')->where('id', $invoice->id)->update([
                     'status' => 'failed',
                     'updated_at' => now(),

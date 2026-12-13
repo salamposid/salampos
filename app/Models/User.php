@@ -169,16 +169,12 @@ class User extends Authenticatable
             return true;
         }
 
-        if (\Illuminate\Support\Facades\Schema::hasTable('user_role_assignments') && \Illuminate\Support\Facades\Schema::hasTable('roles')) {
-            return \Illuminate\Support\Facades\DB::table('user_role_assignments as ura')
-                ->join('roles as r', 'r.id', '=', 'ura.role_id')
-                ->where('ura.tenant_id', $tenantId)
-                ->where('ura.user_id', $this->id)
-                ->whereRaw("LOWER(r.name) = 'owner'")
-                ->exists();
-        }
-
-        return false;
+        return \Illuminate\Support\Facades\DB::table('user_role_assignments as ura')
+            ->join('roles as r', 'r.id', '=', 'ura.role_id')
+            ->where('ura.tenant_id', $tenantId)
+            ->where('ura.user_id', $this->id)
+            ->whereRaw("LOWER(r.name) = 'owner'")
+            ->exists();
     }
 
     public function canAccessBranch(int $branchId, ?int $expectedTenantId = null): bool

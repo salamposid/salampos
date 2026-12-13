@@ -25,9 +25,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::put('/customers/{id}', [CustomerController::class, 'update'])->middleware('feature:crm.customers');
     Route::delete('/customers/{id}', [CustomerController::class, 'destroy'])->middleware(['role:owner,admin,supervisor', 'feature:crm.customers']);
     Route::post('/customers/{id}/restore', [CustomerController::class, 'restore'])->middleware(['role:owner,admin,supervisor', 'feature:crm.customers']);
-    Route::post('/customers/{id}/approve-reseller', [CustomerController::class, 'approveReseller'])->middleware('feature:crm.reseller_management');
-    Route::post('/customers/{id}/reject-reseller', [CustomerController::class, 'rejectReseller'])->middleware('feature:crm.reseller_management');
-    Route::get('/customers/{id}/kyc-photo/{type}', [CustomerController::class, 'kycPhoto'])->middleware('feature:crm.reseller_management');
+    Route::post('/customers/{id}/approve-reseller', [CustomerController::class, 'approveReseller'])->middleware(['role:owner,admin,supervisor', 'feature:crm.reseller_management']);
+    Route::post('/customers/{id}/reject-reseller', [CustomerController::class, 'rejectReseller'])->middleware(['role:owner,admin,supervisor', 'feature:crm.reseller_management']);
+    Route::get('/customers/{id}/kyc-photo/{type}', [CustomerController::class, 'kycPhoto'])->middleware(['role:owner,admin,supervisor', 'feature:crm.reseller_management']);
     Route::get('/customers/{id}/loyalty', [CustomerController::class, 'loyaltyInfo'])->middleware('feature:crm.loyalty');
 
     // Penggabungan Pelanggan Ganda (Customer Merge)
