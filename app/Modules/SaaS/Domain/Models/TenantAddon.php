@@ -2,11 +2,13 @@
 
 namespace App\Modules\SaaS\Domain\Models;
 
+use App\Core\Tenancy\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class TenantAddon extends Model
 {
+    use BelongsToTenant;
     public const STATUS_ACTIVE = 'active';
     public const STATUS_SUSPENDED = 'suspended';
     public const STATUS_CANCELLED = 'cancelled';

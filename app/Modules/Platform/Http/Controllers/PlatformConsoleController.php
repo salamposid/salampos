@@ -2634,6 +2634,15 @@ class PlatformConsoleController extends Controller
             );
         }
 
+        if ($this->isTargetTenantOwner($target) && strtolower((string) ($request->user()?->role ?? '')) !== 'super_admin') {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Super Admin yang dapat mengubah status akun Pemilik Toko.',
+                statusCode: 403,
+                errorCode: 'ERR_SUPER_ADMIN_ONLY'
+            );
+        }
+
         $oldStatus = $target->status;
         $target->update(['status' => $validated['status']]);
 
@@ -2689,6 +2698,15 @@ class PlatformConsoleController extends Controller
             );
         }
 
+        if ($this->isTargetTenantOwner($target) && strtolower((string) ($request->user()?->role ?? '')) !== 'super_admin') {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Super Admin yang dapat mereset kata sandi akun Pemilik Toko.',
+                statusCode: 403,
+                errorCode: 'ERR_SUPER_ADMIN_ONLY'
+            );
+        }
+
         if (!empty($validated['token_id'])) {
             $revoked = $target->tokens()->where('id', (int) $validated['token_id'])->delete();
         } else {
@@ -2711,6 +2729,15 @@ class PlatformConsoleController extends Controller
             'id' => $target->id,
             'revoked_tokens_count' => $revoked,
         ], 'Sesi perangkat pengguna berhasil dicabut.');
+    }
+
+    private function isTargetTenantOwner(User $target): bool
+    {
+        if (strtolower((string) ($target->role ?? '')) === 'owner') {
+            return true;
+        }
+
+        return DB::table('tenants')->where('owner_user_id', $target->id)->exists();
     }
 
     /**
@@ -2739,6 +2766,15 @@ class PlatformConsoleController extends Controller
                 message: 'Akun pengguna toko tidak ditemukan.',
                 statusCode: 404,
                 errorCode: 'ERR_USER_NOT_FOUND'
+            );
+        }
+
+        if ($this->isTargetTenantOwner($target) && strtolower((string) ($request->user()?->role ?? '')) !== 'super_admin') {
+            return ApiResponse::error(
+                title: 'Akses Ditolak',
+                message: 'Hanya Super Admin yang dapat mereset kata sandi akun Pemilik Toko.',
+                statusCode: 403,
+                errorCode: 'ERR_SUPER_ADMIN_ONLY'
             );
         }
 

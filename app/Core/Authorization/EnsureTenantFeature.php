@@ -7,7 +7,6 @@ use App\Modules\SaaS\Application\Services\TenantEntitlementService;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\Response;
 
 class EnsureTenantFeature
@@ -68,23 +67,20 @@ class EnsureTenantFeature
             );
         }
 
-        $hasExpiredAddon = false;
-        if (Schema::hasTable('tenant_addons') && Schema::hasTable('addon_entitlements') && Schema::hasTable('features')) {
-            $hasExpiredAddon = DB::table('tenant_addons as ta')
-                ->join('addon_entitlements as ae', 'ae.addon_product_id', '=', 'ta.addon_product_id')
-                ->join('features as f', 'f.id', '=', 'ae.feature_id')
-                ->where('ta.tenant_id', $tenantId)
-                ->whereIn('f.feature_key', $featureKeys)
-                ->where(function ($q) {
-                    $q->where('ta.status', 'expired')
-                        ->orWhere(function ($q2) {
-                            $q2->where('ta.status', 'active')
-                                ->whereNotNull('ta.expires_at')
-                                ->where('ta.expires_at', '<', now());
-                        });
-                })
-                ->exists();
-        }
+        $hasExpiredAddon = DB::table('tenant_addons as ta')
+            ->join('addon_entitlements as ae', 'ae.addon_product_id', '=', 'ta.addon_product_id')
+            ->join('features as f', 'f.id', '=', 'ae.feature_id')
+            ->where('ta.tenant_id', $tenantId)
+            ->whereIn('f.feature_key', $featureKeys)
+            ->where(function ($q) {
+                $q->where('ta.status', 'expired')
+                    ->orWhere(function ($q2) {
+                        $q2->where('ta.status', 'active')
+                            ->whereNotNull('ta.expires_at')
+                            ->where('ta.expires_at', '<', now());
+                    });
+            })
+            ->exists();
 
         if (($details['lifecycle_state'] ?? '') === 'suspended' || $hasExpiredAddon) {
             return ApiResponse::error(

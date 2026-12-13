@@ -44,8 +44,18 @@ export const syncService = {
         transactions.find((t: any) => Number(t.branch_id) > 0)?.branch_id ||
         usePosStore.getState().activeBranchId;
 
+      const sortedIds = transactions
+        .map((t: any) => String(t.offline_sale_uuid || ''))
+        .sort()
+        .join(',');
+      let hash = 2166136261;
+      for (let i = 0; i < sortedIds.length; i++) {
+        hash ^= sortedIds.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+
       const batchPayload = {
-        batch_id: `batch_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
+        batch_id: `batch_${(hash >>> 0).toString(36)}_${transactions.length}`,
         transactions,
       };
 

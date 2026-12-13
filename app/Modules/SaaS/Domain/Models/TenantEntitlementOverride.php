@@ -2,11 +2,13 @@
 
 namespace App\Modules\SaaS\Domain\Models;
 
+use App\Core\Tenancy\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class TenantEntitlementOverride extends Model
 {
+    use BelongsToTenant;
     public const TYPE_FEATURE_GRANT = 'feature_grant';
     public const TYPE_FEATURE_REVOKE = 'feature_revoke';
     public const TYPE_QUOTA_ADJUSTMENT = 'quota_adjustment';

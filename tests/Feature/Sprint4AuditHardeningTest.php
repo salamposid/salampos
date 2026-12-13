@@ -71,6 +71,27 @@ class Sprint4AuditHardeningTest extends TestCase
                 ->where('tokenable_id', $owner->id)
                 ->count()
         );
+
+        // platform_support MUST NOT reset password or change status of tenant owner via /platform/users/{id}/...
+        $support = User::factory()->create([
+            'email' => "support-s4-{$sfx}@salampos.test",
+            'role' => 'platform_support',
+            'status' => 'active',
+        ]);
+
+        $this->actingAs($support, 'sanctum')
+            ->postJson("/api/v2/platform/users/{$owner->id}/reset-password", [
+                'password' => 'HijackPass123!',
+                'password_confirmation' => 'HijackPass123!',
+            ])
+            ->assertStatus(403);
+
+        $this->actingAs($support, 'sanctum')
+            ->postJson("/api/v2/platform/users/{$owner->id}/status", [
+                'status' => 'suspended',
+                'reason' => 'Unauthorized attempt',
+            ])
+            ->assertStatus(403);
     }
 
     public function test_2_csv_streaming_export_sanitizes_formula_injection_cells(): void

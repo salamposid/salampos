@@ -281,6 +281,24 @@ class OutboundWebhookService
         $failed = 0;
 
         foreach ($deliveries as $delivery) {
+            // Atomic lease claim agar worker paralel tidak memproses delivery yang sama dua kali
+            $now = Carbon::now();
+            $claimed = WebhookDelivery::withoutGlobalScopes()
+                ->where('id', $delivery->id)
+                ->where('delivery_status', 'retrying')
+                ->where(function ($q) use ($now) {
+                    $q->whereNull('next_retry_at')
+                        ->orWhere('next_retry_at', '<=', $now);
+                })
+                ->update([
+                    'next_retry_at' => $now->copy()->addMinutes(5),
+                    'updated_at' => $now,
+                ]);
+
+            if ($claimed === 0) {
+                continue;
+            }
+
             $webhook = OutboundWebhook::withoutGlobalScopes()
                 ->where('tenant_id', $delivery->tenant_id)
                 ->where('id', $delivery->outbound_webhook_id)
